@@ -294,6 +294,21 @@ export async function collectionRoutes(app: FastifyInstance) {
     return workspace
   })
 
+  // 老 HISTORY 已采集标记回填：只补「出生即软删」的候选行喂全员红勾，不复活候选、不动已有行
+  app.post('/candidates/backfill-collected-marks', { preHandler: [app.requirePermission('collection.run')] }, async request => {
+    const body = z.object({
+      products: z.array(z.object({
+        url: z.string().min(1),
+        platformCode: z.string().min(1),
+        productId: z.string().default(''),
+        title: z.string().default('')
+      })).max(500)
+    }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).backfillCollectedMarks(body.products)
+    await audit(request, 'collection.candidates.backfill-collected-marks', 'CANDIDATE', 'SUPPLY', { created: result.created, skipped: result.skipped })
+    return result
+  })
+
   // ---------------- 比价 ----------------
 
   app.get('/comparisons', async request => {

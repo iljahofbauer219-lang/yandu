@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { httpError } from '../../lib/errors.js'
-import { isUsableCandidateImage } from './utils.js'
+import { isUsableCandidateImage, planCollectedMarksBackfill, type CollectedMarkBackfillItem } from './utils.js'
 import type {
   CandidateCollectionRecord,
   CandidateCollectionRun,
@@ -560,6 +560,44 @@ export class CollectionRepository {
       }
     })
     return this.getCandidateWorkspace()
+  }
+
+  async backfillCollectedMarks(products: CollectedMarkBackfillItem[]): Promise<{ created: number; skipped: number }> {
+    if (!products.length) return { created: 0, skipped: 0 }
+    const rows = await this.db.supplyCandidate.findMany({
+      where: { orgId: this.orgId, url: { in: products.map(item => item.url) } },
+      select: { url: true, deletedAt: true, payload: true }
+    })
+    const existing = rows.map(row => ({
+      url: row.url,
+      platformCode: String((row.payload as Record<string, unknown> | null)?.platformCode ?? '1688'),
+      deletedAt: row.deletedAt
+    }))
+    const plan = planCollectedMarksBackfill(existing, products)
+    if (!plan.create.length) return { created: 0, skipped: plan.skipped }
+    const task = await this.db.selectionTask.findFirst({ where: { orgId: this.orgId }, orderBy: { createdAt: 'desc' }, select: { id: true } })
+    if (!task) throw httpError(400, 'NO_TASK', '回填已采集标记失败：组织内尚无采集任务')
+    const now = new Date().toISOString()
+    await this.inTx(async repo => {
+      for (const [index, item] of plan.create.entries()) {
+        await repo.db.supplyCandidate.create({
+          data: {
+            taskId: task.id,
+            orgId: repo.orgId,
+            url: item.url,
+            payload: {
+              platformCode: item.platformCode, productId: item.productId, url: item.url, title: item.title,
+              imageUrl: '', priceText: '', salesText: '', supplierName: '', capturedFrom: 'LIST', score: 0, selected: false
+            } as unknown as Prisma.JsonObject,
+            score: 0,
+            selected: 0,
+            sortOrder: index,
+            deletedAt: now
+          }
+        })
+      }
+    })
+    return { created: plan.create.length, skipped: plan.skipped }
   }
 
   async purgeCandidates(request: CandidateUpdateRequest): Promise<CandidateWorkspace> {
