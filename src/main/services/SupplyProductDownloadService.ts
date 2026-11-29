@@ -235,7 +235,7 @@ export class SupplyProductDownloadService {
       { list: 'descriptionImages', entries: uploaded.filter(item => item.kind === 'desc') },
       { list: 'videos', entries: uploaded.filter(item => item.kind === 'video') },
       { list: 'files', entries: uploaded.filter(item => item.kind === 'file') },
-      { list: 'images', entries: uploadedPackAsset ? [uploadedPackAsset] : [] }
+      { list: 'pack', entries: uploadedPackAsset ? [uploadedPackAsset] : [] }
     ]
     const CHUNK_CHARS = 48_000
     for (const group of assetGroups) {
@@ -243,7 +243,7 @@ export class SupplyProductDownloadService {
         const base64 = (entry.buffer ?? Buffer.alloc(0)).toString('base64')
         for (let offset = 0; offset === 0 || offset < base64.length; offset += CHUNK_CHARS) {
           const done = offset + CHUNK_CHARS >= base64.length
-          const payload = JSON.stringify({ list: group.list, name: entry.file, contentType: entry.contentType, chunk: base64.slice(offset, offset + CHUNK_CHARS), offset, done })
+          const payload = JSON.stringify({ list: group.list, name: entry.file, contentType: entry.contentType, chunk: base64.slice(offset, offset + CHUNK_CHARS), offset: (offset / 4) * 3, done })
           const send = () => fetch(`${serverUrl}/api/product-pages/${result.pageId}/assets`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },

@@ -349,8 +349,9 @@ export async function productPageRoutes(app: FastifyInstance) {
     if (!meta || meta.orgId !== request.currentUser.orgId) {
       throw httpError(403, 'PAGE_ID_FORBIDDEN', '无权覆盖该产品页')
     }
-    const list = body.list === 'descriptionImages' || body.list === 'videos' || body.list === 'files' ? body.list : 'images'
-    if (typeof body.name !== 'string' || !ASSET_NAME_PATTERN.test(body.name)) throw httpError(400, 'INVALID_ASSET', '资产名不合法')
+    const list = body.list === 'descriptionImages' || body.list === 'videos' || body.list === 'files' || body.list === 'pack' ? body.list : 'images'
+    const namePattern = list === 'videos' ? VIDEO_NAME_PATTERN : list === 'files' ? FILE_ASSET_NAME_PATTERN : list === 'pack' ? PACK_ASSET_NAME_PATTERN : ASSET_NAME_PATTERN
+    if (typeof body.name !== 'string' || !namePattern.test(body.name)) throw httpError(400, 'INVALID_ASSET', '资产名不合法')
     const assetsDir = path.join(dir, 'assets')
     await fsp.mkdir(assetsDir, { recursive: true })
     const offset = Number.isInteger(body.offset) && (body.offset as number) >= 0 ? (body.offset as number) : 0
@@ -361,7 +362,7 @@ export async function productPageRoutes(app: FastifyInstance) {
     } finally {
       await handle.close()
     }
-    if (body.done) {
+    if (body.done && list !== 'pack') {
       const entries = Array.isArray(meta[list]) ? (meta[list] as Array<{ name: string; contentType: string }>) : []
       meta[list] = [...entries.filter(item => item.name !== body.name), { name: body.name, contentType: typeof body.contentType === 'string' ? body.contentType : '' }]
       await fsp.writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
