@@ -337,7 +337,7 @@ export async function productPageRoutes(app: FastifyInstance) {
   })
 
   // 分块追加资产：客户端出口路径对 >~1MB 上传会重置（实测 5.36MB/gzip 3.6MB 均截断），
-  // 建页改小 body 后资产按 ≤700KB base64 分块 positional write 追加；offset 重传幂等
+  // 建页改小 body 后资产按 ≤48KB base64 分块（逐块 gzip）positional write 追加；offset 重传幂等
   app.post('/:pageId/assets', {
     bodyLimit: 2 * 1024 * 1024,
     preHandler: [app.requirePermission('product.edit')]

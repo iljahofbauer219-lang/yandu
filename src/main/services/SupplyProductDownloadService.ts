@@ -229,7 +229,7 @@ export class SupplyProductDownloadService {
     }
     const result = parseSupplyPageCreationBody(await response.text(), response.status)
 
-    // 资产分块追加（≤700KB base64/请求）：大上传会被客户端出口路径重置；offset 重传幂等，失败重试一次
+    // 资产分块追加（≤48KB base64/请求、逐块 gzip）：实测 134KB 明文仍被出口路径截断、64KB gzip 通过；offset 重传幂等，失败重试一次
     const assetGroups: Array<{ list: string; entries: typeof uploaded }> = [
       { list: 'images', entries: uploadedGallery },
       { list: 'descriptionImages', entries: uploaded.filter(item => item.kind === 'desc') },
@@ -237,7 +237,7 @@ export class SupplyProductDownloadService {
       { list: 'files', entries: uploaded.filter(item => item.kind === 'file') },
       { list: 'images', entries: uploadedPackAsset ? [uploadedPackAsset] : [] }
     ]
-    const CHUNK_CHARS = 700_000
+    const CHUNK_CHARS = 48_000
     for (const group of assetGroups) {
       for (const entry of group.entries) {
         const base64 = (entry.buffer ?? Buffer.alloc(0)).toString('base64')
@@ -246,8 +246,8 @@ export class SupplyProductDownloadService {
           const payload = JSON.stringify({ list: group.list, name: entry.file, contentType: entry.contentType, chunk: base64.slice(offset, offset + CHUNK_CHARS), offset, done })
           const send = () => fetch(`${serverUrl}/api/product-pages/${result.pageId}/assets`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
-            body: payload
+            headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },
+            body: gzipSync(Buffer.from(payload, 'utf8'))
           })
           let assetResponse = await send()
           if (!assetResponse.ok) assetResponse = await send()

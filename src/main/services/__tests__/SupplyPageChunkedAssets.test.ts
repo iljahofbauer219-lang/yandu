@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
  * 用户口径（2026-11-29 16:30 截图，换网 119.143.81.64 仍复现）：下载图文弹「服务器建页失败 HTTP 400」。
  * 实锤根因＝客户端出口路径对 >~1MB 上传重置（5.36MB 原样/gzip 3.6MB/chunked 均截断），app 收截断 body 报
  * FST_ERR_CTP_INVALID_JSON_BODY。gzip 双端已部署仍不够 → 建页改小 body（meta+html，资产数组置空）＋
- * 资产按 ≤700KB base64 分块 POST /:pageId/assets positional write 追加（offset 重传幂等、失败重试一次）。
+ * 资产按 ≤48KB base64 分块（逐块 gzip）POST /:pageId/assets positional write 追加（offset 重传幂等、失败重试一次）。
  */
 const svc = readFileSync(path.resolve(process.cwd(), 'src/main/services/SupplyProductDownloadService.ts'), 'utf8')
 const routes = readFileSync(path.resolve(process.cwd(), 'server/src/modules/product-pages/routes.ts'), 'utf8')
@@ -19,9 +19,11 @@ describe('建页小body＋资产分块追加', () => {
     expect(svc).toContain('fileAssets: [],')
     expect(svc).not.toContain('images: uploadedGallery.map(toAssetPayload)')
   })
-  it('client 分块 ≤700KB＋offset 幂等＋失败重试一次＋中文全文报错', () => {
-    expect(svc).toContain('const CHUNK_CHARS = 700_000')
+  it('client 分块 ≤48KB base64 且逐块 gzip（实测 134KB 明文仍被截断、64KB gzip 通过）＋offset 幂等＋失败重试一次＋中文全文报错', () => {
+    expect(svc).toContain('const CHUNK_CHARS = 48_000')
     expect(svc).toContain('/api/product-pages/${result.pageId}/assets')
+    expect(svc).toContain("headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },")
+    expect(svc).toContain('body: gzipSync(Buffer.from(payload, \'utf8\'))')
     expect(svc).toContain('if (!assetResponse.ok) assetResponse = await send()')
     expect(svc).toContain('supplyPageCreationFailureMessage(assetResponse.status')
   })
