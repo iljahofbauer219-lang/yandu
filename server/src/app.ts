@@ -1,6 +1,7 @@
 import cors from '@fastify/cors'
 import jwt from '@fastify/jwt'
 import Fastify from 'fastify'
+import { gunzipSync } from 'node:zlib'
 import { ZodError } from 'zod'
 import { config } from './config.js'
 import { HttpError } from './lib/errors.js'
@@ -27,6 +28,20 @@ import { linduoPricingRoutes } from './modules/linduo/pricing-routes.js'
 export async function buildApp() {
   const app = Fastify({
     logger: { level: process.env.LOG_LEVEL ?? 'info' }
+  })
+
+  // 大体积建页请求体 gzip 传输（客户端出口路径对 >~1MB 明文上传会重置）；兼容未压缩旧客户端
+  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
+    try {
+      const raw = request.headers['content-encoding'] === 'gzip' ? gunzipSync(body as Buffer) : (body as Buffer)
+      const text = raw.toString('utf8')
+      if (/"__proto__"|"constructor"\s*:/.test(text)) throw new Error('prototype pollution guard')
+      done(null, JSON.parse(text))
+    } catch {
+      const error = new Error("Body is not valid JSON but content-type is set to 'application/json'") as Error & { statusCode?: number }
+      error.statusCode = 400
+      done(error, undefined)
+    }
   })
 
   await app.register(cors, { origin: config.corsOrigin === '*' ? true : config.corsOrigin })

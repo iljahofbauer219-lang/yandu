@@ -3291,6 +3291,17 @@ ipcMain.handle('warehouse:download', async (_event, warehouseProductId: string, 
   } catch (error) {
     // IPC 不保留自定义 error.code：会话过期以消息码透传，渲染端刷新后重试一次
     if ((error as { code?: string }).code === 'SERVER_SESSION_EXPIRED') throw new Error('SERVER_SESSION_EXPIRED')
+    // 供应会话失效（重启丢会话级 cookie / 服务端过期）：按已存凭据自动恢复登录后重试一次，不把重新登录甩给用户
+    if ((error as { code?: string }).code === 'SUPPLY_LOGIN_REQUIRED') {
+      const activationVersion = await workspace.ensureGigaSupplyView()
+      const row = database.getMarketplaceCredential('supply:GIGACLOUD:default')
+      let password = ''
+      if (row?.encrypted_password && secretStorageAvailable()) password = tryDecryptSecret(row.encrypted_password)
+      const restored = activationVersion === null ? null : await workspace.ensureGigaCloudLogin(row?.username || '', password, row?.automation_mode === 'AUTO_FILL', activationVersion)
+      if (restored?.loginStatus === 'ONLINE') {
+        return await new SupplyProductDownloadService(database, workspace).download(warehouseProductId, accessToken)
+      }
+    }
     throw error
   }
 })

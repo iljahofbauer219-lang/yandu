@@ -336,6 +336,39 @@ export async function productPageRoutes(app: FastifyInstance) {
     return { pageId, url: `/product-pages/${pageId}` }
   })
 
+  // 分块追加资产：客户端出口路径对 >~1MB 上传会重置（实测 5.36MB/gzip 3.6MB 均截断），
+  // 建页改小 body 后资产按 ≤700KB base64 分块 positional write 追加；offset 重传幂等
+  app.post('/:pageId/assets', {
+    bodyLimit: 2 * 1024 * 1024,
+    preHandler: [app.requirePermission('product.edit')]
+  }, async request => {
+    const { pageId } = request.params as { pageId: string }
+    const body = request.body as { list?: string; name?: string; contentType?: string; chunk?: string; offset?: number; done?: boolean }
+    const dir = assertPageId(pageId)
+    const meta = await readMeta(dir)
+    if (!meta || meta.orgId !== request.currentUser.orgId) {
+      throw httpError(403, 'PAGE_ID_FORBIDDEN', '无权覆盖该产品页')
+    }
+    const list = body.list === 'descriptionImages' || body.list === 'videos' || body.list === 'files' ? body.list : 'images'
+    if (typeof body.name !== 'string' || !ASSET_NAME_PATTERN.test(body.name)) throw httpError(400, 'INVALID_ASSET', '资产名不合法')
+    const assetsDir = path.join(dir, 'assets')
+    await fsp.mkdir(assetsDir, { recursive: true })
+    const offset = Number.isInteger(body.offset) && (body.offset as number) >= 0 ? (body.offset as number) : 0
+    const chunk = Buffer.from(typeof body.chunk === 'string' ? body.chunk : '', 'base64')
+    const handle = await fsp.open(path.join(assetsDir, body.name), offset === 0 ? 'w' : 'r+')
+    try {
+      await handle.write(chunk, 0, chunk.length, offset)
+    } finally {
+      await handle.close()
+    }
+    if (body.done) {
+      const entries = Array.isArray(meta[list]) ? (meta[list] as Array<{ name: string; contentType: string }>) : []
+      meta[list] = [...entries.filter(item => item.name !== body.name), { name: body.name, contentType: typeof body.contentType === 'string' ? body.contentType : '' }]
+      await fsp.writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
+    }
+    return { ok: true, name: body.name, offset, bytes: chunk.length, done: Boolean(body.done) }
+  })
+
   app.get('/', async request => {
     const root = pagesRoot()
     if (!(await pathExists(root))) return { items: [] }

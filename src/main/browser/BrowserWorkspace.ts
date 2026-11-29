@@ -464,7 +464,8 @@ export class BrowserWorkspace {
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       return await this.readSupplyProductPageOn(window.webContents, warehouseCode, parsed, name)
     } catch (error) {
-      if (error instanceof Error && error.message.includes('要求安全验证')) {
+      const message = error instanceof Error ? error.message : ''
+      if (message.includes('要求安全验证') || message.includes('当前为未登录态') || message.includes('登录状态已失效')) {
         const live = await this.visibleSupplyCarrier(warehouseCode, parsed.toString())
         if (live) {
           try {
@@ -502,7 +503,7 @@ export class BrowserWorkspace {
       const issue = await wc.executeJavaScript(String.raw`(() => {
         const text=(document.body?.innerText||'').slice(0,12000), url=location.href
         const challenge=${challengeRegexSource('VERIFY_RATE')}.test(text+' '+url)
-        const productData=/单价\(件\)|可售库存|产品规格|打包费|Item Code/i.test(text)
+        const productData=/单价\(件\)|可售库存|产品规格|打包费|Item Code|Unit Price|Sellable Inventory|Packing Fee/i.test(text)
         if (challenge&&!productData) return 'VERIFY'
         if (${loginRegexSource('SUPPLY_FULL')}.test(text+' '+url)) return 'LOGIN'
         return ''
@@ -527,12 +528,13 @@ export class BrowserWorkspace {
           const text=((document.body?.innerText||'')+' '+(document.body?.textContent||'')).replace(/\s+/g,' ')
           return {
             loginEntry: /登录\/注册|立即登录|请登录|sign in/i.test(text),
-            anonMask: /Login To See Price|登录后查看|登录可见|登录后可见|(?:Return Rate|First Arrival Date|退返品率|首次到库时间)\s*[:：]?\s*\*\*/i.test(text),
-            loggedIn: /退出登录|个人中心|我的订单|下载次数|下载素材包|logout|my orders/i.test(text),
-            productData: /单价\(件\)|可售库存|产品规格|打包费/.test(text)
+            anonMask: /Login To See Price|登录后查看|登录可见|登录后可见/i.test(text),
+            maskedRate: /(?:Return Rate|First Arrival Date|退返品率|首次到库时间)\s*[:：]?\s*\*\*/i.test(text),
+            loggedIn: /退出登录|退出|个人中心|我的订单|下载次数|下载素材包|logout|log out|sign out|my orders|my seller|buyer中心|buyer center/i.test(text),
+            productData: /单价\(件\)|可售库存|产品规格|打包费|Unit Price|Sellable Inventory|Packing Fee|Item Code/i.test(text)
           }
-        })()`) as { loginEntry: boolean; anonMask: boolean; loggedIn: boolean; productData: boolean }
-        const anonymous = sessionGate.anonMask || (sessionGate.loginEntry && !sessionGate.loggedIn && !sessionGate.productData)
+        })()`) as { loginEntry: boolean; anonMask: boolean; maskedRate: boolean; loggedIn: boolean; productData: boolean }
+        const anonymous = sessionGate.anonMask || (sessionGate.maskedRate && !sessionGate.loggedIn) || (sessionGate.loginEntry && !sessionGate.loggedIn && !sessionGate.productData)
         if (anonymous && !sessionGate.loggedIn) {
           const gateError = new Error(`${name}当前为未登录态：商品页价格/规格/文件区被登录墙遮挡（掩码或 Login To See Price），继续下载只会得到残缺详情页。请先在 IE浏览 中登录${name}后重试`) as Error & { code?: string }
           gateError.code = 'SUPPLY_LOGIN_REQUIRED'

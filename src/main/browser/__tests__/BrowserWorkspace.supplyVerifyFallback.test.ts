@@ -20,7 +20,7 @@ const readOn = ws.slice(readOnStart, readOnStart + 2600)
 describe('隐藏窗VERIFY回落已登录可见页签', () => {
   it('wrapper 捕获安全验证错→visibleSupplyCarrier→readOn 复抓', () => {
     expect(wrapperStart).toBeGreaterThan(-1)
-    expect(wrapper).toContain("if (error instanceof Error && error.message.includes('要求安全验证')) {")
+    expect(wrapper).toContain("if (message.includes('要求安全验证') || message.includes('当前为未登录态') || message.includes('登录状态已失效')) {")
     expect(wrapper).toContain('const live = await this.visibleSupplyCarrier(warehouseCode, parsed.toString())')
     expect(wrapper).toContain('return await this.readSupplyProductPageOn(live, warehouseCode, parsed, name)')
     expect(wrapper).toContain('throw error')
@@ -40,7 +40,7 @@ describe('隐藏窗VERIFY回落已登录可见页签', () => {
 describe('VERIFY判定加商品数据上下文', () => {
   it('有商品数据即非验证页（防已登录正常页裸词误命中）', () => {
     expect(readOn).toContain("const challenge=${challengeRegexSource('VERIFY_RATE')}.test(text+' '+url)")
-    expect(readOn).toContain('const productData=/单价\\(件\\)|可售库存|产品规格|打包费|Item Code/i.test(text)')
+    expect(readOn).toContain('const productData=/单价\\(件\\)|可售库存|产品规格|打包费|Item Code|Unit Price|Sellable Inventory|Packing Fee/i.test(text)')
     expect(readOn).toContain("if (challenge&&!productData) return 'VERIFY'")
   })
   it('真验证页（无商品数据）仍抛原中文错不放宽', () => {

@@ -5,6 +5,7 @@
  *      → POST {server}/api/product-pages（accessToken 经 IPC 传入）→ supply_product_downloads 表建档（pageId/pageUrl，重下载覆盖同页）。
  * 页面形态：源页 HTML 原样 + 图片本地化（失败图片保留源站直链），与采集源高度一致。
  */
+import { gzipSync } from 'node:zlib'
 import type { SupplyProductDownload } from '../../shared/contracts'
 import type { AppDatabase } from '../database/AppDatabase'
 import type { BrowserWorkspace } from '../browser/BrowserWorkspace'
@@ -149,7 +150,6 @@ export class SupplyProductDownloadService {
       url: uploadedFileAssetByIndex.get(index) ? `assets/${uploadedFileAssetByIndex.get(index)}` : ''
     }))
     const materialPackAsset = uploadedPackAsset ? `assets/${uploadedPackAsset.file}` : ''
-    const toAssetPayload = (entry: ImageEntry) => ({ name: entry.file, contentType: entry.contentType, dataBase64: (entry.buffer ?? Buffer.alloc(0)).toString('base64') })
     const failedCount = assets.length - uploaded.length
     if (!uploadedGallery.length) {
       const record: SupplyProductDownload = {
@@ -181,8 +181,9 @@ export class SupplyProductDownloadService {
     const existingPageId = this.database.getSupplyDownload(warehouseProductId)?.pageId || undefined
     const response = await fetch(`${serverUrl}/api/product-pages`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify({
+      headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },
+      // 移动网络路径对 >~1MB 明文上传会重置连接（实测 5.36MB 原样重放即断）；gzip 后约 1MB 量级避开阈值
+      body: gzipSync(Buffer.from(JSON.stringify({
         pageId: existingPageId,
         warehouseProductId: product.id,
         warehouseCode: product.warehouseCode,
@@ -193,11 +194,11 @@ export class SupplyProductDownloadService {
         specs: extracted.specs,
         descriptionText: extracted.descriptionText,
         html,
-        images: uploadedGallery.map(toAssetPayload),
-        descriptionImages: uploaded.filter(item => item.kind === 'desc').map(toAssetPayload),
-        videos: uploaded.filter(item => item.kind === 'video').map(toAssetPayload),
-        fileAssets: uploaded.filter(item => item.kind === 'file').map(toAssetPayload),
-        packAsset: uploadedPackAsset ? toAssetPayload(uploadedPackAsset) : undefined,
+        images: [],
+        descriptionImages: [],
+        videos: [],
+        fileAssets: [],
+        packAsset: undefined,
         category: extracted.category ?? '',
         itemCode: extracted.itemCode ?? '',
         firstStockAt: extracted.firstStockAt ?? '',
@@ -215,7 +216,7 @@ export class SupplyProductDownloadService {
         files: filesPayload,
         features: extracted.features ?? [],
         descriptionFlow: extracted.descriptionFlow ?? []
-      })
+      }), 'utf8'))
     })
     if (response.status === 401) {
       const error = new Error('登录会话已过期，请重新登录后重试') as Error & { code?: string }
@@ -227,6 +228,36 @@ export class SupplyProductDownloadService {
       throw new Error(supplyPageCreationFailureMessage(response.status, String(data?.message || '')))
     }
     const result = parseSupplyPageCreationBody(await response.text(), response.status)
+
+    // 资产分块追加（≤700KB base64/请求）：大上传会被客户端出口路径重置；offset 重传幂等，失败重试一次
+    const assetGroups: Array<{ list: string; entries: typeof uploaded }> = [
+      { list: 'images', entries: uploadedGallery },
+      { list: 'descriptionImages', entries: uploaded.filter(item => item.kind === 'desc') },
+      { list: 'videos', entries: uploaded.filter(item => item.kind === 'video') },
+      { list: 'files', entries: uploaded.filter(item => item.kind === 'file') },
+      { list: 'images', entries: uploadedPackAsset ? [uploadedPackAsset] : [] }
+    ]
+    const CHUNK_CHARS = 700_000
+    for (const group of assetGroups) {
+      for (const entry of group.entries) {
+        const base64 = (entry.buffer ?? Buffer.alloc(0)).toString('base64')
+        for (let offset = 0; offset === 0 || offset < base64.length; offset += CHUNK_CHARS) {
+          const done = offset + CHUNK_CHARS >= base64.length
+          const payload = JSON.stringify({ list: group.list, name: entry.file, contentType: entry.contentType, chunk: base64.slice(offset, offset + CHUNK_CHARS), offset, done })
+          const send = () => fetch(`${serverUrl}/api/product-pages/${result.pageId}/assets`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
+            body: payload
+          })
+          let assetResponse = await send()
+          if (!assetResponse.ok) assetResponse = await send()
+          if (!assetResponse.ok) {
+            const data = await assetResponse.json().catch(() => null) as { message?: string } | null
+            throw new Error(supplyPageCreationFailureMessage(assetResponse.status, String(data?.message || '')))
+          }
+        }
+      }
+    }
 
     const record: SupplyProductDownload = {
       warehouseProductId,
