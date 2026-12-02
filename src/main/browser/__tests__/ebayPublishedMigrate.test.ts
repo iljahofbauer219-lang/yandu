@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 /**
  * 已上架转出：主进程回收入口（写 listing ref＋移除本地行，与自动链同口径、幂等）＋
- * 对账兜底（仅 draft ref 行；店铺页签停在刊登编辑页时跳过本轮、事后还原地址，不拉走用户开着的页）＋
+ * 对账兜底（仅 draft ref 行；对账与读回全部走后台视图，不导航用户开着的页签）＋
  * 自动链改共用 shared 正向证据函数。
  */
 const read = (...parts: string[]) => readFileSync(path.join(__dirname, '..', '..', '..', ...parts), 'utf8')
@@ -38,14 +38,14 @@ describe('reconcile-published · 对账兜底', () => {
   })
 })
 
-describe('reconcileEbayPublishedDrafts · 不拉走用户开着的刊登页', () => {
+describe('reconcileEbayPublishedDrafts · 对账全走后台视图，不拉走用户开着的页', () => {
   const start = ws.indexOf('async reconcileEbayPublishedDrafts(')
-  const body = ws.slice(start, start + 1600)
-  it('编辑页跳过本轮；对账后还原对账前地址；逐行找在架且单行失败不阻断', () => {
+  const body = ws.slice(start, ws.indexOf('async readEbayActiveListingRow(', start))
+  it('逐行找在架；查在后台视图，用户页签零导航零还原', () => {
     expect(start).toBeGreaterThan(-1)
-    expect(body).toContain('if(/\\/(lstng|sl\\/list)/i.test(before))return []')
-    expect(body).toContain('this.findEbayActiveListingIdByTitle(row.title)')
-    expect(body).toContain('await tab.view.webContents.loadURL(before).catch(()=>undefined)')
+    expect(body).toContain('this.findEbayActiveListingIdByTitle(row.title,accountId)')
+    expect(body).not.toContain('loadURL(before)')
+    expect(body).not.toContain('tab.view.webContents')
   })
 })
 
@@ -79,13 +79,15 @@ describe('转出落位 · 会话店铺无 OAuth 也能进线上产品与目录',
     expect(main).toContain('removeEbayLocalProduct(localProductId)\n  await landEbayPublishedListing(storeId,itemId)')
     expect(main).toContain('removeEbayLocalProduct(row.id)\n    await landEbayPublishedListing(storeId,hit.itemId)')
   })
-  it('readEbayActiveListingRow：编辑页跳过＋刮完还原＋按 itm 链接定位行', () => {
+  it('readEbayActiveListingRow：走后台视图＋按 itm 链接定位行', () => {
     const start = ws.indexOf('async readEbayActiveListingRow(')
-    const body = ws.slice(start, start + 2200)
+    const body = ws.slice(start, ws.indexOf('ensureEbayScopeViewBounds(', start))
     expect(start).toBeGreaterThan(-1)
-    expect(body).toContain('if(/\\/(lstng|sl\\/list)/i.test(before))return null')
+    expect(body).toContain('this.runEbayBackgroundScrape(accountId,')
+    expect(body).toContain('this.ensureEbayBackgroundView(accountId).webContents')
     expect(body).toContain("a[href*=\"/itm/\"]")
-    expect(body).toContain('await tab.view.webContents.loadURL(before).catch(()=>undefined)')
+    expect(body).not.toContain('loadURL(before)')
+    expect(body).not.toContain('tab.view.webContents')
   })
   it('空 ref 行按 listings 在架对账清理（下载到本地重建的已上架行不再滞留），排除在优化行', () => {
     const start = main.indexOf("ipcMain.handle('ebay:local-products:reconcile-published'")

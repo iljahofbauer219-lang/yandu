@@ -3723,7 +3723,7 @@ function startEbayBackgroundScheduler(){
         }
         await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
         workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
-        const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title).catch(()=>null)
+        const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title,`ebay:${cfg.storeId}`).catch(()=>null)
         if(activeHit&&activeHit.itemId){
           markEbayDraftPublished(cfg.storeId,product.listingId,activeHit.itemId)
           database.setEbayLocalProductPublishRef(id,{kind:'listing',id:activeHit.itemId,at:new Date().toISOString()})
@@ -3803,9 +3803,14 @@ ipcMain.handle('ebay:local-products:migrate-published', async (_event, storeId:s
   return {migrated:true,title:product.title,itemId}
 })
 // 对账兜底：仅 draft ref 行参与；命中在架即回收，覆盖「提交时 App 不在场/实时监听漏跳」
+// 同店铺对账在飞时跳过本轮：单轮要跑几十秒，60 秒节拍会叠加成连续刮页
+const reconcileInFlight=new Set<string>()
 ipcMain.handle('ebay:local-products:reconcile-published', async (_event, storeId:string, excludeIds?:string[]) => {
   if(!database)throw new Error('数据库尚未初始化')
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
+  if(reconcileInFlight.has(storeId))return []
+  reconcileInFlight.add(storeId)
+  try{
   const migrated:Array<{localProductId:string;title:string;itemId:string}>=[]
   // 存量heal：已进发布流程（draft ref/draftSavedAt）但本地行已不在的优品草稿，
   // 同步 listings 存在同标题 ACTIVE 即写回 listing 态（幂等，覆盖历史漏写回）
@@ -3847,6 +3852,7 @@ ipcMain.handle('ebay:local-products:reconcile-published', async (_event, storeId
     migrated.push({localProductId:row.id,title:row.title,itemId:row.listingId})
   }
   return migrated
+  }finally{reconcileInFlight.delete(storeId)}
 })
 ipcMain.handle('ebay:listings:remove-local', (_event, storeId:string, listingId:string) => {
   if(!database)throw new Error('eBay 产品库尚未初始化')

@@ -175,6 +175,10 @@ export class BrowserWorkspace {
   private readonly detailTabs = new Map<string, DetailTab>()
   // 保存草稿须与填写同页签：记录最近一次 fillCurrentEbayTab 所用页签，避免回落任意 lstng 页签存错页
   private lastFillTabId:string|null=null
+  // 后台对账视图：与店铺页签同登录分区，但不 attach、不发状态，用户正在看的页面不会被拉走
+  private readonly ebayBackgroundViews=new Map<string,WebContentsView>()
+  // 同店铺后台刮取串行：并发导航同一视图会互相打断（loadURL 被中止），按店铺排队
+  private readonly ebayBackgroundScrapeChains=new Map<string,Promise<unknown>>()
   private active: Platform = '1688'
   private activeTabId = 'home-1688'
   private attached: WebContentsView | null = null
@@ -2400,57 +2404,83 @@ export class BrowserWorkspace {
     return {paymentPolicy:pick('paymentPolicy'),shippingPolicy:pick('shippingPolicy'),returnPolicy:pick('returnPolicy'),itemLocation:location,postalCode:postal}
   }
 
-  async findEbayActiveListingIdByTitle(title:string):Promise<{itemId:string;draftId?:string;url:string}> {
-    let tab=this.detailTabs.get(this.activeTabId)
-    const isEbay=(u:string)=>/^https:\/\/([a-z0-9-]+\.)*ebay\.com\//.test(u)
-    if(!tab||!isEbay(tab.view.webContents.getURL()))tab=[...this.detailTabs.values()].find(t=>isEbay(t.view.webContents.getURL()))
-    if(!tab)throw new Error('当前没有可用的 eBay 页签，无法找回在线商品')
-    await tab.view.webContents.loadURL('https://www.ebay.com/sh/lst/active').catch(()=>undefined)
-    const norm=(v:string)=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase()
-    const want=norm(title)
-    for(let attempt=0;attempt<10;attempt+=1){
-      await this.sleep(900)
-      const id=await tab.view.webContents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const want=${JSON.stringify(want)};const row=[...document.querySelectorAll('tr,li,[role=row],article')].find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector('a[href*="/itm/"]'):[...document.querySelectorAll('a[href*="/itm/"]')].find(x=>norm(x.textContent).includes(want));if(!a)return '';const m=(a.href||'').match(/\\/itm\\/(?:[^/]+\\/)?(\\d{9,15})/);return m?m[1]:''})()`,true) as string
-      if(id)return {itemId:id,draftId:'',url:tab.view.webContents.getURL()}
-    }
-    await tab.view.webContents.loadURL('https://www.ebay.com/sh/lst/drafts').catch(()=>undefined)
-    for(let attempt=0;attempt<10;attempt+=1){
-      await this.sleep(900)
-      const draftId=await tab.view.webContents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const want=${JSON.stringify(want)};const row=[...document.querySelectorAll('tr,li,[role=row],article')].find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector('a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]'):[...document.querySelectorAll('a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]')].find(x=>norm(x.textContent).includes(want));if(!a)return '';const m=(a.href||'').match(/draft_?id=(\\d{6,})/i);return m?m[1]:''})()`,true) as string
-      if(draftId)return {itemId:'',draftId,url:tab.view.webContents.getURL()}
-    }
-    return {itemId:'',draftId:'',url:tab.view.webContents.getURL()}
+  /** 后台对账视图：与店铺页签同登录分区，不 attach 到窗口、不发状态，用户正在看的页面不会被拉走 */
+  private ensureEbayBackgroundView(accountId:string):WebContentsView{
+    const existing=this.ebayBackgroundViews.get(accountId)
+    if(existing&&!existing.webContents.isDestroyed())return existing
+    const view=new WebContentsView({webPreferences:{partition:`persist:login:${accountId}`,nodeIntegration:false,contextIsolation:true,sandbox:true}})
+    view.setBackgroundColor('#ffffff')
+    view.webContents.setUserAgent(view.webContents.getUserAgent().replace(/\sElectron\/[^\s]+/g,'').replace(/\scross-border-sourcing-desktop\/[^\s]+/g,''))
+    const allowed=(raw:string)=>{try{const next=new URL(raw);return next.protocol==='https:'&&EBAY_SITE_ROOT_DOMAINS.some(domain=>next.hostname===domain||next.hostname.endsWith('.'+domain))}catch{return false}}
+    view.webContents.on('will-navigate',(event,next)=>{if(!allowed(next))event.preventDefault()})
+    // 未附着的视图默认 0×0，eBay 列表页不渲染字段；给足尺寸让页面正常渲染
+    view.setBounds({x:0,y:0,width:1280,height:900})
+    this.ebayBackgroundViews.set(accountId,view)
+    return view
   }
-  /** 对账兜底：逐行去在售栏找正向上架证据；店铺页签停在刊登编辑页时跳过本轮、对账后还原对账前地址，不拉走用户开着的页 */
+  /** 同店铺后台刮取串行化：并发导航同一视图会互相打断（loadURL 被中止），按店铺排队 */
+  private runEbayBackgroundScrape<T>(accountId:string,task:()=>Promise<T>):Promise<T>{
+    const previous=this.ebayBackgroundScrapeChains.get(accountId)||Promise.resolve()
+    const next=previous.catch(()=>undefined).then(task)
+    this.ebayBackgroundScrapeChains.set(accountId,next.then(()=>undefined,()=>undefined))
+    return next
+  }
+  /** 店铺作用域会话 id（partition 用）：当前 eBay 页签或任一 eBay 页签 */
+  private resolveEbayScopeId():string{
+    const isEbayScope=(tab:DetailTab)=>Boolean(tab.scopeId&&tab.scopeId.startsWith('ebay:'))
+    const active=this.detailTabs.get(this.activeTabId)
+    if(active&&!active.view.webContents.isDestroyed()&&isEbayScope(active))return active.scopeId as string
+    const fallback=[...this.detailTabs.values()].find(tab=>isEbayScope(tab)&&!tab.view.webContents.isDestroyed())
+    return fallback?.scopeId||''
+  }
+  /** 在售/草稿搜索：走后台视图（用户当前可见页签不被导航），同店铺串行 */
+  async findEbayActiveListingIdByTitle(title:string, accountId?:string):Promise<{itemId:string;draftId?:string;url:string}> {
+    const scopeId=accountId||this.resolveEbayScopeId()
+    if(!scopeId)throw new Error('当前没有可用的 eBay 页签，无法找回在线商品')
+    return this.runEbayBackgroundScrape(scopeId, async()=>{
+      const contents=this.ensureEbayBackgroundView(scopeId).webContents
+      const norm=(v:string)=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase()
+      const want=norm(title)
+      await contents.loadURL('https://www.ebay.com/sh/lst/active').catch(()=>undefined)
+      for(let attempt=0;attempt<10;attempt+=1){
+        await this.sleep(900)
+        const id=await contents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const want=${JSON.stringify(want)};const row=[...document.querySelectorAll('tr,li,[role=row],article')].find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector('a[href*="/itm/"]'):[...document.querySelectorAll('a[href*="/itm/"]')].find(x=>norm(x.textContent).includes(want));if(!a)return '';const m=(a.href||'').match(/\\/itm\\/(?:[^/]+\\/)?(\\d{9,15})/);return m?m[1]:''})()`,true) as string
+        if(id)return {itemId:id,draftId:'',url:contents.getURL()}
+      }
+      await contents.loadURL('https://www.ebay.com/sh/lst/drafts').catch(()=>undefined)
+      for(let attempt=0;attempt<10;attempt+=1){
+        await this.sleep(900)
+        const draftId=await contents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const want=${JSON.stringify(want)};const row=[...document.querySelectorAll('tr,li,[role=row],article')].find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector('a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]'):[...document.querySelectorAll('a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]')].find(x=>norm(x.textContent).includes(want));if(!a)return '';const m=(a.href||'').match(/draft_?id=(\\d{6,})/i);return m?m[1]:''})()`,true) as string
+        if(draftId)return {itemId:'',draftId,url:contents.getURL()}
+      }
+      return {itemId:'',draftId:'',url:contents.getURL()}
+    })
+  }
+  /** 对账兜底：逐行去在售栏找正向上架证据；全程走后台视图，不拉走用户开着的页 */
   async reconcileEbayPublishedDrafts(accountId:string, rows:Array<{id:string;title:string}>):Promise<Array<{localProductId:string;itemId:string}>> {
     const tabs=[...this.detailTabs.values()].filter(item=>item.scopeId===accountId&&!item.view.webContents.isDestroyed())
-    const tab=tabs.find(item=>item.view===this.attached)||tabs[0]
-    if(!tab)return []
-    const before=tab.view.webContents.getURL()
-    if(/\/(lstng|sl\/list)/i.test(before))return []
+    if(!tabs.length)return []
     const out:Array<{localProductId:string;itemId:string}>=[]
     for(const row of rows){
-      try{const found=await this.findEbayActiveListingIdByTitle(row.title);if(/^\d{6,}$/.test(found.itemId))out.push({localProductId:row.id,itemId:found.itemId})}catch{/* 单行读回失败不阻断其余行，下轮再试 */}
+      try{const found=await this.findEbayActiveListingIdByTitle(row.title,accountId);if(/^\d{6,}$/.test(found.itemId))out.push({localProductId:row.id,itemId:found.itemId})}catch{/* 单行读回失败不阻断其余行，下轮再试 */}
     }
-    if(before!==tab.view.webContents.getURL())await tab.view.webContents.loadURL(before).catch(()=>undefined)
     return out
   }
-  /** 刮在售栏指定 itemId 行字段供转出后落线上产品；页签停在刊登编辑页时跳过、刮完还原地址，不拉走用户开着的页 */
+  /** 刮在售栏指定 itemId 行字段供转出后落线上产品；走后台视图，不拉走用户开着的页 */
   async readEbayActiveListingRow(accountId:string, itemId:string):Promise<{title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null> {
     const tabs=[...this.detailTabs.values()].filter(item=>item.scopeId===accountId&&!item.view.webContents.isDestroyed())
-    const tab=tabs.find(item=>item.view===this.attached)||tabs[0]
-    if(!tab)return null
-    const before=tab.view.webContents.getURL()
-    if(/\/(lstng|sl\/list)/i.test(before))return null
-    if(!/\/sh\/lst\/active/.test(before))await tab.view.webContents.loadURL('https://www.ebay.com/sh/lst/active').catch(()=>undefined)
-    let row:{title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null=null
-    for(let attempt=0;attempt<10;attempt+=1){
-      await this.sleep(900)
-      row=await tab.view.webContents.executeJavaScript(`(()=>{const id=${JSON.stringify(itemId)};const a=[...document.querySelectorAll('a[href*="/itm/"]')].find(x=>(x.href||'').includes('/itm/'+id));if(!a)return null;const tr=a.closest('tr,[role=row],li,article')||a.parentElement;const clean=v=>(v||'').replace(/\\s+/g,' ').trim();const img=tr?tr.querySelector('img'):null;const cells=tr?[...tr.querySelectorAll('td')]:[];const priceText=clean((cells.find(c=>/\\$|RMB|￥/.test(c.textContent||''))||{}).textContent||'');const m=priceText.match(/\\$\\s*([0-9][0-9,.]*)/);const qtyCell=cells.find(c=>/^\\d+$/.test(clean(c.textContent)));return {title:clean(a.textContent),price:m?m[1].replace(/,/g,''):((priceText.match(/([0-9][0-9,.]*)/)||[])[1]||''),currency:m?'USD':(/RMB|￥/.test(priceText)?'CNY':'USD'),quantity:qtyCell?parseInt(clean(qtyCell.textContent),10):0,imageUrl:img?(img.src||''):'',viewUrl:'https://www.ebay.com/itm/'+id}})()`,true) as {title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null
-      if(row)break
-    }
-    if(before!==tab.view.webContents.getURL())await tab.view.webContents.loadURL(before).catch(()=>undefined)
-    return row
+    if(!tabs.length)return null
+    return this.runEbayBackgroundScrape(accountId, async()=>{
+      const contents=this.ensureEbayBackgroundView(accountId).webContents
+      await contents.loadURL('https://www.ebay.com/sh/lst/active').catch(()=>undefined)
+      let row:{title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null=null
+      for(let attempt=0;attempt<10;attempt+=1){
+        await this.sleep(900)
+        row=await contents.executeJavaScript(`(()=>{const id=${JSON.stringify(itemId)};const a=[...document.querySelectorAll('a[href*="/itm/"]')].find(x=>(x.href||'').includes('/itm/'+id));if(!a)return null;const tr=a.closest('tr,[role=row],li,article')||a.parentElement;const clean=v=>(v||'').replace(/\\s+/g,' ').trim();const img=tr?tr.querySelector('img'):null;const cells=tr?[...tr.querySelectorAll('td')]:[];const priceText=clean((cells.find(c=>/\\$|RMB|￥/.test(c.textContent||''))||{}).textContent||'');const m=priceText.match(/\\$\\s*([0-9][0-9,.]*)/);const qtyCell=cells.find(c=>/^\\d+$/.test(clean(c.textContent)));return {title:clean(a.textContent),price:m?m[1].replace(/,/g,''):((priceText.match(/([0-9][0-9,.]*)/)||[])[1]||''),currency:m?'USD':(/RMB|￥/.test(priceText)?'CNY':'USD'),quantity:qtyCell?parseInt(clean(qtyCell.textContent),10):0,imageUrl:img?(img.src||''):'',viewUrl:'https://www.ebay.com/itm/'+id}})()`,true) as {title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null
+        if(row)break
+      }
+      return row
+    })
   }
   /** 后台调度/读回用视图保尺寸：未附着视图默认 0×0 会让 eBay 页不渲染字段；只设尺寸不附着 */
   ensureEbayScopeViewBounds(accountId:string){

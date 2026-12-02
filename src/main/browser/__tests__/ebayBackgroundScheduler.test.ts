@@ -33,7 +33,7 @@ describe('主进程后台调度', () => {
   })
   it('执行链复用 shared＋内部函数；成功后删条目写 DB＋事件', () => {
     expect(body.indexOf('ensureEbayScopeViewBounds')).toBeLessThan(body.indexOf('const activeHit=await workspace.findEbayActiveListingIdByTitle'))
-    expect(body).toContain('const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title).catch(()=>null)')
+    expect(body).toContain('const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title,`ebay:${cfg.storeId}`).catch(()=>null)')
     expect(body).toContain('检测到已在架，转出本地环节')
     expect(body).toContain('runScheduledPublishChain({title:product.title,skipFill:savedDraft,')
     expect(body).toContain('fillCurrentTabInternal(id,\'auto\',undefined)')
