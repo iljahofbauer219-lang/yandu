@@ -64,3 +64,14 @@ describe('eBay 草稿去重 · 续作一律用 eBay 原链接', () => {
     expect(app).toContain('ref.url||buildEbayDraftContinueUrl(ref.id)')
   })
 })
+
+describe('eBay 草稿去重 · 同产品在飞门禁', () => {
+  it('主进程用 single-flight 串行化同一产品的准备动作', () => {
+    expect(main).toContain('createEbaySingleFlight')
+    expect(main).toContain('ebayPrepareFlight.run(localProductId')
+  })
+  it('调度器与手动两条链走同一个门禁入口', () => {
+    expect(main).toContain('prepareLocalProductRevisionInternal')
+    expect(main).toContain('prepareLocalProductRevisionOnce')
+  })
+})

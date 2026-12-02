@@ -85,3 +85,25 @@ export function withEbayDraftUrl(next: EbayPublishRef, previous?: EbayPublishRef
   if (previous.id && next.id && previous.id !== next.id) return next
   return { ...next, url: previous.url }
 }
+
+/**
+ * 同产品在飞门禁（single-flight）：同一个键并发进来时只跑一次任务，后到的调用复用同一份进行中的结果。
+ * 没有这道门禁时，调度器到点与手动点击同时触发会各读一次草稿栏、各判一次「可新建」，
+ * 于是同一个产品在 eBay 草稿栏落成两条草稿——正是本轮要根除的重复。
+ */
+export function createEbaySingleFlight<T>() {
+  const inflight = new Map<string, Promise<T>>()
+  const release = (key: string, promise: Promise<T>) => {
+    if (inflight.get(key) === promise) inflight.delete(key)
+  }
+  return {
+    run(key: string, task: () => Promise<T>): Promise<T> {
+      const running = inflight.get(key)
+      if (running) return running
+      const promise = task()
+      inflight.set(key, promise)
+      promise.then(() => release(key, promise), () => release(key, promise))
+      return promise
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseEbayDraftForReuse, ebayDraftTitleMatches, listEbayDuplicateDrafts, normalizeEbayDraftTitle, withEbayDraftUrl, type EbayDraftRow } from '../ebayDraftDedup'
+import { chooseEbayDraftForReuse, createEbaySingleFlight, ebayDraftTitleMatches, listEbayDuplicateDrafts, normalizeEbayDraftTitle, withEbayDraftUrl, type EbayDraftRow } from '../ebayDraftDedup'
 
 /**
  * eBay 草稿去重（2026-12-03）：同一本地产品在 eBay 草稿栏只允许一条草稿。
@@ -70,5 +70,49 @@ describe('eBay 草稿去重 · 引用继承', () => {
   })
   it('新引用自带链接时不覆盖', () => {
     expect(withEbayDraftUrl({ kind: 'draft', id: '111', url: 'https://y/2' }, { kind: 'draft', id: '111', url: 'https://x/1' }).url).toBe('https://y/2')
+  })
+})
+
+describe('eBay 草稿去重 · 同产品在飞门禁（single-flight）', () => {
+  it('同键并发只执行一次任务，两个调用拿到同一份结果', async () => {
+    const flight = createEbaySingleFlight<{ id: string }>()
+    let runs = 0
+    const task = async () => {
+      runs += 1
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return { id: 'draft-1' }
+    }
+    const [first, second] = await Promise.all([flight.run('p1', task), flight.run('p1', task)])
+    expect(runs).toBe(1)
+    expect(first).toBe(second)
+  })
+  it('不同键各自执行，互不阻塞', async () => {
+    const flight = createEbaySingleFlight<string>()
+    let runs = 0
+    const task = async (value: string) => {
+      runs += 1
+      return value
+    }
+    const [a, b] = await Promise.all([flight.run('p1', () => task('a')), flight.run('p2', () => task('b'))])
+    expect(runs).toBe(2)
+    expect([a, b].sort()).toEqual(['a', 'b'])
+  })
+  it('任务结束后锁释放，之后再调用会重新执行', async () => {
+    const flight = createEbaySingleFlight<number>()
+    let runs = 0
+    const task = async () => {
+      runs += 1
+      return runs
+    }
+    expect(await flight.run('p1', task)).toBe(1)
+    expect(await flight.run('p1', task)).toBe(2)
+  })
+  it('任务失败照常抛给调用方，且锁被释放（不卡死后续重试）', async () => {
+    const flight = createEbaySingleFlight<string>()
+    const failing = async () => {
+      throw new Error('eBay 草稿栏读取失败')
+    }
+    await expect(flight.run('p1', failing)).rejects.toThrow('eBay 草稿栏读取失败')
+    expect(await flight.run('p1', async () => 'ok')).toBe('ok')
   })
 })

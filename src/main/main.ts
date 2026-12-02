@@ -39,7 +39,7 @@ import { EBAY_IMAGE_LIMIT } from '../shared/ebayUploadMediaPlan'
 import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilledRows, inferEbaySpecificsYesNo, planEbaySpecificsFill } from '../shared/ebaySpecificsFillPlan'
 import { DEFAULT_SCHEDULE_PLAN, clearScheduleFailure, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish, type EbaySchedulePlan, type EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
-import { chooseEbayDraftForReuse, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
+import { chooseEbayDraftForReuse, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
 import type { EbayPublishRef } from '../shared/ebayListingTarget'
 import { adapterForCode } from '../shared/collectorAdapters'
 import type { EbayItemSpecificSlot } from '../shared/ebayItemSpecificsModel'
@@ -149,7 +149,7 @@ import { auditEbayTitle } from '../shared/ebayTitleAudit'
 import { confirmedEbayMarketTerms } from '../shared/ebayMarketDecision'
 import { cleanPageDescriptionText, parseProductPageFacts } from '../shared/productPageFacts'
 import { resolveContentPlanSource } from '../shared/contentPlanSource'
-import type { BrowserBounds, BrowserTranslationMode, CandidateUpdateRequest, CollectedOzonProduct, CollectedSupplyProduct, CollectionPreviewConfirmRequest, CollectionPreviewResult, CollectorPluginImportResult, CollectorPluginProduct, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonUpdateRequest, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceDocumentDraft, ComplianceEnforcementStatus, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReviewStatus, ComplianceRuleDraft, ComplianceSourceChangeDecision, ComplianceTaskStatus, EbayAcceptanceBatch, EbayAcceptanceCheck, EbayAcceptanceItemResult, EbayAcceptanceRunRequest, EbayAcceptanceScenarioResult, EbayBusinessPolicyKind, EbayContentOptimizationRecordInput, EbayContentOptimizationRequest, EbayContentTranslationRequest, EbayContentTranslationResult, EbayDirectoryProductSyncRequest, EbayDirectoryProductSyncResult, EbayImageCandidateReviewRequest, EbayImageGroundingRequest, EbayImageInspection, EbayImageInspectionReport, EbayImageRoleSuggestionRequest, EbayImageStage, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductMedia, EbayLocalProductMediaUploadInput, EbayLocalProductSnapshotInput, EbayLocalProductUpdateInput, EbayMarketKeywordStat, EbayMarketResearchDecisionRequest, EbayMarketResearchFinding, EbayMarketResearchRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayOptimizationExportInput, EbayProductDetails, EbayPublishAuditEvent, EbayPublishComparisonItem, EbayPublishTask, EbaySellerHubAcceptanceSnapshot, EbayStageGroundingRequest, EbayStageStoryboardRequest, EbayTitleDecisionInput, EbayTitleOptimizationRequest, EbayVideoStudioRequest, EliminateRequest, ImageGenerationRequest, ImageGenerationResult, ImageModelProfile, ImportedProductImage, ImportedProductSource, InboundErpIntakeInput, InboundSnapshot, MarketplaceCredentialInput, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePublishDraftUpdate, NetworkStrategy, Platform, RealShiftRequest, SelectionDecision, SelectionImportRequest, SelectionTask, SelectionTaskDraft, SupplyPlatformCode, TaskProgress } from '../shared/contracts'
+import type { BrowserBounds, BrowserTranslationMode, CandidateUpdateRequest, CollectedOzonProduct, CollectedSupplyProduct, CollectionPreviewConfirmRequest, CollectionPreviewResult, CollectorPluginImportResult, CollectorPluginProduct, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonUpdateRequest, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceDocumentDraft, ComplianceEnforcementStatus, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReviewStatus, ComplianceRuleDraft, ComplianceSourceChangeDecision, ComplianceTaskStatus, EbayAcceptanceBatch, EbayAcceptanceCheck, EbayAcceptanceItemResult, EbayAcceptanceRunRequest, EbayAcceptanceScenarioResult, EbayBusinessPolicyKind, EbayContentOptimizationRecordInput, EbayContentOptimizationRequest, EbayContentTranslationRequest, EbayContentTranslationResult, EbayDirectoryProductSyncRequest, EbayDirectoryProductSyncResult, EbayImageCandidateReviewRequest, EbayImageGroundingRequest, EbayImageInspection, EbayImageInspectionReport, EbayImageRoleSuggestionRequest, EbayImageStage, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductMedia, EbayLocalProductMediaUploadInput, EbayLocalProductSnapshotInput, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayMarketKeywordStat, EbayMarketResearchDecisionRequest, EbayMarketResearchFinding, EbayMarketResearchRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayOptimizationExportInput, EbayProductDetails, EbayPublishAuditEvent, EbayPublishComparisonItem, EbayPublishTask, EbaySellerHubAcceptanceSnapshot, EbayStageGroundingRequest, EbayStageStoryboardRequest, EbayTitleDecisionInput, EbayTitleOptimizationRequest, EbayVideoStudioRequest, EliminateRequest, ImageGenerationRequest, ImageGenerationResult, ImageModelProfile, ImportedProductImage, ImportedProductSource, InboundErpIntakeInput, InboundSnapshot, MarketplaceCredentialInput, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePublishDraftUpdate, NetworkStrategy, Platform, RealShiftRequest, SelectionDecision, SelectionImportRequest, SelectionTask, SelectionTaskDraft, SupplyPlatformCode, TaskProgress } from '../shared/contracts'
 
 import type { EbayDeliveryCountry, EbayStore, EbayStoreCategory, EbayVideoCapabilityVerificationRequest } from '../shared/contracts'
 import type { AiEmployeeAskRequest } from '../shared/aiEmployee'
@@ -3597,6 +3597,7 @@ ipcMain.handle('ebay:business-policies:list', (_event, storeId:string, kind?:Eba
  * 同标题命中就续作那条既有草稿，绝不另起新建页——另起一次就会在草稿栏多出第二条同标题草稿。
  * 草稿栏读不到（登录失效/安全验证/错误页）时直接中止并给中文原因，不拿「可能重复」赌一次新建。
  */
+const ebayPrepareFlight=createEbaySingleFlight<EbayLocalRevisionPreparationResult>()
 async function resolveEbayDraftIdentity(product:EbayLocalProduct):Promise<{product:EbayLocalProduct;note:string}> {
   const tracked=product.publishRef?.kind==='draft'&&(product.publishRef.id||product.publishRef.url)?product.publishRef:null
   if(tracked?.url)return {product,note:`复用本地已跟踪的 eBay 草稿 ${tracked.id}（沿用草稿栏原链接续作），不重复新建`}
@@ -3614,6 +3615,11 @@ async function resolveEbayDraftIdentity(product:EbayLocalProduct):Promise<{produ
   return {product,note:'eBay 草稿栏没有同标题草稿，本次新建一个草稿'}
 }
 async function prepareLocalProductRevisionInternal(localProductId:string) {
+  // 同产品在飞门禁：调度器到点与手动点击可能同时触发，两者各自读草稿栏都会判成「可新建」，
+  // 于是同一产品在 eBay 草稿栏落成两条。这里合并成一次准备，后到的调用复用同一份结果。
+  return ebayPrepareFlight.run(localProductId, () => prepareLocalProductRevisionOnce(localProductId))
+}
+async function prepareLocalProductRevisionOnce(localProductId:string) {
   if(!database)throw new Error('数据库尚未初始化')
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
   const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
@@ -3784,7 +3790,7 @@ function startEbayBackgroundScheduler(){
             await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
             workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
             await runScheduledPublishChain({title:product.title,skipFill:savedDraft,
-              prepare:()=>savedDraft?workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id).then(()=>({})):prepareLocalProductRevisionInternal(id),
+              prepare:()=>savedDraft?workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url).then(()=>({})):prepareLocalProductRevisionInternal(id),
               readDraftTitle:()=>workspace!.readEbayCurrentTitle(),
               fillAuto:()=>fillCurrentTabInternal(id,'auto',undefined),
               fillFixed:()=>fillCurrentTabInternal(id,'fixed',preset),
