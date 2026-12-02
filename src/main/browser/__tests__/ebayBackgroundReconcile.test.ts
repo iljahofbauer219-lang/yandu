@@ -55,6 +55,15 @@ describe('后台对账不打扰用户可见页签', () => {
     expect(batch).toContain("'https://www.ebay.com/sh/lst/active'")
     expect(batch).toContain("'https://www.ebay.com/sh/lst/drafts'")
   })
+  it('批量刮取：列表已渲染且连续无命中即早停，不空等满额轮询', () => {
+    const batch = sliceMethod(workspaceSource, 'async findEbayListingIdsByTitles', '对账兜底')
+    expect(batch).toContain('listed:links.length')
+    expect(batch).toContain('miss=added?0:miss+1')
+    expect(batch).toContain('if((parsed.listed||0)>0&&miss>=3)break')
+    // 轮询上限 7 轮（≤6.3s/页），不得回到 10 轮满额等待
+    expect(batch).toContain('attempt<7&&pending.size')
+    expect(batch).not.toContain('attempt<10&&pending.size')
+  })
   it('单标题入口委托批量入口，标题归一口径统一', () => {
     const single = sliceMethod(workspaceSource, 'async findEbayActiveListingIdByTitle', '对账兜底')
     expect(single).toContain('await this.findEbayListingIdsByTitles([title],accountId)')

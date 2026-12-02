@@ -2448,16 +2448,23 @@ export class BrowserWorkspace {
         const pending=new Set(wanted.filter(title=>!found.has(title)))
         if(!pending.size)return
         await contents.loadURL(listUrl).catch(()=>undefined)
-        for(let attempt=0;attempt<10&&pending.size;attempt+=1){
+        let miss=0
+        for(let attempt=0;attempt<7&&pending.size;attempt+=1){
           await this.sleep(900)
-          const raw=await contents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const wants=${JSON.stringify([...pending])};const selector=${JSON.stringify(selector)};const re=new RegExp(${JSON.stringify(pattern)},${JSON.stringify(flags)});const rows=[...document.querySelectorAll('tr,li,[role=row],article')];const links=[...document.querySelectorAll(selector)];const out={};for(const want of wants){const row=rows.find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector(selector):links.find(x=>norm(x.textContent).includes(want));if(!a)continue;const m=(a.href||'').match(re);if(m)out[want]=m[1]}return JSON.stringify(out)})()`,true) as string
-          let parsed:Record<string,string>={}
-          try{parsed=JSON.parse(raw||'{}') as Record<string,string>}catch{parsed={}}
-          for(const [title,value] of Object.entries(parsed)){
+          const raw=await contents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const wants=${JSON.stringify([...pending])};const selector=${JSON.stringify(selector)};const re=new RegExp(${JSON.stringify(pattern)},${JSON.stringify(flags)});const rows=[...document.querySelectorAll('tr,li,[role=row],article')];const links=[...document.querySelectorAll(selector)];const out={};for(const want of wants){const row=rows.find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector(selector):links.find(x=>norm(x.textContent).includes(want));if(!a)continue;const m=(a.href||'').match(re);if(m)out[want]=m[1]}return JSON.stringify({found:out,listed:links.length})})()`,true) as string
+          let parsed:{found?:Record<string,string>;listed?:number}={}
+          try{parsed=JSON.parse(raw||'{}')}catch{parsed={}}
+          let added=0
+          for(const [title,value] of Object.entries(parsed.found||{})){
             if(!value)continue
+            added+=1
             found.set(title,{itemId:key==='itemId'?value:'',draftId:key==='draftId'?value:'',url:contents.getURL()})
             pending.delete(title)
           }
+          miss=added?0:miss+1
+          if(!pending.size)break
+          // 列表已渲染出条目且连续多轮无新增命中：判定本页确无目标，早停不再空等满额轮询
+          if((parsed.listed||0)>0&&miss>=3)break
         }
       }
       await scan('https://www.ebay.com/sh/lst/active','a[href*="/itm/"]','\\/itm\\/(?:[^/]+\\/)?(\\d{9,15})','itemId')
