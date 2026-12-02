@@ -37,7 +37,7 @@ describe('后台对账不打扰用户可见页签', () => {
   })
   it('对账与在售行读取均无用户页签导航、无地址还原', () => {
     const reconcile = sliceMethod(workspaceSource, 'async reconcileEbayPublishedDrafts', '刮在售栏指定 itemId')
-    expect(reconcile).toContain('findEbayListingIdsByTitles(rows.map(row=>row.title),accountId)')
+    expect(reconcile).toContain('findEbayListingIdsByTitles(rows.map(row=>row.title),accountId,{withDrafts:false})')
     expect(reconcile).not.toContain('loadURL')
     expect(reconcile).not.toContain('findEbayActiveListingIdByTitle')
     const readRow = sliceMethod(workspaceSource, 'async readEbayActiveListingRow', '后台调度/读回用视图保尺寸')
@@ -69,6 +69,15 @@ describe('后台对账不打扰用户可见页签', () => {
     expect(single).toContain('await this.findEbayListingIdsByTitles([title],accountId)')
     expect(single).toContain('this.ebayTitleKey(title)')
     expect(workspaceSource).toContain('private ebayTitleKey(title:string)')
+  })
+  it('对账只消费在售 itemId：草稿页扫描可关闭，单标题入口仍保留草稿命中', () => {
+    const batch = sliceMethod(workspaceSource, 'async findEbayListingIdsByTitles', '对账兜底')
+    expect(batch).toContain('if(options?.withDrafts!==false)')
+    const reconcile = sliceMethod(workspaceSource, 'async reconcileEbayPublishedDrafts', '刮在售栏指定 itemId')
+    expect(reconcile).toContain('withDrafts:false')
+    // 单标题入口走渲染层找回草稿流程（App.tsx 用 found.draftId），必须保留草稿扫描
+    const single = sliceMethod(workspaceSource, 'async findEbayActiveListingIdByTitle', '对账兜底')
+    expect(single).not.toContain('withDrafts:false')
   })
   it('全文件不再有对店铺页签的在售/草稿 loadURL', () => {
     expect(workspaceSource).not.toContain(".view.webContents.loadURL('https://www.ebay.com/sh/lst/")

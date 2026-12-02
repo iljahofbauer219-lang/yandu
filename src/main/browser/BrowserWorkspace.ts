@@ -2435,8 +2435,9 @@ export class BrowserWorkspace {
   }
   /** 标题归一化：与页内扫描脚本同一口径 */
   private ebayTitleKey(title:string):string{return String(title||'').replace(/\s+/g,' ').trim().toLowerCase()}
-  /** 在售/草稿批量搜索：列表页只加载一次、一次 DOM 扫描匹配全部标题（走后台视图，用户可见页签不被导航），同店铺串行 */
-  async findEbayListingIdsByTitles(titles:string[], accountId?:string):Promise<Map<string,{itemId:string;draftId?:string;url:string}>>{
+  /** 在售/草稿批量搜索：列表页只加载一次、一次 DOM 扫描匹配全部标题（走后台视图，用户可见页签不被导航），同店铺串行
+   *  options.withDrafts=false 时跳过草稿页：只消费在售 itemId 的调用方（对账）用它省掉一次列表页加载 */
+  async findEbayListingIdsByTitles(titles:string[], accountId?:string, options?:{withDrafts?:boolean}):Promise<Map<string,{itemId:string;draftId?:string;url:string}>>{
     const scopeId=accountId||this.resolveEbayScopeId()
     if(!scopeId)throw new Error('当前没有可用的 eBay 页签，无法找回在线商品')
     const found=new Map<string,{itemId:string;draftId?:string;url:string}>()
@@ -2468,7 +2469,7 @@ export class BrowserWorkspace {
         }
       }
       await scan('https://www.ebay.com/sh/lst/active','a[href*="/itm/"]','\\/itm\\/(?:[^/]+\\/)?(\\d{9,15})','itemId')
-      await scan('https://www.ebay.com/sh/lst/drafts','a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]','draft_?id=(\\d{6,})','draftId','gi')
+      if(options?.withDrafts!==false)await scan('https://www.ebay.com/sh/lst/drafts','a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]','draft_?id=(\\d{6,})','draftId','gi')
     })
     return found
   }
@@ -2485,7 +2486,7 @@ export class BrowserWorkspace {
     if(!tabs.length)return []
     const out:Array<{localProductId:string;itemId:string}>=[]
     let found=new Map<string,{itemId:string;draftId?:string;url:string}>()
-    try{found=await this.findEbayListingIdsByTitles(rows.map(row=>row.title),accountId)}catch{/* 本轮读回失败不阻断，下轮再试 */}
+    try{found=await this.findEbayListingIdsByTitles(rows.map(row=>row.title),accountId,{withDrafts:false})}catch{/* 本轮读回失败不阻断，下轮再试 */}
     for(const row of rows){
       const hit=found.get(this.ebayTitleKey(row.title))
       if(hit&&/^\d{6,}$/.test(hit.itemId))out.push({localProductId:row.id,itemId:hit.itemId})

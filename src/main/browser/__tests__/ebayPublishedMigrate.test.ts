@@ -43,7 +43,7 @@ describe('reconcileEbayPublishedDrafts · 对账全走后台视图，不拉走�
   const body = ws.slice(start, ws.indexOf('async readEbayActiveListingRow(', start))
   it('整批标题一次刮在售栏；用户页签零导航零还原', () => {
     expect(start).toBeGreaterThan(-1)
-    expect(body).toContain('this.findEbayListingIdsByTitles(rows.map(row=>row.title),accountId)')
+    expect(body).toContain('this.findEbayListingIdsByTitles(rows.map(row=>row.title),accountId,{withDrafts:false})')
     expect(body).not.toContain('loadURL(before)')
     expect(body).not.toContain('tab.view.webContents')
   })
