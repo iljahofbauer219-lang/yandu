@@ -1,11 +1,12 @@
 import { writeFileSync } from 'node:fs'
-import { app, BaseWindow, BrowserWindow, WebContents, WebContentsView, clipboard, type Cookie, type Session } from 'electron'
+import { app, BaseWindow, BrowserWindow, WebContentsView, clipboard, type Cookie, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
 import { AMAZON_LISTING_EVIDENCE_SCRIPT, AMAZON_REVIEW_EVIDENCE_SCRIPT, AMAZON_SAMPLES_SCRIPT, type AmazonListingEvidence, type AmazonMarketSample, type AmazonReviewEvidence } from '../../shared/amazonScraper'
 import { matchSellableInventoryText } from '../../shared/sellableInventory'
 import { supplySessionPartitionForUrl, supplyPartitionForGroup, platformDomainsForCode, hostAllowedForDomains, PALLET_HOME_URLS } from '../../shared/supplyPlatformSessions'
 import { adapterForHost, adapterForCode, buildCollectorScript, buildRegistryExtractScript } from '../../shared/collectorAdapters'
 import { buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../../shared/ebayListingTarget'
 import { pickSupplyDescriptionText } from '../../shared/supplyDescription'
+import { GIGA_PAGE_EXPIRED_CODE, buildGigaExpiryMessage, buildGigaSessionRestoredMessage, classifyGigaExpirySignal, readGigaExpirySignal, type GigaExpiryKind, type GigaExpirySignal } from '../../shared/gigaSession'
 import { pickSupplyFees } from '../../shared/supplyFeePick'
 import { pickDropshipShippingFee } from '../../shared/supplyDropshipFee'
 import { parseEbayAggregateMetrics, parseEbayResearchRows } from '../../shared/ebayMarketResearchParse'
@@ -31,6 +32,8 @@ import gigaCatalog from '../../renderer/gigaCatalog.json'
 import type { EbayBusinessPolicyKind, EbayLocalListingRequirements, EbayLocalProduct, EbayLocalRevisionPreparationResult, EbayScrapedPolicyOption } from '../../shared/contracts'
 
 const GIGA_CATALOG_VERSION = 'gigab2b-2026-07-13'
+/** 页面刷新后等站点重新拿到令牌再判定恢复的静默窗口（毫秒） */
+const GIGA_RESTORE_SETTLE_MS = 5000
 const GIGA_CATEGORY_PATHS = Object.fromEntries(gigaCatalog.flatMap(level1 => level1.children.flatMap(level2 => level2.children.map(level3 => [level3.id, [
   { id:level1.id, name:level1.name }, { id:level2.id, name:level2.name }, { id:level3.id, name:level3.name }
 ]]))))
@@ -336,9 +339,12 @@ export class BrowserWorkspace {
         partition: platform === 'ozon' ? this.marketplacePartition : `persist:supply:${this.supplyPlatformCode}:default`,
         nodeIntegration: false,
         contextIsolation: true,
-        sandbox: true
+        sandbox: true,
+        // 站点自己的 alert 是 Electron 原生对话框，会把渲染进程整个卡住（采集直接停摆），一律掐掉
+        disableDialogs: true
       }
     })
+    if (platform !== 'ozon') this.ensureGigaExpiryHeaderWatch(view.webContents)
 
     view.setBackgroundColor('#ffffff')
     const browserUserAgent = view.webContents
@@ -457,8 +463,9 @@ export class BrowserWorkspace {
       width: 1366,
       height: 900,
       title: `${name}商品下载`,
-      webPreferences: { partition: `persist:supply:${warehouseCode}:default`, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false }
+      webPreferences: { partition: `persist:supply:${warehouseCode}:default`, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, disableDialogs: true }
     })
+    this.ensureGigaExpiryHeaderWatch(window.webContents)
     try {
       window.webContents.setUserAgent(window.webContents.getUserAgent().replace(/\sElectron\/[^\s]+/g, '').replace(/\scross-border-sourcing-desktop\/[^\s]+/g, ''))
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -570,7 +577,8 @@ export class BrowserWorkspace {
       const getPopup = (): BrowserWindow | null => popupWindow
       wc.setWindowOpenHandler(details => {
         popupUrl = details.url
-        popupWindow = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { partition: `persist:supply:${warehouseCode}:default`, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } })
+        popupWindow = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { partition: `persist:supply:${warehouseCode}:default`, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, disableDialogs: true } })
+        this.ensureGigaExpiryHeaderWatch(popupWindow.webContents)
         popupWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
         return { action: 'allow', createWindow: () => (popupWindow as BrowserWindow).webContents }
       })
@@ -1130,8 +1138,9 @@ export class BrowserWorkspace {
       width: 1366,
       height: 900,
       title: '重读候选商品',
-      webPreferences: { partition: 'persist:supply:GIGACLOUD:default', nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false }
+      webPreferences: { partition: 'persist:supply:GIGACLOUD:default', nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, disableDialogs: true }
     })
+    this.ensureGigaExpiryHeaderWatch(window.webContents)
     window.webContents.setUserAgent(window.webContents.getUserAgent().replace(/\sElectron\/[^\s]+/g, '').replace(/\scross-border-sourcing-desktop\/[^\s]+/g, ''))
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     await window.webContents.loadURL(parsed.toString())
@@ -4050,6 +4059,20 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     return run
   }
 
+  // 站点会话失效后的凭据恢复：会话仍在线时只报在线（页面令牌过期只需刷新页面），
+  // 确已失效才按已存凭据重登一次。
+  async restoreGigaSession(username: string, password: string, allowAutoLogin: boolean): Promise<boolean> {
+    const view = this.supplyViews.get('GIGACLOUD')
+    if (!view || view.webContents.isDestroyed()) return false
+    try {
+      const state = await this.inspectGigaCloudLogin(view)
+      if (state.status === 'ONLINE') return true
+      if (state.status === 'VERIFICATION_REQUIRED') return false
+    } catch { /* 探测失败按需重登 */ }
+    const result = await this.runEnsureGigaCloudLogin(username, password, allowAutoLogin, this.activationVersion)
+    return result?.loginStatus === 'ONLINE'
+  }
+
   // AI采集挂载自愈：视图缺失或当前供应平台不是大健云仓才走重激活（会关明细 TAB），否则仅做登录检查
   async ensureGigaSupplyView(): Promise<number | null> {
     const view = this.supplyViews.get('GIGACLOUD')
@@ -4209,6 +4232,92 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     })
   }
 
+  // 站点失效看门狗（响应头口径）：
+  // 站点会话失效时，服务端在 XHR 响应头回 X-ORI-Redirect / X-ORI-Redirect-Msg，页面随即弹原生 alert 挡住采集。
+  // 那个弹窗是 Electron 原生对话框（不是页内 DOM 卡片），会阻塞渲染进程，Electron 43 又没有 dialog 事件可拦，
+  // 所以弹窗由 webPreferences.disableDialogs 掐掉，失效识别只能落在响应头上。
+  private gigaExpiryWatchedSessions = new WeakSet<Session>()
+  private gigaExpiryWatchedContents = new Map<number, WebContents>()
+  private gigaExpiryStates = new Map<number, { attempts: number; recovering: boolean; generation: number; restoreTimer: NodeJS.Timeout | null }>()
+  private gigaRecoveryHandler: ((payload: { platform: Platform; url: string; attempt: number }) => Promise<boolean>) | null = null
+
+  /** 主进程注入的恢复动作：第 1 轮只刷新页面换新令牌，第 2 轮才按已存凭据重登 */
+  onGigaRecovery(handler: (payload: { platform: Platform; url: string; attempt: number }) => Promise<boolean>) {
+    this.gigaRecoveryHandler = handler
+  }
+
+  /** 在承载大健云仓的会话上挂响应头看门狗；过滤后其它站点的请求不受影响 */
+  private ensureGigaExpiryHeaderWatch(contents: WebContents) {
+    const target = contents.session
+    if (!target) return
+    this.gigaExpiryWatchedContents.set(contents.id, contents)
+    contents.once('destroyed', () => this.gigaExpiryWatchedContents.delete(contents.id))
+    if (this.gigaExpiryWatchedSessions.has(target)) return
+    this.gigaExpiryWatchedSessions.add(target)
+    target.webRequest.onHeadersReceived({ urls: ['https://*.gigab2b.com/*'] }, (details, callback) => {
+      const signal = readGigaExpirySignal(details.responseHeaders)
+      if (signal) void this.handleGigaExpirySignal(details, signal)
+      callback({})
+    })
+  }
+
+  private async handleGigaExpirySignal(details: OnHeadersReceivedListenerDetails, signal: GigaExpirySignal) {
+    const kind = classifyGigaExpirySignal(signal)
+    if (!kind) return
+    const contents = details.webContents ?? this.gigaExpiryWatchedContents.get(details.webContentsId ?? -1)
+    if (!contents || contents.isDestroyed()) return
+    const webContentsId = contents.id
+    const state = this.gigaExpiryStates.get(webContentsId) ?? { attempts: 0, recovering: false, generation: 0, restoreTimer: null }
+    this.gigaExpiryStates.set(webContentsId, state)
+    state.generation += 1
+    if (state.restoreTimer) {
+      clearTimeout(state.restoreTimer)
+      state.restoreTimer = null
+    }
+    if (state.recovering) return
+    const targetUrl = contents.getURL()
+    if (state.attempts >= 2) {
+      // 自动恢复已用尽：只保留中文提示与「重新登录大健云仓」动作，等用户人工处理
+      this.emitGigaExpiry(kind, targetUrl, targetUrl, false)
+      return
+    }
+    state.attempts += 1
+    state.recovering = true
+    this.emitGigaExpiry(kind, targetUrl, targetUrl, false)
+    try {
+      const recovered = await this.gigaRecoveryHandler?.({ platform: '1688', url: targetUrl, attempt: state.attempts }) ?? false
+      if (!recovered || contents.isDestroyed()) return
+      // 恢复动作期间的信号不计入，刷新之后再来的信号才算「刷新没救回来」
+      const generation = state.generation
+      contents.reload()
+      const timer = setTimeout(() => {
+        const current = this.gigaExpiryStates.get(webContentsId)
+        if (!current) return
+        current.restoreTimer = null
+        if (current.generation !== generation) return
+        current.attempts = 0
+        this.emitGigaExpiry(kind, targetUrl, contents.getURL(), true)
+      }, GIGA_RESTORE_SETTLE_MS)
+      timer.unref?.()
+      state.restoreTimer = timer
+    } catch {
+      // 恢复动作失败：保留失效提示与「重新登录大健云仓」动作
+    } finally {
+      state.recovering = false
+    }
+  }
+
+  private emitGigaExpiry(kind: GigaExpiryKind, targetUrl: string, actualUrl: string, restored: boolean) {
+    this.shellContents.send('browser:giga-page-expired', {
+      code: GIGA_PAGE_EXPIRED_CODE,
+      kind,
+      targetUrl,
+      actualUrl,
+      message: restored ? buildGigaSessionRestoredMessage() : buildGigaExpiryMessage(kind, targetUrl, actualUrl),
+      restored
+    })
+  }
+
   goBack(platform: Platform) {
     const navigation = this.getCurrentView(platform).webContents.navigationHistory
     if (navigation.canGoBack()) navigation.goBack()
@@ -4256,9 +4365,12 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
         partition: this.partitionForTab(platform, targetUrl),
         nodeIntegration: false,
         contextIsolation: true,
-        sandbox: true
+        sandbox: true,
+        // 站点自己的 alert 是 Electron 原生对话框，会把渲染进程整个卡住（采集直接停摆），一律掐掉
+        disableDialogs: true
       }
     })
+    if (platform !== 'ozon') this.ensureGigaExpiryHeaderWatch(view.webContents)
     view.setBackgroundColor('#ffffff')
     const cleanUserAgent = view.webContents.getUserAgent().replace(/\sElectron\/[^\s]+/g, '')
     if (platform === 'ozon') {
@@ -4341,7 +4453,8 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   async newTab(platform: 'web' | 'ie' = 'web', group?: string) {
     this.assertTabCapacity(platform)
     const id = crypto.randomUUID()
-    const view = new WebContentsView({ webPreferences: { partition: platform === 'ie' ? 'persist:ie-browser:default' : group ? supplyPartitionForGroup(group) : 'persist:web-general', nodeIntegration: false, contextIsolation: true, sandbox: true } })
+    const view = new WebContentsView({ webPreferences: { partition: platform === 'ie' ? 'persist:ie-browser:default' : group ? supplyPartitionForGroup(group) : 'persist:web-general', nodeIntegration: false, contextIsolation: true, sandbox: true, disableDialogs: true } })
+    this.ensureGigaExpiryHeaderWatch(view.webContents)
     view.setBackgroundColor('#ffffff')
     view.webContents.setUserAgent(view.webContents.getUserAgent().replace(/\sElectron\/[^\s]+/g, '').replace(/\scross-border-sourcing-desktop\/[^\s]+/g, ''))
     const tab: DetailTab = { id, platform, title: '新标签页', view, generic: true, group }
@@ -4896,9 +5009,11 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
         partition: 'persist:supply:1688:default',
         nodeIntegration: false,
         contextIsolation: true,
-        sandbox: true
+        sandbox: true,
+        disableDialogs: true
       }
     })
+    this.ensureGigaExpiryHeaderWatch(view.webContents)
     view.setBackgroundColor('#ffffff')
     const browserUserAgent = view.webContents
       .getUserAgent()

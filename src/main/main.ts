@@ -2153,6 +2153,11 @@ function createWindow() {
   workspace.setCollectedUrlProvider(kind => kind === 'ebay' ? (database?.listResearchCollected().map(item => item.url) ?? []) : (database?.listCollectedSupplyUrls('GIGACLOUD') ?? []))
   // #6 语义兜底走既有 DeepSeek 服务；Key 缺失或调用失败时服务侧返回拒收结果，读取行为退回 C4 口径的原文案
   workspace.setSemanticFallbackRunner((digest, fields) => ebayOptimizationService.extractSemanticFallback(digest, fields))
+  // 站点会话失效自愈：第 1 次只刷新页面让站点重发令牌，仍失效才按已存凭据重登一次
+  workspace.onGigaRecovery(async ({ attempt }) => {
+    if (attempt <= 1) return true
+    return await restoreGigaSession()
+  })
   startFeishuBot()
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -2269,6 +2274,17 @@ function startFeishuBot() {
 ipcMain.handle('browser:show', (_event, platform: Platform, tabId?: string) => { workspace?.allowRendererBrowser(); return workspace?.show(platform, tabId) })
 ipcMain.handle('browser:hide', () => workspace?.hide())
 ipcMain.handle('browser:bounds', (_event, bounds: BrowserBounds) => workspace?.setBounds(bounds))
+// 站点会话失效后的凭据恢复：复用供应登录流程（会话仍在则原样返回，确已失效才按已存凭据重登一次）
+async function restoreGigaSession(): Promise<boolean> {
+  if (!workspace || !database) return false
+  const row = database.getMarketplaceCredential('supply:GIGACLOUD:default')
+  if (!row?.username) return false
+  let password = ''
+  if (row.encrypted_password && secretStorageAvailable()) password = tryDecryptSecret(row.encrypted_password)
+  if (!password) return false
+  return await workspace.restoreGigaSession(row.username, password, row.automation_mode === 'AUTO_FILL')
+}
+
 ipcMain.handle('browser:navigate', (_event, platform: Platform, url: string) => workspace?.navigate(platform, url))
 ipcMain.handle('browser:back', (_event, platform: Platform) => workspace?.goBack(platform))
 ipcMain.handle('browser:forward', (_event, platform: Platform) => workspace?.goForward(platform))

@@ -15,6 +15,7 @@ import type { InboundCategorySuggestion } from '../shared/inboundCategorySuggest
 import type { AmazonDataSourceSearchResult, AmazonListingEvidence, AmazonMarketSample, AmazonReviewEvidence, AmazonSearchIntent } from '../shared/amazonScraper'
 import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowledge'
 import type { GuardianRetryRequest, GuardianRetryResult, GuardianRunEvent, GuardianRunLog, GuardianSkill, GuardianSkillInput, GuardianState } from '../shared/kbGuardian'
+import type { GigaPageExpiredNotice } from '../shared/gigaSession'
 
 contextBridge.exposeInMainWorld('desktop', {
   platform: ipcRenderer.sendSync('app:platform') as string,
@@ -305,6 +306,11 @@ contextBridge.exposeInMainWorld('desktop', {
       const listener = (_event: Electron.IpcRendererEvent, state: BrowserState) => callback(state)
       ipcRenderer.on('browser:state', listener)
       return () => ipcRenderer.removeListener('browser:state', listener)
+    },
+    onGigaPageExpired: (callback: (notice: GigaPageExpiredNotice) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, notice: GigaPageExpiredNotice) => callback(notice)
+      ipcRenderer.on('browser:giga-page-expired', listener)
+      return () => ipcRenderer.removeListener('browser:giga-page-expired', listener)
     }
   },
   erp: {

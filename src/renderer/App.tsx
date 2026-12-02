@@ -1459,6 +1459,7 @@ export function App() {
   const [workflowCounts, setWorkflowCounts] = useState<WorkflowCounts>({ collected: 0, compared: 0, selected: 0, stocked: 0, listed: 0, purchasing: 0, reconciled: 0 })
   const [error, setError] = useState('')
   const [navRetry, setNavRetry] = useState<{ platform: Platform; address: string } | null>(null)
+  const [gigaExpired, setGigaExpired] = useState(false)
   const [mainStamp, setMainStamp] = useState<{ version: string; builtAt: string } | null>(null)
   const [translationActive, setTranslationActive] = useState(false)
   const [translationMode, setTranslationMode] = useState<BrowserTranslationMode>('BILINGUAL')
@@ -1503,6 +1504,22 @@ export function App() {
   }), [])
 
   useEffect(() => window.desktop.browser.onTabs(next => { setBrowserTabs(next); collectorActiveTabRef.current = next.find(tab => tab.active) || null }), [])
+
+  // 站点会话失效（站点响应头回 X-ORI-Redirect，页面弹原生 alert）：主进程已掐掉弹窗，这里翻转会话徽标并给中文提示与重登动作
+  const gigaNoticeTextRef = useRef('')
+  useEffect(() => window.desktop.browser.onGigaPageExpired(notice => {
+    if (notice.restored) {
+      // 主进程自愈成功：收起失效提示与重登动作，把徽标翻回会话有效
+      setGigaExpired(false)
+      setError(prev => prev === gigaNoticeTextRef.current ? '' : prev)
+      setSupplyActivation(prev => prev?.platformCode === 'GIGACLOUD' ? { ...prev, loginStatus:'ONLINE', message:'大健云仓会话已恢复，可继续采集', autoLoginAttempted:true } : prev)
+      return
+    }
+    setGigaExpired(true)
+    gigaNoticeTextRef.current = notice.message
+    setError(notice.message)
+    setSupplyActivation({ platformCode: 'GIGACLOUD', loginStatus:'OFFLINE', message: notice.kind === 'LOGIN_REQUIRED' ? '大健云仓登录状态已失效，请重新登录后重试' : '大健云仓页面会话已过期，正在自动刷新恢复，请重新登录后重试', url: notice.actualUrl, autoLoginAttempted: false })
+  }), [])
 
   useEffect(() => window.desktop.tasks.onProgress(next => setProgress(next)), [])
   useEffect(() => { void window.desktop.workflow.counts().then(setWorkflowCounts) }, [products.length, supplyProducts.length])
@@ -1856,11 +1873,10 @@ export function App() {
   const navigate = async (event: FormEvent) => {
     event.preventDefault(); setError('')
     collectorAddressPushedUrl.current = address
-    try { await window.desktop.browser.navigate(platform, address) }
+    try { await window.desktop.browser.navigate(platform, address); markGigaSessionRestored(address) }
     catch (reason) {
       const raw = reason instanceof Error ? reason.message : String(reason)
-      setNavRetry({ platform, address })
-      setError(friendlySupplyError(raw, navTargetName(address)).text)
+      applySupplyNavError(raw, { platform, address })
     }
   }
 
@@ -1868,12 +1884,24 @@ export function App() {
     const target = navRetry
     if (!target) return
     setNavRetry(null); setError('')
-    try { await window.desktop.browser.navigate(target.platform, target.address) }
+    try { await window.desktop.browser.navigate(target.platform, target.address); markGigaSessionRestored(target.address) }
     catch (reason) {
       const raw = reason instanceof Error ? reason.message : String(reason)
-      setNavRetry(target)
-      setError(friendlySupplyError(raw, navTargetName(target.address)).text)
+      applySupplyNavError(raw, target)
     }
+  }
+
+  // 大健云仓页面再次打开成功即视为会话已恢复：收起失效提示与重登动作，把徽标翻回会话有效
+  const markGigaSessionRestored = (address: string) => {
+    if (!/gigab2b\.com/i.test(address)) return
+    setGigaExpired(false)
+    setSupplyActivation(prev => prev?.platformCode === 'GIGACLOUD' ? { ...prev, loginStatus:'ONLINE', message:'大健云仓会话已恢复', autoLoginAttempted:true } : prev)
+  }
+
+  // 导航失败统一落点：中文全文 + 重试入口
+  const applySupplyNavError = (raw: string, target: { platform: Platform; address: string }) => {
+    setNavRetry(target)
+    setError(friendlySupplyError(raw, navTargetName(target.address)).text)
   }
 
   const switchPlatform = (next: Platform) => {
@@ -2594,7 +2622,7 @@ export function App() {
           <div className="browser-workspace-heading"><div><small>WORKSPACE BROWSER</small><b>采集浏览器</b></div><div className="browser-heading-actions">{task.supplyPlatforms[0]==='GIGACLOUD'&&<button title={builtInCollectorActive?'采集插件已自动安装；点击可重新加载':'点击启用内置采集插件'} className={`built-in-collector-trigger${builtInCollectorActive?' active':''}`} onClick={()=>void startBuiltInCollector()}>{builtInCollectorActive?`🤖 采集插件 · 已开启 · 已选 ${builtInCollectorProducts.length} / 当前页识别 ${builtInCollectorRecognized}`:'🤖 启用采集插件'}</button>}<div className="browser-translation"><button className={`translation-trigger ${translationActive?'active':''}`} disabled={translating} onClick={()=>translationActive?setTranslationMenuOpen(open=>!open):void translateBrowserPage('BILINGUAL')}><span>{translating?'翻译中…':translationActive?`中文 ✓${translationCount?` · ${translationCount}`:''}`:'译 · 中文'}</span><i>{translationMenuOpen?'⌃':'⌄'}</i></button>{translationMenuOpen&&<div className="translation-menu"><b>网页翻译</b><small>Qwen-MT Flash · 自动识别语种</small><button className={translationMode==='BILINGUAL'?'active':''} onClick={()=>{setTranslationMenuOpen(false);void translateBrowserPage('BILINGUAL')}}><span>原文 + 中文</span><em>推荐</em></button><button className={translationMode==='CHINESE'?'active':''} onClick={()=>{setTranslationMenuOpen(false);void translateBrowserPage('CHINESE')}}><span>仅显示中文</span></button><button onClick={()=>void translateBrowserPage(translationMode)}><span>翻译新增内容</span></button><button className="restore" onClick={()=>void restoreBrowserTranslation()}><span>恢复原网页</span></button><p>滚动加载的新内容每5秒自动翻译；品牌、型号、SKU和数字将尽量保留。</p></div>}</div></div></div>
           <div className="tabs"><div className="tab-scroll">{browserTabs.filter(tab=>!tab.scopeId&&tab.platform!=='ie'&&(tab.platform==='web'?(tab.group||'')===supplyGroup:tab.id==='home-1688'?(supplyGroup===''||supplyGroup==='1688'||supplyGroup==='GIGACLOUD'):true)).map(tab=><button key={tab.id} className={tab.active?'active':''} onClick={()=>activateBrowserTab(tab)}><span>{tab.generic?'◎':tab.platform === 'ozon' ? '◉' : '淘'}</span><b>{tab.title}</b>{tab.closable && <i onClick={event=>{event.stopPropagation();void window.desktop.browser.closeTab(tab.id)}}>×</i>}</button>)}</div><button className="new-browser-tab" title="新建浏览页" aria-label="新建浏览页" onClick={()=>void createBrowserTab()}>＋</button>{state?.loading&&<span className="run-state loading"><i/>页面加载中</span>}</div>
           <form className="address-bar" onSubmit={navigate}><button type="button" title="后退" disabled={!state?.canGoBack} onClick={()=>window.desktop.browser.back(platform)}>←</button><button type="button" title="前进" disabled={!state?.canGoForward} onClick={()=>window.desktop.browser.forward(platform)}>→</button><button type="button" title="刷新" onClick={()=>window.desktop.browser.reload(platform)}>↻</button><input ref={addressInput} aria-label="网页地址" placeholder="输入网址并访问" value={address} onChange={e=>setAddress(e.target.value)} /><button className="address-go" type="submit">打开 <span>↗</span></button></form>
-          {error && <div className="error">{error}{navRetry&&<button type="button" style={{marginLeft:8}} onClick={()=>void retryNavigate()}>重试</button>}{translationKeyMissing&&<button type="button" style={{marginLeft:8}} onClick={()=>{setError('');setTranslationKeyMissing(false);setPage('llm-keys')}}>去配置 →</button>}</div>}
+          {error && <div className="error">{error}{navRetry&&<button type="button" style={{marginLeft:8}} onClick={()=>void retryNavigate()}>重试</button>}{gigaExpired&&<button type="button" style={{marginLeft:8}} onClick={()=>{setGigaExpired(false);void openSupplyLogin('GIGACLOUD')}}>重新登录大健云仓</button>}{translationKeyMissing&&<button type="button" style={{marginLeft:8}} onClick={()=>{setError('');setTranslationKeyMissing(false);setPage('llm-keys')}}>去配置 →</button>}</div>}
           <div className="browser-slot" ref={browserSlot}><div className="browser-placeholder">正在准备 {platform === 'ozon' ? 'Ozon' : platform === 'web' ? '网页' : '1688'} 浏览器…</div></div>
         </section>
       </div></PageFrame>}

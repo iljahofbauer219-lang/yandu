@@ -15,6 +15,7 @@ import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowl
 import type { GuardianRunEvent, GuardianRunLog, GuardianSkill, GuardianSkillInput, GuardianState } from '../shared/kbGuardian'
 import type { ImagePackageTextExtractionRequest, ImagePackageTextExtractionResult, LinduoChatModelView, LinduoLoginStatus, LinduoMemberTierView, LinduoModelPricing, LinduoModelTierView, UserLinduoExceptionView } from '../shared/contracts'
 import type { AmazonDataSourceSearchResult, AmazonListingEvidence, AmazonMarketSample, AmazonReviewEvidence, AmazonSearchIntent } from '../shared/amazonScraper'
+import type { GigaPageExpiredNotice } from '../shared/gigaSession'
 
 declare module '*.css'
 declare module '*.png' {
@@ -253,6 +254,8 @@ declare global {
         getEbayDeliveryLanguage(): Promise<string|null>
         onTabs(callback: (tabs: BrowserTab[]) => void): () => void
         onState(callback: (state: BrowserState) => void): () => void
+        /** 大健云仓站点会话失效（站点弹 Page expired）：主进程摘掉挡路模态并推送中文提示 */
+        onGigaPageExpired(callback: (notice: GigaPageExpiredNotice) => void): () => void
       }
       erp: {
         injectCollector(supplier: { id: string; code: string; name: string; domains: string[] }, crawlRules: Record<string, unknown>): Promise<{ active: boolean; injectedViews: number }>

@@ -32,6 +32,11 @@ export function unwrapIpcError(raw: string): string {
 
 export function friendlySupplyError(raw: string, warehouseName = '大健云仓'): FriendlyError {
   const text = unwrapIpcError(raw)
+  // 供应站点自身的页面/登录态失效：必须先于下面的「会话已过期」通用分支，
+  // 否则会被误判成砚都应用会话过期，把用户引去重登应用而不是重登供应平台
+  if (text.startsWith(`${warehouseName}页面会话已过期`) || text.startsWith(`${warehouseName}登录状态已失效`)) {
+    return { kind: 'login', brief: '页面会话已过期', text }
+  }
   if (/SERVER_SESSION_EXPIRED|登录会话已过期|会话已过期|重新登录后重试/.test(text)) {
     return { kind: 'session', brief: '会话已过期', text: '应用登录会话已过期，请重新登录砚都跨境后重试。' }
   }
