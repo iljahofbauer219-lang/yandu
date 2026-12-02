@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
  * 底层 eBay 页面被不断重复打开。
  * 根因：已上架对账链路（reconcile → findEbayActiveListingIdByTitle）直接复用用户当前可见页签
  * 做在售/草稿搜索，每轮十几到几十秒内反复 loadURL，把用户正在看的页面拉走。
- * 修复：对账与在售行读取改走不 attach 的后台视图（同一登录分区），同店铺串行，对账在飞时跳过新轮次。
+ * 修复：对账与在售行读取改走不 attach 的后台视图（同一登录分区），同店铺串行，对账在飞时跳过新轮次；
+ * 整批标题一次加载列表页、一次 DOM 扫描全匹配（不得随行数增长重复加载页面）。
  */
 const workspaceSource = fs.readFileSync(path.join(__dirname, '../BrowserWorkspace.ts'), 'utf8')
 const mainSource = fs.readFileSync(path.join(__dirname, '../../main.ts'), 'utf8')
@@ -29,19 +30,36 @@ describe('后台对账不打扰用户可见页签', () => {
     expect(body).not.toContain('this.attached')
   })
   it('在售/草稿搜索走后台视图：不再对页签 loadURL', () => {
-    const body = sliceMethod(workspaceSource, 'async findEbayActiveListingIdByTitle', '对账兜底')
+    const body = sliceMethod(workspaceSource, 'async findEbayListingIdsByTitles', '对账兜底')
     expect(body).toContain('ensureEbayBackgroundView(scopeId).webContents')
     expect(body).not.toContain('.view.webContents.loadURL')
     expect(body).not.toContain('this.attached')
   })
   it('对账与在售行读取均无用户页签导航、无地址还原', () => {
     const reconcile = sliceMethod(workspaceSource, 'async reconcileEbayPublishedDrafts', '刮在售栏指定 itemId')
-    expect(reconcile).toContain('findEbayActiveListingIdByTitle(row.title,accountId)')
+    expect(reconcile).toContain('findEbayListingIdsByTitles(rows.map(row=>row.title),accountId)')
     expect(reconcile).not.toContain('loadURL')
+    expect(reconcile).not.toContain('findEbayActiveListingIdByTitle')
     const readRow = sliceMethod(workspaceSource, 'async readEbayActiveListingRow', '后台调度/读回用视图保尺寸')
     expect(readRow).toContain('ensureEbayBackgroundView(accountId).webContents')
     expect(readRow).not.toContain('.view.webContents.loadURL')
     expect(readRow).not.toContain('this.attached')
+  })
+  it('批量刮取：列表页只加载一次、一次 DOM 扫描匹配全部标题', () => {
+    const batch = sliceMethod(workspaceSource, 'async findEbayListingIdsByTitles', '对账兜底')
+    expect(batch).toContain('const wants=')
+    expect(batch).toContain('for(const want of wants)')
+    // 列表页加载点唯一（在售 + 草稿各一次），不得随标题数增长
+    expect((batch.match(/contents\.loadURL\(/g) || []).length).toBe(1)
+    expect((batch.match(/await scan\(/g) || []).length).toBe(2)
+    expect(batch).toContain("'https://www.ebay.com/sh/lst/active'")
+    expect(batch).toContain("'https://www.ebay.com/sh/lst/drafts'")
+  })
+  it('单标题入口委托批量入口，标题归一口径统一', () => {
+    const single = sliceMethod(workspaceSource, 'async findEbayActiveListingIdByTitle', '对账兜底')
+    expect(single).toContain('await this.findEbayListingIdsByTitles([title],accountId)')
+    expect(single).toContain('this.ebayTitleKey(title)')
+    expect(workspaceSource).toContain('private ebayTitleKey(title:string)')
   })
   it('全文件不再有对店铺页签的在售/草稿 loadURL', () => {
     expect(workspaceSource).not.toContain(".view.webContents.loadURL('https://www.ebay.com/sh/lst/")
@@ -51,8 +69,8 @@ describe('后台对账不打扰用户可见页签', () => {
     expect(workspaceSource).toContain('private runEbayBackgroundScrape<T>')
     const queue = sliceMethod(workspaceSource, 'private runEbayBackgroundScrape', '店铺作用域会话 id')
     expect(queue).toContain('ebayBackgroundScrapeChains')
-    const find = sliceMethod(workspaceSource, 'async findEbayActiveListingIdByTitle', '对账兜底')
-    expect(find).toContain('runEbayBackgroundScrape(scopeId')
+    const batch = sliceMethod(workspaceSource, 'async findEbayListingIdsByTitles', '对账兜底')
+    expect(batch).toContain('runEbayBackgroundScrape(scopeId')
     const readRow = sliceMethod(workspaceSource, 'async readEbayActiveListingRow', '后台调度/读回用视图保尺寸')
     expect(readRow).toContain('runEbayBackgroundScrape(accountId')
   })

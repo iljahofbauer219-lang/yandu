@@ -2433,36 +2433,55 @@ export class BrowserWorkspace {
     const fallback=[...this.detailTabs.values()].find(tab=>isEbayScope(tab)&&!tab.view.webContents.isDestroyed())
     return fallback?.scopeId||''
   }
-  /** 在售/草稿搜索：走后台视图（用户当前可见页签不被导航），同店铺串行 */
+  /** 标题归一化：与页内扫描脚本同一口径 */
+  private ebayTitleKey(title:string):string{return String(title||'').replace(/\s+/g,' ').trim().toLowerCase()}
+  /** 在售/草稿批量搜索：列表页只加载一次、一次 DOM 扫描匹配全部标题（走后台视图，用户可见页签不被导航），同店铺串行 */
+  async findEbayListingIdsByTitles(titles:string[], accountId?:string):Promise<Map<string,{itemId:string;draftId?:string;url:string}>>{
+    const scopeId=accountId||this.resolveEbayScopeId()
+    if(!scopeId)throw new Error('当前没有可用的 eBay 页签，无法找回在线商品')
+    const found=new Map<string,{itemId:string;draftId?:string;url:string}>()
+    const wanted=[...new Set(titles.map(title=>this.ebayTitleKey(title)).filter(Boolean))]
+    if(!wanted.length)return found
+    await this.runEbayBackgroundScrape(scopeId, async()=>{
+      const contents=this.ensureEbayBackgroundView(scopeId).webContents
+      const scan=async(listUrl:string,selector:string,pattern:string,key:'itemId'|'draftId',flags='g')=>{
+        const pending=new Set(wanted.filter(title=>!found.has(title)))
+        if(!pending.size)return
+        await contents.loadURL(listUrl).catch(()=>undefined)
+        for(let attempt=0;attempt<10&&pending.size;attempt+=1){
+          await this.sleep(900)
+          const raw=await contents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const wants=${JSON.stringify([...pending])};const selector=${JSON.stringify(selector)};const re=new RegExp(${JSON.stringify(pattern)},${JSON.stringify(flags)});const rows=[...document.querySelectorAll('tr,li,[role=row],article')];const links=[...document.querySelectorAll(selector)];const out={};for(const want of wants){const row=rows.find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector(selector):links.find(x=>norm(x.textContent).includes(want));if(!a)continue;const m=(a.href||'').match(re);if(m)out[want]=m[1]}return JSON.stringify(out)})()`,true) as string
+          let parsed:Record<string,string>={}
+          try{parsed=JSON.parse(raw||'{}') as Record<string,string>}catch{parsed={}}
+          for(const [title,value] of Object.entries(parsed)){
+            if(!value)continue
+            found.set(title,{itemId:key==='itemId'?value:'',draftId:key==='draftId'?value:'',url:contents.getURL()})
+            pending.delete(title)
+          }
+        }
+      }
+      await scan('https://www.ebay.com/sh/lst/active','a[href*="/itm/"]','\\/itm\\/(?:[^/]+\\/)?(\\d{9,15})','itemId')
+      await scan('https://www.ebay.com/sh/lst/drafts','a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]','draft_?id=(\\d{6,})','draftId','gi')
+    })
+    return found
+  }
+  /** 在售/草稿搜索（单标题）：走后台视图（用户当前可见页签不被导航），同店铺串行 */
   async findEbayActiveListingIdByTitle(title:string, accountId?:string):Promise<{itemId:string;draftId?:string;url:string}> {
     const scopeId=accountId||this.resolveEbayScopeId()
     if(!scopeId)throw new Error('当前没有可用的 eBay 页签，无法找回在线商品')
-    return this.runEbayBackgroundScrape(scopeId, async()=>{
-      const contents=this.ensureEbayBackgroundView(scopeId).webContents
-      const norm=(v:string)=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase()
-      const want=norm(title)
-      await contents.loadURL('https://www.ebay.com/sh/lst/active').catch(()=>undefined)
-      for(let attempt=0;attempt<10;attempt+=1){
-        await this.sleep(900)
-        const id=await contents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const want=${JSON.stringify(want)};const row=[...document.querySelectorAll('tr,li,[role=row],article')].find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector('a[href*="/itm/"]'):[...document.querySelectorAll('a[href*="/itm/"]')].find(x=>norm(x.textContent).includes(want));if(!a)return '';const m=(a.href||'').match(/\\/itm\\/(?:[^/]+\\/)?(\\d{9,15})/);return m?m[1]:''})()`,true) as string
-        if(id)return {itemId:id,draftId:'',url:contents.getURL()}
-      }
-      await contents.loadURL('https://www.ebay.com/sh/lst/drafts').catch(()=>undefined)
-      for(let attempt=0;attempt<10;attempt+=1){
-        await this.sleep(900)
-        const draftId=await contents.executeJavaScript(`(()=>{const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();const want=${JSON.stringify(want)};const row=[...document.querySelectorAll('tr,li,[role=row],article')].find(r=>norm(r.textContent).includes(want));const a=row?row.querySelector('a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]'):[...document.querySelectorAll('a[href*="draft_id="],a[href*="draftId="],a[href*="lstng"]')].find(x=>norm(x.textContent).includes(want));if(!a)return '';const m=(a.href||'').match(/draft_?id=(\\d{6,})/i);return m?m[1]:''})()`,true) as string
-        if(draftId)return {itemId:'',draftId,url:contents.getURL()}
-      }
-      return {itemId:'',draftId:'',url:contents.getURL()}
-    })
+    const found=await this.findEbayListingIdsByTitles([title],accountId)
+    return found.get(this.ebayTitleKey(title))??{itemId:'',draftId:'',url:''}
   }
-  /** 对账兜底：逐行去在售栏找正向上架证据；全程走后台视图，不拉走用户开着的页 */
+  /** 对账兜底：整批标题一次刮在售栏找正向上架证据；全程走后台视图，不拉走用户开着的页 */
   async reconcileEbayPublishedDrafts(accountId:string, rows:Array<{id:string;title:string}>):Promise<Array<{localProductId:string;itemId:string}>> {
     const tabs=[...this.detailTabs.values()].filter(item=>item.scopeId===accountId&&!item.view.webContents.isDestroyed())
     if(!tabs.length)return []
     const out:Array<{localProductId:string;itemId:string}>=[]
+    let found=new Map<string,{itemId:string;draftId?:string;url:string}>()
+    try{found=await this.findEbayListingIdsByTitles(rows.map(row=>row.title),accountId)}catch{/* 本轮读回失败不阻断，下轮再试 */}
     for(const row of rows){
-      try{const found=await this.findEbayActiveListingIdByTitle(row.title,accountId);if(/^\d{6,}$/.test(found.itemId))out.push({localProductId:row.id,itemId:found.itemId})}catch{/* 单行读回失败不阻断其余行，下轮再试 */}
+      const hit=found.get(this.ebayTitleKey(row.title))
+      if(hit&&/^\d{6,}$/.test(hit.itemId))out.push({localProductId:row.id,itemId:hit.itemId})
     }
     return out
   }

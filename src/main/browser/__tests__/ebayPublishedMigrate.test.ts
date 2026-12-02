@@ -41,9 +41,9 @@ describe('reconcile-published · 对账兜底', () => {
 describe('reconcileEbayPublishedDrafts · 对账全走后台视图，不拉走用户开着的页', () => {
   const start = ws.indexOf('async reconcileEbayPublishedDrafts(')
   const body = ws.slice(start, ws.indexOf('async readEbayActiveListingRow(', start))
-  it('逐行找在架；查在后台视图，用户页签零导航零还原', () => {
+  it('整批标题一次刮在售栏；用户页签零导航零还原', () => {
     expect(start).toBeGreaterThan(-1)
-    expect(body).toContain('this.findEbayActiveListingIdByTitle(row.title,accountId)')
+    expect(body).toContain('this.findEbayListingIdsByTitles(rows.map(row=>row.title),accountId)')
     expect(body).not.toContain('loadURL(before)')
     expect(body).not.toContain('tab.view.webContents')
   })
