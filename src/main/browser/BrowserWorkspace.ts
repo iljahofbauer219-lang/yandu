@@ -4,6 +4,7 @@ import { AMAZON_LISTING_EVIDENCE_SCRIPT, AMAZON_REVIEW_EVIDENCE_SCRIPT, AMAZON_S
 import { matchSellableInventoryText } from '../../shared/sellableInventory'
 import { supplySessionPartitionForUrl, supplyPartitionForGroup, platformDomainsForCode, hostAllowedForDomains, PALLET_HOME_URLS } from '../../shared/supplyPlatformSessions'
 import { adapterForHost, adapterForCode, buildCollectorScript, buildRegistryExtractScript } from '../../shared/collectorAdapters'
+import { collectorBadgeAnchor, collectorBadgeState, collectorBadgeView, COLLECTOR_BADGE_CSS } from '../../shared/collectorBadge'
 import { buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../../shared/ebayListingTarget'
 import { pickSupplyDescriptionText } from '../../shared/supplyDescription'
 import { GIGA_PAGE_EXPIRED_CODE, buildGigaExpiryMessage, buildGigaSessionRestoredMessage, classifyGigaExpirySignal, readGigaExpirySignal, type GigaExpiryKind, type GigaExpirySignal } from '../../shared/gigaSession'
@@ -1698,49 +1699,57 @@ export class BrowserWorkspace {
       };
       const overlay=document.createElement('div');overlay.id='cross-border-collector-overlay';document.documentElement.appendChild(overlay);
       const entries=new Map();
-      const update = entry => { const isCollected=collected.has(entry.product.url); const chosen=selected.has(entry.product.url)||isCollected; entry.button.textContent=chosen?'✓':'🤖'; entry.button.classList.toggle('is-selected',chosen); entry.button.classList.toggle('is-collected',isCollected); entry.button.title=isCollected?'已入库':''; entry.card?.classList.toggle('cross-border-collector-card-active',chosen); };
+      let resizeObserver=null;
+      const collectorBadgeState=${collectorBadgeState.toString()};
+      const collectorBadgeView=${collectorBadgeView.toString()};
+      const collectorBadgeAnchor=${collectorBadgeAnchor.toString()};
+      const update = entry => { const state=collectorBadgeState(entry.product.url,selected,collected); const view=collectorBadgeView(state); entry.button.textContent=view.icon+' '+view.label; entry.button.title=view.title; entry.button.classList.remove('is-uncollected','is-selected','is-collected'); entry.button.classList.add(view.className); entry.card?.classList.toggle('cross-border-collector-card-active',state==='selected'); entry.card?.classList.toggle('cross-border-collector-card-collected',state==='collected'); };
       const toggle = async entry => { if(collected.has(entry.product.url))return; const isSelected=!selected.has(entry.product.url);if(isSelected){entry.product={...entry.product,...await extract(entry.anchor,entry.product.capturedFrom||'LIST')};selected.set(entry.product.url,entry.product)}else selected.delete(entry.product.url);changes.push({selected:isSelected,product:entry.product});update(entry); };
-      const removeEntry = entry => { entry.card?.classList.remove('cross-border-collector-card-active');entry.button.remove();entries.delete(entry.product.url); };
+      const removeEntry = entry => { entry.card?.classList.remove('cross-border-collector-card-active','cross-border-collector-card-collected');resizeObserver?.unobserve(entry.target);entry.button.remove();entries.delete(entry.product.url); };
       const position = () => {
         entries.forEach(entry=>{
           if(!entry.anchor?.isConnected||!entry.target?.isConnected){removeEntry(entry);return}
+          if(entry.detail){update(entry);return}
           const rect=entry.target.getBoundingClientRect();
-          const visible=rect.width>40&&rect.height>40&&rect.bottom>0&&rect.top<innerHeight&&rect.right>0&&rect.left<innerWidth;
-          entry.button.hidden=!visible;if(!visible)return;
-          entry.button.style.top=Math.max(6,rect.top+8)+'px';entry.button.style.left=Math.min(innerWidth-8,Math.max(rect.left+80,rect.right-52))+'px';
+          const anchor=collectorBadgeAnchor(rect,{width:innerWidth,height:innerHeight});
+          entry.button.hidden=!anchor;if(!anchor)return;
+          entry.button.style.top=anchor.top+'px';entry.button.style.left=anchor.left+'px';
           update(entry);
         });
       };
-      let frame=0;const schedulePosition=()=>position();
+      let frame=0;const schedulePosition=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;position()})};
       const scan = async () => {
-        const anchors=[...document.querySelectorAll('a[href*="route=product/product"][href*="product_id="]')];
-        const currentUrls=new Set();
-        for (const anchor of anchors) {
-          const url=new URL(anchor.href,location.href).href;currentUrls.add(url);
-          if(entries.has(url)){const existing=entries.get(url);if(existing.anchor===anchor){existing.target=anchor.querySelector('img')?.parentElement||anchor;continue}removeEntry(existing)}
-          const card=anchor.closest('[class*="product"],[class*="goods"],[class*="card"],li,article') || anchor.parentElement;
-          if(!card)continue;
-          const product=await extract(anchor,'LIST');
-          const button=document.createElement('button');button.type='button';button.className=buttonClass;
-          const entry={anchor,card,target:anchor.querySelector('img')?.parentElement||anchor,product,button,detail:false};
-          button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void toggle(entry)});
-          entries.set(url,entry);overlay.appendChild(button);update(entry);
+        try {
+          const anchors=[...document.querySelectorAll('a[href*="route=product/product"][href*="product_id="]')];
+          const currentUrls=new Set();
+          for (const anchor of anchors) {
+            const url=new URL(anchor.href,location.href).href;currentUrls.add(url);
+            if(entries.has(url)){const existing=entries.get(url);if(existing.anchor===anchor){const nextTarget=anchor.querySelector('img')?.parentElement||anchor;if(existing.target!==nextTarget){resizeObserver?.unobserve(existing.target);existing.target=nextTarget;resizeObserver?.observe(nextTarget)}continue}removeEntry(existing)}
+            const card=anchor.closest('[class*="product"],[class*="goods"],[class*="card"],li,article') || anchor.parentElement;
+            if(!card)continue;
+            const product=await extract(anchor,'LIST');
+            const button=document.createElement('button');button.type='button';button.className=buttonClass;
+            const entry={anchor,card,target:anchor.querySelector('img')?.parentElement||anchor,product,button,detail:false};
+            button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void toggle(entry)});
+            entries.set(url,entry);overlay.appendChild(button);resizeObserver?.observe(entry.target);update(entry);
+          }
+          entries.forEach(entry=>{if(!entry.detail&&!currentUrls.has(entry.product.url))removeEntry(entry)});
+          if(location.href.includes('route=product/product')&&!document.querySelector('.cross-border-collector-current')){
+            const product=await extract(null,'DETAIL');const button=document.createElement('button');button.type='button';button.className=buttonClass+' cross-border-collector-current';
+            const entry={anchor:document.documentElement,card:null,target:document.documentElement,product,button,detail:true};button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void toggle(entry)});entries.set(product.url,entry);overlay.appendChild(button);update(entry);
+          }
+        } finally {
+          schedulePosition();
         }
-        entries.forEach(entry=>{if(!entry.detail&&!currentUrls.has(entry.product.url))removeEntry(entry)});
-        if(location.href.includes('route=product/product')&&!document.querySelector('.cross-border-collector-current')){
-          const product=await extract(null,'DETAIL');const button=document.createElement('button');button.type='button';button.className=buttonClass+' cross-border-collector-current';
-          const entry={anchor:document.documentElement,card:null,target:document.documentElement,product,button,detail:true};button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();void toggle(entry)});entries.set(product.url,entry);overlay.appendChild(button);update(entry);
-        }
-        schedulePosition();
       };
-      const style=document.createElement('style');style.id='cross-border-collector-style';style.textContent='#cross-border-collector-overlay{position:fixed!important;z-index:2147483646!important;inset:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important}.cross-border-collector-select{position:fixed!important;z-index:2147483647!important;transform:translateX(-100%)!important;padding:9px 12px!important;border:2px solid #fff!important;border-radius:8px!important;color:#fff!important;background:#4f92cf!important;box-shadow:0 4px 14px rgba(30,91,145,.35)!important;font:700 13px/1 sans-serif!important;white-space:nowrap!important;pointer-events:auto!important;cursor:pointer!important}.cross-border-collector-select.is-selected{background:#e5484d!important}.cross-border-collector-select.is-collected{background:#e5484d!important}.cross-border-collector-card-active{outline:3px solid #e79500!important;outline-offset:-3px!important;border-radius:12px!important}.cross-border-collector-select.cross-border-collector-current{top:auto!important;left:auto!important;right:24px!important;bottom:24px!important;transform:none!important;padding:14px 18px!important}';document.documentElement.appendChild(style);
-      let timer=0;let scanQueued=false;const queueScan=()=>{if(scanQueued)return;scanQueued=true;timer=setTimeout(()=>{scanQueued=false;void scan()},180)};const observer=new MutationObserver(queueScan);observer.observe(document.body||document.documentElement,{childList:true,subtree:true});const scanInterval=setInterval(()=>{void scan()},1000);document.addEventListener('scroll',schedulePosition,true);addEventListener('resize',schedulePosition);void scan();
+      const style=document.createElement('style');style.id='cross-border-collector-style';style.textContent=${JSON.stringify(COLLECTOR_BADGE_CSS)};document.documentElement.appendChild(style);
+      let timer=0;let scanQueued=false;const queueScan=()=>{if(scanQueued)return;scanQueued=true;timer=setTimeout(()=>{scanQueued=false;void scan()},180)};const observer=new MutationObserver(queueScan);observer.observe(document.body||document.documentElement,{childList:true,subtree:true});const scanInterval=setInterval(()=>{void scan()},1000);if(typeof ResizeObserver!=='undefined'){resizeObserver=new ResizeObserver(()=>schedulePosition())}document.addEventListener('scroll',schedulePosition,true);addEventListener('resize',schedulePosition);void scan();
       window.__crossBorderCollector={
         snapshot:()=>({products:[...selected.values()],visibleUrls:[...entries.keys()],changes:changes.splice(0)}),
         sync:products=>{selected.clear();products.forEach(product=>selected.set(product.url,product));entries.forEach(update)},
         syncCollected: urls => { (urls||[]).forEach(u=>collected.add(u)); entries.forEach(update); },
         remove:url=>{selected.delete(url);const entry=entries.get(url);if(entry)update(entry)},
-        stop:()=>{observer.disconnect();clearTimeout(timer);clearInterval(scanInterval);cancelAnimationFrame(frame);document.removeEventListener('scroll',schedulePosition,true);removeEventListener('resize',schedulePosition);[...entries.values()].forEach(removeEntry);overlay.remove();document.querySelector('#cross-border-collector-style')?.remove();delete window.__crossBorderCollector}
+        stop:()=>{observer.disconnect();clearTimeout(timer);clearInterval(scanInterval);cancelAnimationFrame(frame);resizeObserver?.disconnect();resizeObserver=null;document.removeEventListener('scroll',schedulePosition,true);removeEventListener('resize',schedulePosition);[...entries.values()].forEach(removeEntry);overlay.remove();document.querySelector('#cross-border-collector-style')?.remove();delete window.__crossBorderCollector}
       };
       return true;
     })()`)

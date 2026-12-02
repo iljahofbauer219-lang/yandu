@@ -1,6 +1,7 @@
 // 名录货盘平台商品采集适配器：选择器均以存档 HTML fixture 取证（/tmp/collector-fixtures），
 // 仅覆盖服务端渲染出商品卡的平台；SPA 壳平台（西之月/海贝等）无 SSR 卡片证据，保持诚实未接入提示。
 import { PALLET_HOME_URLS, registrableDomain } from './supplyPlatformSessions'
+import { collectorBadgeAnchor, collectorBadgeState, collectorBadgeView, COLLECTOR_BADGE_CSS } from './collectorBadge'
 
 export interface CollectorAdapter {
   family: string
@@ -158,6 +159,10 @@ export function buildCollectorScript(adapter: CollectorAdapter, platformCode: st
     const buttonClass = 'cross-border-collector-select';
     const overlay = document.createElement('div'); overlay.id = 'cross-border-collector-overlay'; document.documentElement.appendChild(overlay);
     const entries = new Map();
+    let resizeObserver = null;
+    const collectorBadgeState = ${collectorBadgeState.toString()};
+    const collectorBadgeView = ${collectorBadgeView.toString()};
+    const collectorBadgeAnchor = ${collectorBadgeAnchor.toString()};
     const extractOf = (card, url) => {
       const titleNode = card.querySelector(adapter.titleSelector);
       const title = textOf(titleNode) || (adapter.nameAttr ? card.getAttribute(adapter.nameAttr) || '' : '') || card.getAttribute('alt') || card.getAttribute('title') || card.querySelector('img')?.alt || textOf(card).slice(0, 180);
@@ -166,10 +171,11 @@ export function buildCollectorScript(adapter: CollectorAdapter, platformCode: st
       const productId = (url.match(idRe) || [])[1] || '';
       return { platformCode, productId, url, title, imageUrl, priceText, salesText: '', shippingFeeText: '', sellableInventory: null, promotionText: '', supplierName: '', gigaIndex: null, gigaIndexText: '', storeReturnRate: '', capturedFrom: 'LIST' };
     };
-    const update = entry => { const isCollected = collected.has(entry.product.url); const chosen = selected.has(entry.product.url) || isCollected; entry.button.textContent = chosen ? '✓' : '🤖'; entry.button.classList.toggle('is-selected', chosen); entry.button.classList.toggle('is-collected', isCollected); entry.button.title = isCollected ? '已入库' : ''; entry.card?.classList.toggle('cross-border-collector-card-active', chosen); };
+    const update = entry => { const state = collectorBadgeState(entry.product.url, selected, collected); const view = collectorBadgeView(state); entry.button.textContent = view.icon + ' ' + view.label; entry.button.title = view.title; entry.button.classList.remove('is-uncollected','is-selected','is-collected'); entry.button.classList.add(view.className); entry.card?.classList.toggle('cross-border-collector-card-active', state === 'selected'); entry.card?.classList.toggle('cross-border-collector-card-collected', state === 'collected'); };
     const toggle = entry => { if (collected.has(entry.product.url)) return; const isSelected = !selected.has(entry.product.url); if (isSelected) { entry.product = extractOf(entry.card, entry.product.url); selected.set(entry.product.url, entry.product); } else selected.delete(entry.product.url); changes.push({ selected: isSelected, product: entry.product }); update(entry); };
-    const removeEntry = entry => { entry.card?.classList.remove('cross-border-collector-card-active'); entry.button.remove(); entries.delete(entry.product.url); };
-    const position = () => { entries.forEach(entry => { if (!entry.anchor?.isConnected) { removeEntry(entry); return; } const rect = entry.target.getBoundingClientRect(); const visible = rect.width > 40 && rect.height > 40 && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth; entry.button.hidden = !visible; if (!visible) return; entry.button.style.top = Math.max(6, rect.top + 8) + 'px'; entry.button.style.left = Math.min(innerWidth - 8, Math.max(rect.left + 80, rect.right - 52)) + 'px'; update(entry); }); };
+    const removeEntry = entry => { entry.card?.classList.remove('cross-border-collector-card-active','cross-border-collector-card-collected'); resizeObserver?.unobserve(entry.target); entry.button.remove(); entries.delete(entry.product.url); };
+    const position = () => { entries.forEach(entry => { if (!entry.anchor?.isConnected || !entry.target?.isConnected) { removeEntry(entry); return; } const rect = entry.target.getBoundingClientRect(); const anchor = collectorBadgeAnchor(rect, { width: innerWidth, height: innerHeight }); entry.button.hidden = !anchor; if (!anchor) return; entry.button.style.top = anchor.top + 'px'; entry.button.style.left = anchor.left + 'px'; update(entry); }); };
+    let frame = 0; const schedulePosition = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; position(); }); };
     const scan = () => {
       const currentUrls = new Set();
       const urlOf = card => {
@@ -182,26 +188,28 @@ export function buildCollectorScript(adapter: CollectorAdapter, platformCode: st
         const url = urlOf(card);
         if (!url || !linkRe.test(url)) continue;
         currentUrls.add(url);
-        if (entries.has(url)) { const existing = entries.get(url); if (existing.anchor === card) { existing.target = card.querySelector(adapter.imageSelector) || card; continue; } removeEntry(existing); }
+        if (entries.has(url)) { const existing = entries.get(url); if (existing.anchor === card) { const nextTarget = card.querySelector(adapter.imageSelector) || card; if (existing.target !== nextTarget) { resizeObserver?.unobserve(existing.target); existing.target = nextTarget; resizeObserver?.observe(nextTarget); } continue; } removeEntry(existing); }
         const product = extractOf(card, url);
         const button = document.createElement('button'); button.type = 'button'; button.className = buttonClass;
         const entry = { anchor: card, card, target: card.querySelector(adapter.imageSelector) || card, product, button };
         button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); toggle(entry); });
-        entries.set(url, entry); overlay.appendChild(button); update(entry);
+        entries.set(url, entry); overlay.appendChild(button); resizeObserver?.observe(entry.target); update(entry);
       }
       entries.forEach(entry => { if (!currentUrls.has(entry.product.url)) removeEntry(entry); });
-      position();
+      schedulePosition();
     };
+    const style = document.createElement('style'); style.id = 'cross-border-collector-style'; style.textContent = ${JSON.stringify(COLLECTOR_BADGE_CSS)}; document.documentElement.appendChild(style);
     const observer = new MutationObserver(() => scan());
     observer.observe(document.body, { childList: true, subtree: true });
-    addEventListener('scroll', () => position(), { passive: true });
-    addEventListener('resize', () => position());
+    if (typeof ResizeObserver !== 'undefined') resizeObserver = new ResizeObserver(() => schedulePosition());
+    addEventListener('scroll', schedulePosition, { passive: true });
+    addEventListener('resize', schedulePosition);
     scan();
     window.__crossBorderCollector = {
       snapshot: () => ({ products: [...selected.values()], visibleUrls: [...entries.keys()], changes: changes.splice(0) }),
       sync: products => { const wanted = new Map((products || []).map(item => [item.url, item])); selected.clear(); wanted.forEach((value, key) => selected.set(key, value)); entries.forEach(update); },
       remove: url => { selected.delete(url); const entry = entries.get(url); if (entry) update(entry); },
-      stop: () => { observer.disconnect(); overlay.remove(); entries.forEach(entry => entry.button.remove()); entries.clear(); }
+      stop: () => { observer.disconnect(); cancelAnimationFrame(frame); resizeObserver?.disconnect(); resizeObserver = null; removeEventListener('scroll', schedulePosition); removeEventListener('resize', schedulePosition); overlay.remove(); style.remove(); entries.forEach(entry => entry.button.remove()); entries.clear(); }
     };
     return true;
   })()`
