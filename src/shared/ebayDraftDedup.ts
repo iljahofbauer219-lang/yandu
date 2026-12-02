@@ -1,0 +1,87 @@
+import type { EbayPublishRef } from './ebayListingTarget'
+
+/**
+ * eBay 草稿去重：同一个本地产品在 eBay 草稿栏只允许存在一条草稿。
+ * 判据只用「草稿栏真身」——标题 + 草稿号 + eBay 自带的续作链接，
+ * 不用本地推断，避免同一产品被开两次新建页落成两条草稿。
+ */
+
+/** eBay 草稿栏一行（后台视图刮取结果） */
+export interface EbayDraftRow {
+  /** eBay 草稿号；草稿栏未暴露时为空串 */
+  draftId: string
+  title: string
+  quantity: number | null
+  /** eBay 草稿栏自带的「继续完成草稿」链接，原样使用（自造 URL 参数名 eBay 不认，会另起新草稿） */
+  href: string
+  /** 「上次更新」列原文，供人工核对用 */
+  updatedText: string
+  /** 草稿栏默认按上次更新倒序，序号小＝更新更近 */
+  order: number
+}
+
+/** 标题归一：与页内扫描同一口径（折叠空白、忽略大小写） */
+export function normalizeEbayDraftTitle(title: string): string {
+  return String(title || '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/**
+ * 同标题判定：完全一致算命中；eBay 列表页会截断标题（且 eBay 标题上限 80 字符，
+ * 本地标题更长时草稿栏只显示前段），此时「草稿栏行标题＝目标标题的前缀」且够长（≥24 字符）也算命中。
+ * 方向是单向的：行标题比目标更长说明是别的产品（eBay 侧标题被补写），不算命中。
+ */
+export function ebayDraftTitleMatches(rowTitle: string, targetTitle: string): boolean {
+  const row = normalizeEbayDraftTitle(rowTitle).replace(/(?:\.{3}|…)$/, '').trim()
+  const target = normalizeEbayDraftTitle(targetTitle)
+  if (!row || !target) return false
+  if (row === target) return true
+  if (!target.startsWith(row)) return false
+  return row.length >= 24
+}
+
+export interface EbayDraftChoice {
+  action: 'reuse' | 'create'
+  /** 复用的草稿号；空串表示只拿到续作链接、没拿到草稿号 */
+  draftId: string
+  /** 复用的续作链接（原样交给 eBay） */
+  url: string
+  reason: string
+  matched: EbayDraftRow[]
+}
+
+/**
+ * 复用判定：先认本地已跟踪的草稿号；没有跟踪号时按同标题命中最近的一条（草稿栏倒序）。
+ * 一条都没命中才允许新建。
+ */
+export function chooseEbayDraftForReuse(rows: EbayDraftRow[], targetTitle: string, currentDraftId?: string | null): EbayDraftChoice {
+  const matched = rows.filter(row => ebayDraftTitleMatches(row.title, targetTitle))
+  if (!matched.length) {
+    return { action: 'create', draftId: '', url: '', reason: 'eBay 草稿栏没有同标题草稿，本次新建一个', matched }
+  }
+  const tracked = currentDraftId ? matched.find(row => row.draftId === currentDraftId) : undefined
+  if (tracked) {
+    return { action: 'reuse', draftId: tracked.draftId, url: tracked.href, reason: `复用本地已跟踪的 eBay 草稿 ${tracked.draftId}`, matched }
+  }
+  const newest = matched[0]
+  return {
+    action: 'reuse',
+    draftId: newest.draftId,
+    url: newest.href,
+    reason: `eBay 草稿栏已存在同标题草稿${newest.draftId ? ` ${newest.draftId}` : ''}，本次继续编辑该草稿，不重复新建`,
+    matched
+  }
+}
+
+/** 同标题的多余草稿（保留 keepDraftId 那条，其余为重复）：供人工确认后清理 */
+export function listEbayDuplicateDrafts(rows: EbayDraftRow[], targetTitle: string, keepDraftId?: string | null): EbayDraftRow[] {
+  return rows.filter(row => ebayDraftTitleMatches(row.title, targetTitle) && (!keepDraftId || row.draftId !== keepDraftId))
+}
+
+/** 落地页反解出的新引用继承上一轮的续作链接：草稿号相同才继承，避免串到别的草稿 */
+export function withEbayDraftUrl(next: EbayPublishRef, previous?: EbayPublishRef | null): EbayPublishRef {
+  if (next.url) return next
+  if (!previous?.url) return next
+  if (previous.kind !== 'draft' || next.kind !== 'draft') return next
+  if (previous.id && next.id && previous.id !== next.id) return next
+  return { ...next, url: previous.url }
+}

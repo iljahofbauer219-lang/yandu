@@ -26,6 +26,8 @@ export interface EbayPublishRef {
   kind: 'draft' | 'listing'
   id: string
   at?: string
+  /** eBay 草稿栏自带的「继续完成草稿」原链接：续作一律用它，自造 URL 参数名会被 eBay 当成新建而多出一条草稿 */
+  url?: string
 }
 
 export interface EbayListingTarget {
@@ -52,7 +54,8 @@ export function resolveEbayListingTarget(input: EbayListingTargetInput): EbayLis
   const categoryId = (input.categoryId || '').replace(/\s+/g, '')
   // 发布去重：已有唯一草稿/刊登引用时复用它，绝不重复新建（仅 eBay 侧删除后由主进程清 ref 才重建）。
   const ref = input.publishRef
-  if (ref && /^\d{6,}$/.test(ref.id)) {
+  const draftRefUsable = Boolean(ref) && ref!.kind === 'draft' && (Boolean(ref!.url) || /^\d{6,}$/.test(ref!.id))
+  if (ref && (ref.kind === 'listing' ? /^\d{6,}$/.test(ref.id) : draftRefUsable)) {
     if (ref.kind === 'listing') {
       return {
         kind: 'revise',
@@ -63,8 +66,10 @@ export function resolveEbayListingTarget(input: EbayListingTargetInput): EbayLis
     }
     return {
       kind: 'add',
-      url: buildEbayDraftContinueUrl(ref.id),
-      note: `复用该本地产品已有的 eBay 草稿 ${ref.id}，不重复新建草稿；核对后由您提交。`
+      url: ref.url||buildEbayDraftContinueUrl(ref.id),
+      note: ref.id
+        ? `复用该本地产品已有的 eBay 草稿 ${ref.id}，不重复新建草稿；核对后由您提交。`
+        : '复用该本地产品已有的 eBay 草稿（沿用草稿栏原链接），不重复新建草稿；核对后由您提交。'
     }
   }
   const carrier = checkEbayPolicyCarrierItemId(input.itemId || '')
@@ -101,9 +106,15 @@ export function resolveEbayListingTargetForProduct(product: { listingId?: string
 
 /** 从落地 URL 反解该本地产品对应的唯一 eBay 草稿/刊登引用，供主进程持久化去重。 */
 export function ebayPublishRefFromUrl(url: string): EbayPublishRef | null {
-  const draft = /[?&]draftId=(\d{6,})/.exec(url || '')
+  const target = url || ''
+  // eBay 把修改页重写成 lstng?draftId=<商品号>&mode=ReviseItem：这里的 draftId 其实是商品号，按在架刊登记账
+  if (/mode=ReviseItem/i.test(target)) {
+    const revised = /[?&]draft_?id=(\d{6,})/i.exec(target) || /[?&]itemId=(\d{6,})/i.exec(target) || /\/itm\/(?:[^/]+\/)?(\d{6,})/.exec(target)
+    if (revised) return { kind: 'listing', id: revised[1] }
+  }
+  const draft = /[?&]draft_?id=(\d{6,})/i.exec(target)
   if (draft) return { kind: 'draft', id: draft[1] }
-  const item = /[?&]itemId=(\d{6,})/.exec(url || '') || /\/itm\/(?:[^/]+\/)?(\d{6,})/.exec(url || '')
+  const item = /[?&]itemId=(\d{6,})/.exec(target) || /\/itm\/(?:[^/]+\/)?(\d{6,})/.exec(target)
   if (item) return { kind: 'listing', id: item[1] }
   return null
 }

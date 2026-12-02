@@ -430,7 +430,8 @@ declare global {
         businessPolicies(storeId:string,kind?:EbayBusinessPolicyKind):Promise<EbayStoreBusinessPolicy[]>
         prepareLocalProductRevision(localProductId:string):Promise<EbayLocalRevisionPreparationResult>
         fillCurrentTab(localProductId:string, mode:'auto'|'fixed', preset?:unknown):Promise<{url:string;mode:string;filledFields:string[];skippedFields:string[];warnings:string[];inferredFields:string[];filledAt:string}>
-        saveCurrentDraft(localProductId?:string):Promise<{status:'SAVED'|'FAILED';url:string;message:string;savedAt:string}>
+        saveCurrentDraft(localProductId?:string):Promise<{status:'SAVED'|'FAILED';url:string;message:string;savedAt:string;draftId:string;draftUrl:string}>
+        draftRows(storeId:string):Promise<{rows:Array<{draftId:string;title:string;quantity:number|null;href:string;updatedText:string;order:number}>;pageOk:boolean;reason:string;url:string}>
         findActiveListingIdByTitle(title:string):Promise<{itemId:string;draftId?:string;url:string}>
         readCurrentDraftTitle():Promise<{title:string;url:string}>
         publishCurrentListing(localProductId?:string):Promise<{status:'PUBLISHED'|'FAILED';url:string;message:string;publishedAt:string;itemId:string}>

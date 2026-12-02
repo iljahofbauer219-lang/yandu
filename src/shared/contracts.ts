@@ -226,7 +226,7 @@ export interface EbayLocalProduct {
   coreTermZh:string
   coreTermEn:string
   /** 发布去重：该本地产品在 eBay 的唯一草稿/刊登引用；有则复用不重复新建，eBay 侧删除后清空才重建 */
-  publishRef?:{kind:'draft'|'listing';id:string;at?:string}|null
+  publishRef?:{kind:'draft'|'listing';id:string;at?:string;url?:string}|null
   /** 草稿发布完成态：成功存入 eBay 草稿栏的时间；置位后「草稿发布」禁用异色，eBay 侧草稿删除（refDeleted）才清位恢复 */
   draftSavedAt?:string|null
   /** 英文标题全文中译缓存（qwen-mt）：定时发布行红位「核心词框+两空格+全译」使用 */

@@ -39,6 +39,8 @@ import { EBAY_IMAGE_LIMIT } from '../shared/ebayUploadMediaPlan'
 import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilledRows, inferEbaySpecificsYesNo, planEbaySpecificsFill } from '../shared/ebaySpecificsFillPlan'
 import { DEFAULT_SCHEDULE_PLAN, clearScheduleFailure, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish, type EbaySchedulePlan, type EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
+import { chooseEbayDraftForReuse, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
+import type { EbayPublishRef } from '../shared/ebayListingTarget'
 import { adapterForCode } from '../shared/collectorAdapters'
 import type { EbayItemSpecificSlot } from '../shared/ebayItemSpecificsModel'
 import { PUBLIC_IP_PROBE_TIMEOUT_MS, PUBLIC_IP_PROBE_URL, PUBLIC_IP_TRANSPORTS, parsePublicIpBody, type PublicIpInfo } from '../shared/publicIpProbe'
@@ -3590,6 +3592,27 @@ ipcMain.handle('ebay:local-products:requirements', async (_event, storeId:string
   return requirements
 })
 ipcMain.handle('ebay:business-policies:list', (_event, storeId:string, kind?:EbayBusinessPolicyKind) => database?.getEbayBusinessPolicies(storeId,kind)||[])
+/**
+ * 发布去重前置：本地没有可用草稿引用（或引用的续作链接缺失）时，先读 eBay 草稿栏核对，
+ * 同标题命中就续作那条既有草稿，绝不另起新建页——另起一次就会在草稿栏多出第二条同标题草稿。
+ * 草稿栏读不到（登录失效/安全验证/错误页）时直接中止并给中文原因，不拿「可能重复」赌一次新建。
+ */
+async function resolveEbayDraftIdentity(product:EbayLocalProduct):Promise<{product:EbayLocalProduct;note:string}> {
+  const tracked=product.publishRef?.kind==='draft'&&(product.publishRef.id||product.publishRef.url)?product.publishRef:null
+  if(tracked?.url)return {product,note:`复用本地已跟踪的 eBay 草稿 ${tracked.id}（沿用草稿栏原链接续作），不重复新建`}
+  const read=await workspace!.readEbayDraftRowsBackground(`ebay:${product.storeId}`)
+  if(!read.pageOk)throw new Error(`读取 eBay 草稿栏失败，本次没有新建草稿（避免同一产品出现重复草稿）：${read.reason||'请确认店铺已登录后重试'}`)
+  const choice=chooseEbayDraftForReuse(read.rows,product.title,tracked?.id||null)
+  if(choice.action==='reuse'&&(choice.draftId||choice.url)){
+    const ref:EbayPublishRef={kind:'draft',id:choice.draftId||tracked?.id||'',at:new Date().toISOString()}
+    if(choice.url)ref.url=choice.url
+    database!.setEbayLocalProductPublishRef(product.id,ref)
+    const duplicates=listEbayDuplicateDrafts(read.rows,product.title,choice.draftId)
+    if(duplicates.length)console.warn(`[ebay-draft-dedup] eBay 草稿栏有 ${duplicates.length} 条同标题重复草稿（${duplicates.map(item=>item.draftId||item.title.slice(0,24)).join('、')}）：本产品只续作 ${choice.draftId||'最新一条'}，其余请到草稿栏人工清理`)
+    return {product:{...product,publishRef:ref},note:choice.reason}
+  }
+  return {product,note:'eBay 草稿栏没有同标题草稿，本次新建一个草稿'}
+}
 async function prepareLocalProductRevisionInternal(localProductId:string) {
   if(!database)throw new Error('数据库尚未初始化')
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
@@ -3599,16 +3622,19 @@ async function prepareLocalProductRevisionInternal(localProductId:string) {
   const section=database.getEbaySpecificsSection(product.id)?.section
     ??(product.platformCategoryId?database.getEbayCategorySpecificsSection(product.storeId,product.platformCategoryId)?.section:null)
     ??null
-  const result=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,product,section)
-  // 发布去重：复用的草稿/刊登在 eBay 侧已删除 → 清 ref 后重建一次；否则把本次落地 ref 持久化，后续四按钮复用它不重复新建。
+  // 去重前置：没有可用草稿引用时先按草稿栏核对，同标题命中就续作既有草稿，不新建第二条
+  const identity=await resolveEbayDraftIdentity(product)
+  const result=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,identity.product,section)
+  // 发布去重：复用的草稿/刊登在 eBay 侧已删除 → 清 ref 后按草稿栏重新核对重建一次；否则把本次落地 ref 持久化，后续四按钮复用它不重复新建。
   if(result.refDeleted){
     database.setEbayLocalProductPublishRef(product.id,null)
     database.setEbayLocalProductDraftSaved(product.id,null)
-    const retry=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,{...product,publishRef:null},section)
-    if(retry.publishRef)database.setEbayLocalProductPublishRef(product.id,{...retry.publishRef,at:new Date().toISOString()})
+    const retryIdentity=await resolveEbayDraftIdentity({...product,publishRef:null})
+    const retry=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section)
+    if(retry.publishRef)database.setEbayLocalProductPublishRef(product.id,withEbayDraftUrl({...retry.publishRef,at:new Date().toISOString()},retryIdentity.product.publishRef))
     return retry
   }
-  if(result.publishRef)database.setEbayLocalProductPublishRef(product.id,{...result.publishRef,at:new Date().toISOString()})
+  if(result.publishRef)database.setEbayLocalProductPublishRef(product.id,withEbayDraftUrl({...result.publishRef,at:new Date().toISOString()},identity.product.publishRef))
   return result
 }
 ipcMain.handle('ebay:local-products:prepare-revision', async (_event, localProductId:string) => prepareLocalProductRevisionInternal(localProductId))
@@ -3662,7 +3688,20 @@ ipcMain.handle('ebay:save-current-draft', async (_event, localProductId?:string)
   if(!database)throw new Error('数据库尚未初始化')
   const result=await workspace.saveEbayCurrentDraft()
   if(result.status==='SAVED'&&localProductId)database.setEbayLocalProductDraftSaved(localProductId,new Date().toISOString())
+  // 保存成功＝草稿已落 eBay 草稿栏：把真实草稿号与续作原链接回写去重引用，下次发布续作这条草稿而不是再新建一条
+  if(result.status==='SAVED'&&localProductId&&(result.draftId||result.draftUrl)){
+    const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
+    const previous=product?.publishRef
+    const ref:EbayPublishRef={kind:'draft',id:result.draftId||previous?.id||'',at:new Date().toISOString()}
+    if(result.draftUrl)ref.url=result.draftUrl
+    else if(previous?.url&&previous.id===ref.id)ref.url=previous.url
+    if(ref.id||ref.url)database.setEbayLocalProductPublishRef(localProductId,ref)
+  }
   return result
+})
+ipcMain.handle('ebay:draft-rows', async (_event, storeId:string) => {
+  if(!workspace)throw new Error('应用内浏览器尚未初始化')
+  return workspace.readEbayDraftRowsBackground(`ebay:${storeId}`)
 })
 ipcMain.handle('ebay:find-active-listing-by-title', async (_event, title:string) => {
   if(!workspace)throw new Error('应用内浏览器尚未初始化')

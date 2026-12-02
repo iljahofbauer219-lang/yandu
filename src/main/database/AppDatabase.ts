@@ -2483,7 +2483,7 @@ export class AppDatabase {
       platformCategoryName:String(row.platform_category_name ?? ''),
       coreTermZh:String(row.core_term_zh ?? ''),
       coreTermEn:String(row.core_term_en ?? ''),
-      publishRef:(()=>{try{const raw=String(row.publish_ref||'');if(!raw)return null;const v=JSON.parse(raw) as {kind?:string;id?:string;at?:string};return (v.kind==='draft'||v.kind==='listing')&&v.id?{kind:v.kind,id:String(v.id),at:String(v.at||'')}:null}catch{return null}})(),
+      publishRef:(()=>{try{const raw=String(row.publish_ref||'');if(!raw)return null;const v=JSON.parse(raw) as {kind?:string;id?:string;at?:string;url?:string};if(v.kind!=='draft'&&v.kind!=='listing')return null;const id=String(v.id||'');const url=String(v.url||'');if(!id&&!url)return null;return {kind:v.kind,id,at:String(v.at||''),...(url?{url}:{})}}catch{return null}})(),
       draftSavedAt:String(row.draft_saved_at||'')||null,
       titleZh:String(row.title_zh||'')||undefined,
       titleZhAt:String(row.title_zh_at||'')||undefined,
@@ -2517,7 +2517,7 @@ export class AppDatabase {
   }
 
   /** 发布去重：记录/清空该本地产品在 eBay 的唯一草稿/刊登引用（null=已删除可重建）。 */
-  setEbayLocalProductPublishRef(localProductId:string, ref:{kind:'draft'|'listing';id:string;at?:string}|null):void {
+  setEbayLocalProductPublishRef(localProductId:string, ref:{kind:'draft'|'listing';id:string;at?:string;url?:string}|null):void {
     this.database.prepare(`UPDATE ebay_local_products SET publish_ref=? WHERE id=?`).run(ref?JSON.stringify(ref):'', localProductId)
   }
   setEbayLocalProductDraftSaved(localProductId:string, at:string|null):void {

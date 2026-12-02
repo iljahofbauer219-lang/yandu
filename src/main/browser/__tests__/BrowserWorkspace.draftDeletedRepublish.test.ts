@@ -24,10 +24,12 @@ describe('草稿eBay侧已删二次重发', () => {
     expect(detect).toBeGreaterThan(-1)
     expect(throwIdx).toBeGreaterThan(detect)
   })
-  it('main 清 ref＋重试新建分支保留', () => {
+  it('main 清 ref＋按草稿栏重新核对后重建分支保留', () => {
     expect(main).toContain('if(result.refDeleted){')
     expect(main).toContain('database.setEbayLocalProductPublishRef(product.id,null)')
     expect(main).toContain('database.setEbayLocalProductDraftSaved(product.id,null)')
-    expect(main).toContain('workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,{...product,publishRef:null},section)')
+    // 重建不再无条件新建：清 ref 后先按 eBay 草稿栏核对，命中同标题既有草稿就续作它
+    expect(main).toContain('const retryIdentity=await resolveEbayDraftIdentity({...product,publishRef:null})')
+    expect(main).toContain('workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section)')
   })
 })

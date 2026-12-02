@@ -22,6 +22,7 @@ import { EBAY_SITE_ROOT_DOMAINS, isEbayDotComHost } from '../../shared/ebaySites
 import { buildNativeLanguageDp1, ebayDeliveryAlpha3, ebayNativeLanguage, isEbayListingFormUrl, parseEbayPreferencePost, readEbayDeliveryPostal, resolveEbayDeliveryCountry, resolvePostalRetention } from '../../shared/ebayDeliveryCountry'
 import { extractPolicyIdFromLabel } from '../../shared/ebayListingForm'
 import { resolveEbayListingTarget, resolveEbayListingTargetForProduct, ebayPublishRefFromUrl } from '../../shared/ebayListingTarget'
+import { chooseEbayDraftForReuse, type EbayDraftRow } from '../../shared/ebayDraftDedup'
 import { planEbayUploadMedia, classifyMediaInputAccept, planEbayMediaSync, type EbayUploadMediaPlanRow } from '../../shared/ebayUploadMediaPlan'
 import { EBAY_POLICY_MODEL_FIELDS, parseEbayPolicyModel, parseEbayPolicyModelChoices, type EbayPolicyModelChoices, type EbayPolicyModelField } from '../../shared/ebayPolicyModel'
 import { parseEbayItemSpecificsSection, parseEbayItemSpecificsCard, type EbayItemSpecificsCardRaw, type EbayItemSpecificsRaw, type EbayItemSpecificsSection, type EbayItemSpecificSlot } from '../../shared/ebayItemSpecificsModel'
@@ -2518,11 +2519,11 @@ export class BrowserWorkspace {
     }
   }
   /** 后台调度开既有草稿：不附着视图（不扰用户当前页），loadURL 续作页＋等标题就绪 */
-  async openEbaySavedDraftForRun(accountId:string, draftId:string):Promise<void> {
+  async openEbaySavedDraftForRun(accountId:string, draftId:string, draftUrl?:string):Promise<void> {
     const tabs=[...this.detailTabs.values()].filter(item=>item.scopeId===accountId&&!item.view.webContents.isDestroyed())
     const tab=tabs.find(item=>item.view===this.attached)||tabs[0]
     if(!tab)throw new Error('请先打开当前 eBay 店铺浏览器')
-    await tab.view.webContents.loadURL(buildEbayDraftContinueUrl(draftId))
+    await tab.view.webContents.loadURL(draftUrl||buildEbayDraftContinueUrl(draftId))
     for(let attempt=0;attempt<20;attempt+=1){
       try{const ready=await this.readEbayCurrentTitle();if(ready.title)return}catch{/* 草稿页尚未就绪 */}
       await this.sleep(750)
@@ -2556,22 +2557,49 @@ export class BrowserWorkspace {
     const {published,itemId}=readEbayPublishedLanding(url)
     return {status:published?'PUBLISHED':'FAILED',url,message:published?'已点最终「刊登」，商品已真正上架':(isLstng(url)?'已点刊登但页面未离开草稿页，请人工核对是否上架':'已点刊登但落地页非上架成功页（疑似验证码/错误页），未确认上架，请人工核对'),publishedAt:new Date().toISOString(),itemId}
   }
-  async saveEbayCurrentDraft():Promise<{status:'SAVED'|'FAILED';url:string;message:string;savedAt:string}> {
+  async saveEbayCurrentDraft():Promise<{status:'SAVED'|'FAILED';url:string;message:string;savedAt:string;draftId:string;draftUrl:string}> {
     let tab=(this.lastFillTabId?this.detailTabs.get(this.lastFillTabId):undefined)||this.detailTabs.get(this.activeTabId)
     const isLstng=(u:string)=>/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(u)
     if(!tab||!isLstng(tab.view.webContents.getURL()))tab=[...this.detailTabs.values()].find(t=>isLstng(t.view.webContents.getURL()))
     if(!tab)throw new Error('当前没有打开的 eBay 刊登页，无法保存草稿')
+    // 点保存前先记住标题与当前 URL：点完 eBay 会跳草稿栏，页内已取不到这两样
+    const beforeRaw=await tab.view.webContents.executeJavaScript(`(()=>{const t=document.querySelector('input[name="title"]');return JSON.stringify({title:t?(t.value||''):'',url:location.href})})()`,true).catch(()=>'') as string
+    let before:{title:string;url:string}={title:'',url:''}
+    try{before=JSON.parse(beforeRaw||'{}')}catch{before={title:'',url:''}}
     const clicked=await tab.view.webContents.executeJavaScript(String.raw`(()=>{
       const clean=v=>(v||'').replace(/\s+/g,' ').trim();
       const btns=[...document.querySelectorAll('button,[role=button],a')];
       const target=btns.find(b=>{const t=clean(b.textContent||b.getAttribute('aria-label'));return /保存草稿稍后再完成|保存草稿|Save draft/i.test(t)&&!/刊登|预览|List item|Submit/i.test(t)});
       if(!target)return false; target.click(); return true;
     })()`,true) as boolean
-    if(!clicked)return {status:'FAILED',url:tab.view.webContents.getURL(),message:'未找到「保存草稿稍后再完成」按钮，未点击任何提交按钮',savedAt:new Date().toISOString()}
+    if(!clicked)return {status:'FAILED',url:tab.view.webContents.getURL(),message:'未找到「保存草稿稍后再完成」按钮，未点击任何提交按钮',savedAt:new Date().toISOString(),draftId:'',draftUrl:''}
     let url=tab.view.webContents.getURL()
     for(let attempt=0;attempt<12;attempt+=1){await this.sleep(800);url=tab.view.webContents.getURL();if(/\/sh\/lst\/drafts|drafts/i.test(url))break}
     const saved=/\/sh\/lst\/drafts|drafts/i.test(url)
-    return {status:saved?'SAVED':'FAILED',url,message:saved?'已点「保存草稿稍后再完成」，产品已存入 eBay 草稿栏':'已点保存草稿但页面未跳转到草稿栏，请人工核对',savedAt:new Date().toISOString()}
+    // 保存后停在草稿栏：就地读回这条草稿的草稿号与「继续完成草稿」原链接，主进程据此回写去重引用
+    let draftId='',draftUrl=''
+    if(saved){
+      for(let attempt=0;attempt<6;attempt+=1){
+        const raw=await tab.view.webContents.executeJavaScript(this.ebayDraftRowsScript(),true).catch(()=>'') as string
+        let parsed:{rows?:EbayDraftRow[]}={}
+        try{parsed=JSON.parse(raw||'{}')}catch{parsed={}}
+        const rows=parsed.rows||[]
+        if(rows.length){
+          const hit=chooseEbayDraftForReuse(rows,before.title)
+          if(hit.action==='reuse'){draftId=hit.draftId;draftUrl=hit.url}
+          break
+        }
+        await this.sleep(800)
+      }
+      if(!draftId){
+        const fromUrl=/[?&]draft_?id=(\d{6,})/i.exec(before.url)
+        if(fromUrl)draftId=fromUrl[1]
+      }
+    }
+    const message=saved
+      ?(draftId||draftUrl?'已点「保存草稿稍后再完成」，产品已存入 eBay 草稿栏':'已点「保存草稿稍后再完成」，产品已存入 eBay 草稿栏（草稿号未读回，请到草稿栏人工核对）')
+      :'已点保存草稿但页面未跳转到草稿栏，请人工核对'
+    return {status:saved?'SAVED':'FAILED',url,message,savedAt:new Date().toISOString(),draftId,draftUrl}
   }
   async fillCurrentEbayTab(accountId:string,product:EbayLocalProduct,mode:'auto'|'fixed',preset?:EbayFixedFillPreset,specificsRows?:Array<{name:string;value:string;control:EbayItemSpecificSlot['control'];inferred?:boolean;evidence?:string}>,specificsManual?:Array<{name:string;reason:string}>):Promise<{url:string;mode:string;filledFields:string[];skippedFields:string[];warnings:string[];inferredFields:string[];filledAt:string}> {
     const tab=this.detailTabs.get(this.activeTabId)
@@ -3041,6 +3069,12 @@ export class BrowserWorkspace {
       return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledFields:[],skippedFields:[],warnings:['eBay 侧草稿已删除（落地为列表页），清引用后重建新草稿'],submitButtonDetected:false,preparedAt:new Date().toISOString(),publishRef:null,reusedRef:true,refDeleted:true}
     }
     if(!result.ready)throw new Error(target.kind==='revise'?'Seller Hub 修改页尚未加载出标题字段，请确认商品仍在线后重试':`eBay 首次刊登页尚未加载出标题字段，请稍后重试或在页面人工填写。${target.note}`)
+    // 续作校验：既有草稿号必须还在。落地成另一条草稿说明这次开页另起了新草稿——立即中止，
+    // 不让它在 eBay 草稿栏长成第二条同标题草稿（2026-12-03 重复草稿根因）。
+    const landedRef=ebayPublishRefFromUrl(result.url)
+    if(product.publishRef?.kind==='draft'&&product.publishRef.id&&landedRef?.kind==='draft'&&landedRef.id!==product.publishRef.id){
+      throw new Error(`eBay 没有续作既有草稿 ${product.publishRef.id}（本次落地为另一条草稿 ${landedRef.id}）。为避免同一产品在草稿栏出现重复草稿，已中止本次发布；请到 eBay 草稿栏人工确认并清理重复草稿后再重试。`)
+    }
     const policyPendingWarnings=result.policyPending.length?[`${result.policyPending.join('、')}：已在页面点选该政策，但回读时控件又回到了草稿原值（eBay 在页面加载完成时重渲染了政策控件），已按未填处理、未计入已填，请在页面人工核对后重做`] : []
     // E 批其一：本地媒体写进 PHOTOS & VIDEO 上传控件（与视频链路同款的 debugger 选文件通道，零新 API）。
     // 写完回读现网缩略图计数落定才记 filled；setFileInputFiles 返回不等于 eBay 收下了图。
@@ -3455,6 +3489,86 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     return {quantity:Number.isFinite(n)?n:null,at,url}
   }
 
+  /** 草稿栏逐行读回脚本：标题/草稿号/续作原链接/库存数量/上次更新；表格式与卡片式两种版式都兜住 */
+  private ebayDraftRowsScript():string {
+    return String.raw`(() => {
+      const clean=v=>(v||'').replace(/\s+/g,' ').trim();
+      const bodyText=clean(document.body&&document.body.innerText).slice(0,6000);
+      const login=Boolean(document.querySelector('#userid,#pass,input[type="password"]'));
+      const verification=/captcha|security verification|verify your account|验证码/i.test(bodyText);
+      const errorPage=/well, this is embarrassing|页面出错|出错了|系统错误/i.test(bodyText);
+      const titleHeader=/标题|商品标题|名称|title|item name/i;
+      const skipHeader=/库存数量|数量|quantity|价格|price|日期|date|更新|updated|创建|created|状态|status|图片|image/i;
+      const draftIdIn=scope=>{
+        for(const href of [...scope.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')||'')){
+          const m=href.match(/draft_?id=(\d{6,})/i);
+          if(m)return m[1];
+        }
+        const fallback=((scope.outerHTML||'').slice(0,30000)).match(/draft_?id[=":&\s]+(\d{6,})/i);
+        return fallback?fallback[1]:'';
+      };
+      const hrefIn=scope=>{
+        const hrefs=[...scope.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')||'');
+        return hrefs.find(href=>/draft_?id=\d{6,}/i.test(href))||hrefs.find(href=>/\/lstng/i.test(href))||'';
+      };
+      const rows=[];
+      const seen=new Set();
+      const push=(title,quantity,updatedText,scope)=>{
+        const key=title+'|'+String(quantity);
+        if(!title||seen.has(key))return;
+        seen.add(key);
+        rows.push({draftId:draftIdIn(scope),title,quantity,href:hrefIn(scope),updatedText,order:rows.length});
+      };
+      for(const table of [...document.querySelectorAll('table')]){
+        const head=table.querySelector('thead tr')||table.querySelector('tr');
+        if(!head)continue;
+        const headers=[...head.querySelectorAll('th,td')].map(cell=>clean(cell.textContent));
+        const idxTitle=headers.findIndex(h=>titleHeader.test(h)&&!skipHeader.test(h));
+        const idxQty=headers.findIndex(h=>/库存数量|数量|quantity/i.test(h)&&!/价格|price/i.test(h));
+        const idxUpdated=headers.findIndex(h=>/上次更新|更新|updated/i.test(h));
+        for(const tr of [...table.querySelectorAll('tbody tr')]){
+          const cells=[...tr.querySelectorAll('td')];
+          if(!cells.length)continue;
+          let title=idxTitle>=0&&cells[idxTitle]?clean(cells[idxTitle].textContent):'';
+          if(!title)title=cells.map(cell=>clean(cell.textContent)).filter(text=>text.length>12&&!/^[\d\s.,:¥$€£/-]+$/.test(text)).sort((a,b)=>b.length-a.length)[0]||'';
+          if(!title)continue;
+          const qty=idxQty>=0&&cells[idxQty]?parseInt(clean(cells[idxQty].textContent).replace(/[^0-9]/g,''),10):NaN;
+          push(title,Number.isFinite(qty)?qty:null,idxUpdated>=0&&cells[idxUpdated]?clean(cells[idxUpdated].textContent):'',tr);
+        }
+      }
+      if(!rows.length){
+        for(const row of [...document.querySelectorAll('[role="row"],li.s-item,article')]){
+          const node=row.querySelector('[class*="title"],h1,h2,h3,h4')||row.querySelector('a[href*="/itm/"],a[href*="draft"]');
+          const title=clean((node&&node.textContent)||'');
+          if(title.length<8)continue;
+          const qtyMatch=clean(row.textContent).match(/(\d+)\s*(?:件|个|available|quantity)/i);
+          push(title,qtyMatch?parseInt(qtyMatch[1],10):null,'',row);
+        }
+      }
+      const listReady=Boolean(document.querySelector('table'))||/drafts|草稿/i.test(clean(document.title)+' '+bodyText.slice(0,600));
+      return JSON.stringify({rows,login,verification,errorPage,listReady,url:location.href});
+    })()`
+  }
+  /** 草稿栏后台读回：逐行取标题/草稿号/续作原链接/库存数量；隐藏视图，不拉走用户可见页签 */
+  async readEbayDraftRowsBackground(accountId:string):Promise<{rows:EbayDraftRow[];pageOk:boolean;reason:string;url:string}> {
+    return this.runEbayBackgroundScrape(accountId, async()=>{
+      const contents=this.ensureEbayBackgroundView(accountId).webContents
+      await contents.loadURL('https://www.ebay.com/sh/lst/drafts').catch(()=>undefined)
+      let parsed:{rows?:EbayDraftRow[];login?:boolean;verification?:boolean;errorPage?:boolean;listReady?:boolean;url?:string}={}
+      for(let attempt=0;attempt<8;attempt+=1){
+        await this.sleep(900)
+        const raw=await contents.executeJavaScript(this.ebayDraftRowsScript(),true).catch(()=>'') as string
+        try{parsed=JSON.parse(raw||'{}')}catch{parsed={}}
+        if(parsed.login||parsed.verification||parsed.errorPage)break
+        if((parsed.rows||[]).length)break
+        if(parsed.listReady)break
+      }
+      const rows=parsed.rows||[]
+      const pageOk=Boolean(!parsed.login&&!parsed.verification&&!parsed.errorPage&&(parsed.listReady||rows.length))
+      const reason=parsed.login?'eBay 店铺登录会话已失效':parsed.verification?'eBay 要求安全验证':parsed.errorPage?'eBay 草稿栏返回错误页':pageOk?'':'eBay 草稿栏未加载出草稿列表'
+      return {rows,pageOk,reason,url:parsed.url||contents.getURL()}
+    })
+  }
   /** 后台库存读回：隐藏视图刮草稿栏「库存数量」列，不附着不拉走用户页签；用完即关 */
   async readEbayDraftQuantityBackground(accountId:string, listingId='', title=''):Promise<{quantity:number|null;at:string;url:string}> {
     const base=this.detailTabs.get(`login-${accountId}`)
