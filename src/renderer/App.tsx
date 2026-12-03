@@ -5597,6 +5597,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
               <button type="button" className={sch.enabled?'primary':''} onClick={()=>writeScheduledPublish(clearScheduleRunTraces(toggleScheduledPublish(scheduledPublish,product.id,!sch.enabled,sch.at,new Date().toISOString()),[product.id]))}>{sch.enabled?'自动发布·开':'自动发布'}</button>
               {(()=>{const st=scheduleStatus(sch);const row=allocateBatches(scheduledCandidates.filter(p=>scheduledPublish[p.id]?.enabled).map(p=>p.id),schedulePlan,new Date().toISOString().slice(0,10))[product.id];return sch.lastFailedAt&&st==='failed'?<span className="ebay-scheduled-fail" title={sch.lastError||''}>发布失败</span>:st==='skipped'?<span className="ebay-scheduled-skip" title="已在 eBay 草稿栏，本次到点跳过重复发布">已在草稿·跳过</span>:st==='waiting'?<span className="ebay-scheduled-wait" title="下一次自动发布（北京时间）">{nextRunBeijingText({...sch,tz:row?.tz||sch.tz,start:row?.start||sch.start,end:row?.end||sch.end,productId:product.id},new Date().toISOString())}</span>:null})()}
               </div>
+              {sch.lastFailedAt&&scheduleStatus(sch)==='failed'?<div className="ebay-scheduled-fail-detail"><b>发布失败</b><em>{sch.lastError||'自动发布失败但未取得原因，请到 eBay 页面人工核对'}</em><button type="button" onClick={()=>void viewPublishDraft(product)}>打开 eBay 核对</button></div>:null}
             </article>) }):<p className="ebay-scheduled-empty">暂无本地产品；先在「我的货盘」送 eBay 或在本地产品库保存。</p>}
         </section></>}
       </div>}

@@ -3786,7 +3786,7 @@ function startEbayBackgroundScheduler(){
             workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
             let runTabId=''
             await runScheduledPublishChain({title:product.title,skipFill:savedDraft,
-              prepare:async()=>{if(savedDraft){runTabId=await workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url);return {refDeleted:false}}return prepareLocalProductRevisionInternal(id)},
+              prepare:async()=>{if(savedDraft){runTabId=await workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url);workspace!.markEbayRunTab(runTabId);return {refDeleted:false}}if(runTabId){workspace!.closeEbayRunTab(runTabId);runTabId=''}const prepared=await prepareLocalProductRevisionInternal(id);if(prepared.tabId){runTabId=prepared.tabId;workspace!.markEbayRunTab(runTabId)}return prepared},
               readDraftTitle:()=>workspace!.readEbayCurrentTitle(runTabId||undefined),
               fillAuto:()=>fillCurrentTabInternal(id,'auto',undefined),
               fillFixed:()=>fillCurrentTabInternal(id,'fixed',preset),
@@ -3794,14 +3794,20 @@ function startEbayBackgroundScheduler(){
               refreshLocal:async()=>{emitSchedulerProductsChanged(cfg.storeId)},
               removeLocal:async()=>{removeEbayLocalProduct(id);return true},
               refreshListings:async()=>{emitSchedulerProductsChanged(cfg.storeId)},
-              afterPublished:(publishedItemId?:string)=>{const itemId=/^\d{6,}$/.test(publishedItemId||'')?publishedItemId:'';if(itemId)markEbayDraftPublished(cfg.storeId,product.listingId,itemId);if(itemId)void landEbayPublishedListing(cfg.storeId,itemId,ebayLocalProductLandHints(product)).catch(()=>undefined);emitSchedulerProductsChanged(cfg.storeId)}
+              afterPublished:async(publishedItemId?:string)=>{const itemId=/^\d{6,}$/.test(publishedItemId||'')?publishedItemId:'';if(itemId)markEbayDraftPublished(cfg.storeId,product.listingId,itemId);if(itemId)await landEbayPublishedListing(cfg.storeId,itemId,ebayLocalProductLandHints(product)).catch(()=>undefined);emitSchedulerProductsChanged(cfg.storeId)}
             })
+            // 收尾（证据成立、编号/标题/价格/库存已落库之后）：点掉「物品刊登已上线」面板上的红色「完成」，再关掉自动发布自己开的页签
+            if(runTabId){
+              const dismissed=await workspace!.dismissEbayPublishedConfirm(runTabId).catch(()=>({clicked:false,panelGone:false}))
+              workspace!.closeEbayRunTab(runTabId)
+              console.log('[ebay-scheduler] 自动发布收尾：确认面板「完成」已点='+dismissed.clicked+' 面板已消失='+dismissed.panelGone+' 自动发布页签已关闭')
+            }
             const m={...map};delete m[id]
             writeSchedulerMap(cfg.storeId,m)
             console.log('[ebay-scheduler] 自动发布已上架并转入线上产品：',product.title.slice(0,40))
           }catch(reason){
             const lastError=reason instanceof Error?reason.message:String(reason)
-            console.warn('[ebay-scheduler] 自动发布执行失败：',lastError)
+            console.warn('[ebay-scheduler] 自动发布执行失败（已保留 eBay 页面供人工核对，未关页掩盖问题）：',lastError)
             const entry2=map[id]
             const base={...map,[id]:entry2?.mode==='daily'?{...entry2,lastRunAt:new Date().toISOString(),lastSkippedAt:''}:{enabled:false,at:entry2?.at||'',lastSkippedAt:''}}
             writeSchedulerMap(cfg.storeId,markScheduleFailure(base,id,new Date().toISOString(),lastError))

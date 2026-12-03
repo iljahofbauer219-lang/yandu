@@ -903,6 +903,9 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .ebay-scheduled-row{display:grid;grid-template-columns:56px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:8px;margin-bottom:6px;background:#fff;border:1px solid #e2e8e8;border-radius:10px}
 .ebay-scheduled-actions{display:flex;flex-wrap:nowrap;gap:8px;justify-content:flex-end;align-items:center}
 .ebay-scheduled-fail{flex:none;padding:4px 8px;border:1px solid #efb2ae;border-radius:8px;background:#fff0ef;color:#a23333;font-size:10px;font-weight:700;white-space:nowrap}
+.ebay-scheduled-fail-detail{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border:1px solid #efb2ae;border-radius:8px;background:#fff0ef;color:#a23333;font-size:10px;font-weight:700}
+.ebay-scheduled-fail-detail em{flex:1 1 320px;min-width:0;font-style:normal;font-weight:600;line-height:1.5;color:#7d2626;word-break:break-word;white-space:normal}
+.ebay-scheduled-fail-detail button{height:24px;padding:0 10px;border:1px solid #efb2ae;border-radius:8px;background:#fff;color:#a23333;font-size:10px;font-weight:700;cursor:pointer}
 .ebay-scheduled-wait{flex:none;padding:4px 8px;border:1px solid #9fd8d2;border-radius:8px;background:#eafaf8;color:#0f766e;font-size:10px;font-weight:700;white-space:nowrap}
 .ebay-scheduled-skip{flex:none;padding:4px 8px;border:1px solid #cfd8d6;border-radius:8px;background:#f2f5f4;color:#5b6663;font-size:10px;font-weight:700;white-space:nowrap}
 .ebay-scheduled-row img,.ebay-scheduled-noimg{width:56px;height:56px;object-fit:contain;border-radius:8px;background:#f1f4f4;display:grid;place-items:center;color:#9aa4a2;font-size:9px}

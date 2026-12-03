@@ -343,6 +343,8 @@ export interface EbayLocalRevisionPreparationResult {
   warnings:string[]
   submitButtonDetected:boolean
   preparedAt:string
+  /** 本次打开的 eBay 页签 id：调度链据此关掉自己开的页签（用户手动开的页签不在其中） */
+  tabId?:string
   /** 本次落地 URL 反解出的唯一草稿/刊登引用，供主进程持久化去重 */
   publishRef?:{kind:'draft'|'listing';id:string}|null
   /** 本次是否复用了已有草稿/刊登（未重复新建） */

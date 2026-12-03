@@ -23,7 +23,8 @@ export interface ScheduledRunDeps {
   removeLocal:()=>Promise<unknown>
   refreshListings:()=>Promise<unknown>
   // 收尾拿真实上架号（itemId）：草稿号与上架号不是一回事，拿草稿号落位会落空
-  afterPublished:(itemId?:string)=>void
+  // 允许返回 Promise：编号/标题/价格/库存必须先落库，调度链才允许关页签
+  afterPublished:(itemId?:string)=>void|Promise<void>
   delay?:(ms:number)=>Promise<void>
 }
 
@@ -46,7 +47,7 @@ export async function runScheduledPublishChain(deps:ScheduledRunDeps,timeoutMs:n
         await deps.removeLocal();guard()
         await deps.refreshLocal();guard()
         await deps.refreshListings();guard()
-        deps.afterPublished(pub.itemId)
+        await deps.afterPublished(pub.itemId)
         return
       }catch(reason){
         if(expired)throw reason

@@ -84,7 +84,8 @@ describe('自动发布 · chip 状态机与 once 到点放行', () => {
   it('上架编号落位用真实上架号，不是草稿号', () => {
     const seg = main.slice(main.indexOf('function startEbayBackgroundScheduler()'), main.indexOf('function startEbayBackgroundScheduler()') + 6000)
     expect(run, '链把 publish 返回的上架号交给收尾').toContain('deps.afterPublished(pub.itemId)')
-    expect(seg, '收尾只认上架号并按它落位').toContain('afterPublished:(publishedItemId?:string)=>')
+    expect(seg, '收尾只认上架号并按它落位').toContain('afterPublished:async(publishedItemId?:string)=>')
+    expect(seg, '落位必须 await 完成，编号/标题/价格/库存落库后才允许关页签').toContain('await landEbayPublishedListing(cfg.storeId,itemId,ebayLocalProductLandHints(product))')
     expect(seg, '拿草稿号落位会落空').not.toContain('markEbayDraftPublished(cfg.storeId,product.listingId,product.publishRef.id)')
     expect(seg).toContain('markEbayDraftPublished(cfg.storeId,product.listingId,itemId)')
     expect(seg).toContain('landEbayPublishedListing(cfg.storeId,itemId,ebayLocalProductLandHints(product))')

@@ -109,6 +109,8 @@ interface DetailTab {
   scopeId?: string
   domains?: string[]
   group?: string
+  /** 自动发布专用页签：只有它允许被自动发布链自动关闭，用户手动开的页签永不被自动关 */
+  runOwned?: boolean
 }
 
 interface BuiltInCollectorSnapshot {
@@ -180,6 +182,10 @@ export class BrowserWorkspace {
   private readonly ebayBackgroundViews=new Map<string,WebContentsView>()
   // 同店铺后台刮取串行：并发导航同一视图会互相打断（loadURL 被中止），按店铺排队
   private readonly ebayBackgroundScrapeChains=new Map<string,Promise<unknown>>()
+  /** 自动发布专用页签集合：调度链自己开的页，只允许被自动关闭（用户手动开的 eBay 页签永不被自动关） */
+  private readonly ebayRunTabIds=new Set<string>()
+  /** 同一条 eBay 草稿当前在跑的自动发布页签：重试前先关掉旧页，自动发布越跑窗口越多 */
+  private readonly ebayRunTabByDraft=new Map<string,string>()
   private active: Platform = '1688'
   private activeTabId = 'home-1688'
   private attached: WebContentsView | null = null
@@ -2567,12 +2573,55 @@ export class BrowserWorkspace {
     const raw=await tab.view.webContents.executeJavaScript(`(()=>{const t=(document.body&&document.body.innerText)||'';return String(t).slice(0,4000)})()`,true).catch(()=>'') as string
     return String(raw||'')
   }
-  /** 后台调度开既有草稿：不附着视图（不扰用户当前页），loadURL 续作页＋等标题就绪；返回所用页签 id（标题门与刊登必须锁同一页） */
+  /** 自动发布专用页签：与店铺页签同登录分区，但不 attach 到窗口（用户正在看的页面不会被拉走），跑完由调度链关闭 */
+  private async openEbayRunTab(accountId:string,title:string):Promise<string> {
+    const base=this.detailTabs.get(`login-${accountId}`)
+    if(!base||base.view.webContents.isDestroyed())throw ebayStoreViewError('请先打开当前 eBay 店铺浏览器')
+    const domains=EBAY_SITE_ROOT_DOMAINS
+    const id=`ebay-run-${accountId}-${crypto.randomUUID()}`
+    const view=new WebContentsView({webPreferences:{partition:`persist:login:${accountId}`,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}})
+    view.setBackgroundColor('#ffffff')
+    // 未附着的视图默认 0×0，eBay 表单不渲染字段；给足尺寸并关掉后台节流（脱离窗口的视图会被降频）
+    view.setBounds({x:0,y:0,width:1280,height:900})
+    view.webContents.setUserAgent(base.view.webContents.getUserAgent())
+    const allowed=(rawUrl:string)=>{try{const next=new URL(rawUrl);return next.protocol==='https:'&&domains.some(domain=>next.hostname===domain||next.hostname.endsWith(`.${domain}`))}catch{return false}}
+    view.webContents.setWindowOpenHandler(({url})=>{if(allowed(url))void view.webContents.loadURL(url);return{action:'deny'}})
+    view.webContents.on('will-navigate',(event,url)=>{if(!allowed(url))event.preventDefault()})
+    const tab:DetailTab={id,platform:'web',title:title||'自动发布',view,generic:true,closable:true,scopeId:accountId,domains,runOwned:true}
+    this.detailTabs.set(id,tab)
+    this.ebayRunTabIds.add(id)
+    view.webContents.on('page-title-updated',(_event,pageTitle)=>{tab.title=pageTitle||tab.title;this.emitTabs()})
+    this.emitTabs()
+    return id
+  }
+  /** 标记页签为自动发布专用：只有被标记的页签允许被自动关闭（用户手动开的页签永不被自动关） */
+  markEbayRunTab(tabId:string){
+    if(!tabId||!this.detailTabs.has(tabId))return
+    this.ebayRunTabIds.add(tabId)
+    this.emitTabs()
+  }
+  /** 关掉自动发布专用页签：未标记的一律拒绝自动关闭，用户手动开的 eBay 页签永不被自动关 */
+  closeEbayRunTab(tabId:string){
+    if(!tabId||!this.ebayRunTabIds.has(tabId))return
+    this.ebayRunTabIds.delete(tabId)
+    for(const [key,value] of [...this.ebayRunTabByDraft])if(value===tabId)this.ebayRunTabByDraft.delete(key)
+    this.closeTab(tabId)
+  }
+  /** 调度链指定了页签就只认那张页：绝不退回用户正在看的页去读或点 */
+  private resolveEbayRunTab(tabId:string):DetailTab {
+    const tab=this.detailTabs.get(tabId)
+    if(!tab||tab.view.webContents.isDestroyed())throw new Error('自动发布指定的 eBay 页签已不存在，已中止，未触碰其他 eBay 页签')
+    return tab
+  }
+  /** 后台调度开既有草稿：走自动发布专用页签（同登录分区、不 attach 到窗口，用户正在看的页面不被导航），跑完由调度链关闭 */
   async openEbaySavedDraftForRun(accountId:string, draftId:string, draftUrl?:string):Promise<string> {
-    const tabs=[...this.detailTabs.values()].filter(item=>item.scopeId===accountId&&!item.view.webContents.isDestroyed())
-    const tab=tabs.find(item=>item.view===this.attached)||tabs[0]
-    if(!tab)throw new Error('请先打开当前 eBay 店铺浏览器')
-    await tab.view.webContents.loadURL(draftUrl||buildEbayDraftContinueUrl(draftId))
+    // 同一条草稿的上一次续作页（执行链重试残留）先关掉：自动发布越跑窗口越多
+    this.closeEbayRunTab(this.ebayRunTabByDraft.get(`${accountId}|${draftId}`)||'')
+    const tabId=await this.openEbayRunTab(accountId,`自动发布 · 草稿 ${draftId}`)
+    const tab=this.detailTabs.get(tabId)
+    if(!tab)throw new Error('自动发布专用页签创建失败，已中止，未触碰其他 eBay 页签')
+    this.ebayRunTabByDraft.set(`${accountId}|${draftId}`,tabId)
+    await tab.view.webContents.loadURL(draftUrl||buildEbayDraftContinueUrl(draftId)).catch(()=>undefined)
     for(let attempt=0;attempt<20;attempt+=1){
       try{const ready=await this.readEbayCurrentTitle(tab.id);if(ready.title)return tab.id}catch{/* 草稿页尚未就绪 */}
       await this.sleep(750)
@@ -2580,15 +2629,17 @@ export class BrowserWorkspace {
     throw new Error('eBay 草稿页尚未加载出标题，轻量自动发布中止，请人工核对草稿')
   }
   async readEbayCurrentTitle(tabId?:string):Promise<{title:string;url:string}> {
-    const tab=this.resolveEbayListingTab(tabId)
+    const tab=tabId?this.resolveEbayRunTab(tabId):this.resolveEbayListingTab()
     if(!tab)throw new Error('当前没有打开的 eBay 刊登页，无法读回标题')
     const title=await tab.view.webContents.executeJavaScript(`(()=>{const i=document.querySelector('input[name="title"]');return i?(i.value||''):''})()`,true) as string
     return {title:String(title||'').trim(),url:tab.view.webContents.getURL()}
   }
   async publishEbayCurrentListing(tabId?:string):Promise<{status:'PUBLISHED'|'FAILED';url:string;message:string;publishedAt:string;itemId:string}> {
-    const tab=this.resolveEbayListingTab(tabId)
+    const tab=tabId?this.resolveEbayRunTab(tabId):this.resolveEbayListingTab()
     if(!tab)throw new Error('当前没有打开的 eBay 刊登页，无法执行最终刊登')
     const isLstng=(u:string)=>/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(u)
+    // 指定了页签就只在该页操作：页签已不在刊登页上时中止，绝不落到别的 eBay 页提交
+    if(tabId&&!isLstng(tab.view.webContents.getURL()))throw new Error('自动发布指定的 eBay 页签已不在刊登页上，已中止，未在任何其它页面提交')
     // 幂等：页上已是上架确认面板（草稿此前已刊登）时只取上架号，绝不再点任何提交按钮
     const preUrl=tab.view.webContents.getURL()
     const pre=readEbayPublishedLanding(preUrl,await this.readEbayPublishBody(tab))
@@ -2614,6 +2665,37 @@ export class BrowserWorkspace {
     // 仅「离开 lstng」会把验证码/错误页误判成已上架
     const {published,itemId}=readEbayPublishedLanding(url,body)
     return {status:published?'PUBLISHED':'FAILED',url,message:published?'已点最终「刊登」，商品已真正上架':(isLstng(url)?'已点刊登但页面未取得上架成功证据，请人工核对是否上架':'已点刊登但落地页非上架成功页（疑似验证码/错误页），未确认上架，请人工核对'),publishedAt:new Date().toISOString(),itemId}
+  }
+  /** 点掉「物品刊登已上线」确认面板上的红色「完成」：先要正向上架证据才点，
+   *  只认文案精确为「完成」/Done 的按钮，绝不误点标题或链接；证据缺失（验证码/错误页）一律不点 */
+  async dismissEbayPublishedConfirm(tabId?:string):Promise<{clicked:boolean;panelGone:boolean}> {
+    const tab=tabId?this.resolveEbayRunTab(tabId):this.resolveEbayListingTab()
+    if(!tab)return {clicked:false,panelGone:false}
+    const url=tab.view.webContents.getURL()
+    const body=await this.readEbayPublishBody(tab)
+    // 没有正向上架证据就不点：验证码页、错误页、未刊登页都不许盲点，更不许关页掩盖问题
+    if(!readEbayPublishedLanding(url,body).published)return {clicked:false,panelGone:false}
+    const clicked=await tab.view.webContents.executeJavaScript(String.raw`(()=>{
+      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+      const live=/物品刊登已上线|刊登已上线|listing\s+is\s+live/i;
+      const isDone=node=>{const text=clean(node.textContent||node.getAttribute('aria-label')||node.value);return text==='完成'||/^done$/i.test(text)};
+      const pick=scope=>[...scope.querySelectorAll('button,[role=button],a.ux-btn,input[type=submit]')].find(isDone);
+      const scopes=[...document.querySelectorAll('div,section,article,main')].filter(el=>live.test(el.textContent||'')).sort((a,b)=>(a.textContent||'').length-(b.textContent||'').length);
+      let hit=null;
+      for(const scope of scopes){const found=pick(scope);if(found){hit=found;break}}
+      if(!hit){
+        const all=[...document.querySelectorAll('button,[role=button],a.ux-btn,input[type=submit]')].filter(isDone);
+        if(all.length===1)hit=all[0];
+      }
+      if(!hit)return false; hit.click(); return true;
+    })()`,true).catch(()=>false) as boolean
+    if(!clicked)return {clicked:false,panelGone:false}
+    for(let attempt=0;attempt<6;attempt+=1){
+      await this.sleep(500)
+      const after=await this.readEbayPublishBody(tab)
+      if(!/物品刊登已上线|刊登已上线|listing\s+is\s+live/i.test(after))return {clicked:true,panelGone:true}
+    }
+    return {clicked:true,panelGone:false}
   }
   async saveEbayCurrentDraft():Promise<{status:'SAVED'|'FAILED';url:string;message:string;savedAt:string;draftId:string;draftUrl:string}> {
     let tab=(this.lastFillTabId?this.detailTabs.get(this.lastFillTabId):undefined)||this.detailTabs.get(this.activeTabId)
@@ -3084,7 +3166,7 @@ export class BrowserWorkspace {
         await this.sleep(750)
       }
       if(!probeResult.ready)throw new Error(`eBay「List an item」新建刊登首页尚未加载出来。${target.note}`)
-      return {reviseUrl:probeResult.url,routeKind:target.kind,routeNote:target.note,filledFields:[],skippedFields:[],warnings:[target.note],submitButtonDetected:false,preparedAt:new Date().toISOString()}
+      return {reviseUrl:probeResult.url,routeKind:target.kind,routeNote:target.note,filledFields:[],skippedFields:[],warnings:[target.note],submitButtonDetected:false,preparedAt:new Date().toISOString(),tabId}
     }
     // 缺陷 (a)：现网政策控件是 input[role=combobox]，框里只认「名称 + 在架数」，把政策编号写进去既显示不对也不算选中。
     // 所以先把 APP 存的政策编号换成本页模型里那条选项的显示文本（映射全在 TS 侧，见 ebayPolicyFillPlan），
@@ -3120,11 +3202,11 @@ export class BrowserWorkspace {
     // 政策点了没落定（policyPending 非空）时把同一段脚本再跑一遍：越晚的页面越不会再被重渲染刷回去，这是 A2 真机取证到的失效窗口。
     // 上限 6 轮（约 4 秒）后按「未填」收单并如实点名，绝不为等一个控件把「准备发布」拖成无限轮询，也绝不因为点过就当已填。
     const POLICY_SETTLE_MAX_ATTEMPTS=6
-    for(let attempt=0;attempt<20;attempt+=1){result=await tab.view.webContents.executeJavaScript(script,true) as typeof result;if(result.login)throw new Error('eBay 登录会话已失效，请先完成登录');if(result.verification)throw new Error('eBay 要求安全验证，请人工完成后重试');if(result.errorPage.detected){if(product.publishRef)return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledFields:[],skippedFields:[],warnings:[],submitButtonDetected:false,preparedAt:new Date().toISOString(),publishRef:null,reusedRef:true,refDeleted:true};throw new Error(`eBay 把这次打开拒成了错误页（${result.errorPage.reason||'原因未给出'}），未写入任何字段。${target.note}`);}if(result.ready&&result.submitButtonDetected&&(!result.policyPending.length||attempt+1>=POLICY_SETTLE_MAX_ATTEMPTS))break;await this.sleep(750)}
+    for(let attempt=0;attempt<20;attempt+=1){result=await tab.view.webContents.executeJavaScript(script,true) as typeof result;if(result.login)throw new Error('eBay 登录会话已失效，请先完成登录');if(result.verification)throw new Error('eBay 要求安全验证，请人工完成后重试');if(result.errorPage.detected){if(product.publishRef)return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledFields:[],skippedFields:[],warnings:[],submitButtonDetected:false,preparedAt:new Date().toISOString(),tabId,publishRef:null,reusedRef:true,refDeleted:true};throw new Error(`eBay 把这次打开拒成了错误页（${result.errorPage.reason||'原因未给出'}），未写入任何字段。${target.note}`);}if(result.ready&&result.submitButtonDetected&&(!result.policyPending.length||attempt+1>=POLICY_SETTLE_MAX_ATTEMPTS))break;await this.sleep(750)}
     // 草稿在 eBay 侧被删除后 continue URL 会重定向到在售/草稿列表/概览页（非错误页），旧探测只认错误页漏判→
     // 二次点击「草稿发布」停在列表页不重发。列表页落地＋复用 draft ref 即判 refDeleted，交 main 清引用后重建新草稿。
     if(!result.ready && product.publishRef?.kind==='draft' && /\/sh\/lst\/(?:active|drafts|unsold)|\/sh\/ovw/.test(result.url)) {
-      return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledFields:[],skippedFields:[],warnings:['eBay 侧草稿已删除（落地为列表页），清引用后重建新草稿'],submitButtonDetected:false,preparedAt:new Date().toISOString(),publishRef:null,reusedRef:true,refDeleted:true}
+      return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledFields:[],skippedFields:[],warnings:['eBay 侧草稿已删除（落地为列表页），清引用后重建新草稿'],submitButtonDetected:false,preparedAt:new Date().toISOString(),tabId,publishRef:null,reusedRef:true,refDeleted:true}
     }
     if(!result.ready)throw new Error(target.kind==='revise'?'Seller Hub 修改页尚未加载出标题字段，请确认商品仍在线后重试':`eBay 首次刊登页尚未加载出标题字段，请稍后重试或在页面人工填写。${target.note}`)
     // 续作校验：既有草稿号必须还在。落地成另一条草稿说明这次开页另起了新草稿——立即中止，
@@ -3249,7 +3331,7 @@ export class BrowserWorkspace {
       }
     }
     await tab.view.webContents.executeJavaScript(`(()=>{document.getElementById('__cross_border_local_revision_guard')?.remove()})()`,true).catch(()=>undefined)
-return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledFields:result.filledFields,skippedFields:result.skippedFields,warnings:[target.note,...policyWarnings,...policyPendingWarnings,...result.warnings],submitButtonDetected:result.submitButtonDetected,preparedAt:new Date().toISOString(),publishRef:ebayPublishRefFromUrl(result.url),reusedRef:Boolean(product.publishRef)}
+return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledFields:result.filledFields,skippedFields:result.skippedFields,warnings:[target.note,...policyWarnings,...policyPendingWarnings,...result.warnings],submitButtonDetected:result.submitButtonDetected,preparedAt:new Date().toISOString(),tabId,publishRef:ebayPublishRefFromUrl(result.url),reusedRef:Boolean(product.publishRef)}
   }
 
   async prepareEbayListingRevision(accountId:string,draft:EbayOptimizationDraft):Promise<{reviseUrl:string;categorySpecifics:EbayCategorySpecificRequirement[];filledFields:string[];warnings:string[];submitButtonDetected:boolean}> {
@@ -5152,7 +5234,7 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       ...[...this.detailTabs.values()].map(tab => ({
         id: tab.id,
         platform: tab.platform,
-        title: tab.title,
+        title: this.ebayRunTabIds.has(tab.id)?`自动发布 · ${tab.title}`:tab.title,
         faviconUrl: tab.faviconUrl,
         siteLogoUrl: tab.siteLogoUrl,
         closable: tab.closable ?? true,
