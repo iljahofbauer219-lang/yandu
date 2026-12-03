@@ -55,6 +55,6 @@ describe('自动发布到点 · 有草稿开草稿+刊登，不重填', () => {
     expect(body).toContain("const savedDraft=Boolean(product.publishRef?.kind==='draft'&&product.publishRef.id)")
     expect(body).toContain('openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url)')
     expect(body).toContain('skipFill:savedDraft')
-    expect(body).toContain('publishCurrentListingInternal(id)')
+    expect(body).toContain('publishCurrentListingInternal(id,runTabId||undefined)')
   })
 })

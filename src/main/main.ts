@@ -3717,9 +3717,9 @@ ipcMain.handle('ebay:read-current-draft-title', async () => {
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
   return workspace.readEbayCurrentTitle()
 })
-async function publishCurrentListingInternal(localProductId?:string) {
+async function publishCurrentListingInternal(localProductId?:string, tabId?:string) {
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
-  const result=await workspace.publishEbayCurrentListing()
+  const result=await workspace.publishEbayCurrentListing(tabId)
   // 发布成功＝环节迁移：写回 listing 态，定时发布列表/调度据此排除，线上产品经同步可见
   if(result.status==='PUBLISHED'&&localProductId&&database)database.setEbayLocalProductPublishRef(localProductId,{kind:'listing',id:result.itemId,at:new Date().toISOString()})
   if(result.status==='PUBLISHED'&&localProductId&&database){const pubRow=database.getEbayLocalProducts().find(item=>item.id===localProductId);if(pubRow)markEbayDraftPublished(pubRow.storeId,pubRow.listingId,result.itemId)}
@@ -3784,16 +3784,17 @@ function startEbayBackgroundScheduler(){
           try{
             await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
             workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
+            let runTabId=''
             await runScheduledPublishChain({title:product.title,skipFill:savedDraft,
-              prepare:()=>savedDraft?workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url).then(()=>({})):prepareLocalProductRevisionInternal(id),
-              readDraftTitle:()=>workspace!.readEbayCurrentTitle(),
+              prepare:async()=>{if(savedDraft){runTabId=await workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url);return {refDeleted:false}}return prepareLocalProductRevisionInternal(id)},
+              readDraftTitle:()=>workspace!.readEbayCurrentTitle(runTabId||undefined),
               fillAuto:()=>fillCurrentTabInternal(id,'auto',undefined),
               fillFixed:()=>fillCurrentTabInternal(id,'fixed',preset),
-              publish:()=>publishCurrentListingInternal(id),
+              publish:()=>publishCurrentListingInternal(id,runTabId||undefined),
               refreshLocal:async()=>{emitSchedulerProductsChanged(cfg.storeId)},
               removeLocal:async()=>{removeEbayLocalProduct(id);return true},
               refreshListings:async()=>{emitSchedulerProductsChanged(cfg.storeId)},
-              afterPublished:()=>{if(product.publishRef?.kind==='draft')markEbayDraftPublished(cfg.storeId,product.listingId,product.publishRef.id);void landEbayPublishedListing(cfg.storeId,product.publishRef?.kind==='draft'?product.publishRef.id:product.listingId).catch(()=>undefined);emitSchedulerProductsChanged(cfg.storeId)}
+              afterPublished:(publishedItemId?:string)=>{const itemId=/^\d{6,}$/.test(publishedItemId||'')?publishedItemId:'';if(itemId)markEbayDraftPublished(cfg.storeId,product.listingId,itemId);if(itemId)void landEbayPublishedListing(cfg.storeId,itemId).catch(()=>undefined);emitSchedulerProductsChanged(cfg.storeId)}
             })
             const m={...map};delete m[id]
             writeSchedulerMap(cfg.storeId,m)

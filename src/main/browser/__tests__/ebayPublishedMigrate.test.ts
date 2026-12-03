@@ -52,8 +52,23 @@ describe('reconcileEbayPublishedDrafts · 对账全走后台视图，不拉走�
 describe('自动发布链共用正向证据单一真值', () => {
   it('publishEbayCurrentListing 改调 shared 函数，旧内联判定删除', () => {
     expect(ws).toContain("import { buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../../shared/ebayListingTarget'")
-    expect(ws).toContain('const {published,itemId}=readEbayPublishedLanding(url)')
+    expect(ws).toContain('const {published,itemId}=readEbayPublishedLanding(url,body)')
     expect(ws).not.toContain('const published=/')
+  })
+  it('点完「刊登」地址不变时读正文取证：轮询里读正文，已是确认面板则幂等不再提交', () => {
+    const start = ws.indexOf('async publishEbayCurrentListing(')
+    const body = ws.slice(start, ws.indexOf('async saveEbayCurrentDraft(', start))
+    expect(body).toContain('body=await this.readEbayPublishBody(tab)')
+    expect(body).toContain('if(readEbayPublishedLanding(url,body).published)break')
+    expect(body).toContain('该 eBay 刊登页已是上架成功页（未重复提交）')
+    expect(body).toContain('物品刊登已上线')
+  })
+  it('调度开的草稿页贯穿标题门→刊登：页签 id 透传，不落到别的刊登页', () => {
+    expect(ws).toContain('private resolveEbayListingTab(tabId?:string)')
+    expect(ws).toContain('async readEbayCurrentTitle(tabId?:string)')
+    expect(ws).toContain('async publishEbayCurrentListing(tabId?:string)')
+    expect(ws).toContain('const ready=await this.readEbayCurrentTitle(tab.id)')
+    expect(ws).toContain('return tab.id')
   })
 })
 

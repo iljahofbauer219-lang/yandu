@@ -41,7 +41,7 @@ describe('本地定时发布 · 已存草稿轻量两步（开草稿+刊登，�
     const main = readFileSync(path.resolve(process.cwd(), 'src/main/main.ts'), 'utf8')
     expect(main).toContain("const savedDraft=Boolean(product.publishRef?.kind==='draft'&&product.publishRef.id)")
     expect(main).toContain('skipFill:savedDraft')
-    expect(main).toContain('prepare:()=>savedDraft?workspace!.openEbaySavedDraftForRun(')
+    expect(main).toContain('prepare:async()=>{if(savedDraft){runTabId=await workspace!.openEbaySavedDraftForRun(')
     expect(main).toContain('startEbayBackgroundScheduler()')
     expect(source).not.toContain('const due=dueScheduledPublish(')
   })
@@ -53,7 +53,7 @@ describe('本地定时发布 · 已存草稿轻量两步（开草稿+刊登，�
     expect(body).toContain('buildEbayDraftContinueUrl(draftId)')
     expect(body).toContain('tab.view.webContents.loadURL(')
     expect(body).not.toContain('this.show(')
-    expect(body).toContain('readEbayCurrentTitle()')
+    expect(body).toContain('readEbayCurrentTitle(tab.id)')
   })
   it('执行链 skipFill 时跳过 fillAuto/fillFixed（模块层守卫）', () => {
     const run = readFileSync(path.resolve(process.cwd(), 'src/shared/scheduledPublishRun.ts'), 'utf8')
@@ -107,8 +107,8 @@ describe('自动发布调度 · 已存 eBay 草稿续作直发（不再跳过）
     expect(line).not.toContain('已在 eBay 草稿栏，跳过重复自动发布')
     expect(line).toContain("const savedDraft=Boolean(product.publishRef?.kind==='draft'&&product.publishRef.id)")
     expect(line).toContain('skipFill:savedDraft')
-    expect(line).toContain('prepare:()=>savedDraft?workspace!.openEbaySavedDraftForRun(')
-    expect(line).toContain('publish:()=>publishCurrentListingInternal(id)')
+    expect(line).toContain('prepare:async()=>{if(savedDraft){runTabId=await workspace!.openEbaySavedDraftForRun(')
+    expect(line).toContain('publish:()=>publishCurrentListingInternal(id,runTabId||undefined)')
   })
   it('跳过态行内可见：scheduleStatus=skipped 渲染「已在草稿·跳过」chip（publish 页签无左栏槽位）', () => {
     expect(source).toContain("st==='skipped'?<span className=\"ebay-scheduled-skip\"")

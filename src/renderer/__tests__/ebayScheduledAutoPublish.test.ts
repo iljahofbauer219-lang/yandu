@@ -37,15 +37,15 @@ describe('自动发布 · 调度到点链与全选', () => {
   it('到点链含 prepare→refDeleted 中止→标题门→auto→fixed→最终刊登（链体在 scheduledPublishRun，App 只接线）', () => {
     expect(seg).toContain('prepareLocalProductRevisionInternal(id)')
     expect(run).toContain('refDeleted')
-    expect(seg).toContain('readEbayCurrentTitle()')
+    expect(seg).toContain('readEbayCurrentTitle(runTabId||undefined)')
     expect(seg).toContain("fillCurrentTabInternal(id,'auto'")
     expect(seg).toContain("fillCurrentTabInternal(id,'fixed'")
-    expect(seg).toContain('publishCurrentListingInternal(id)')
+    expect(seg).toContain('publishCurrentListingInternal(id,runTabId||undefined)')
     expect(seg.indexOf("fillCurrentTabInternal(id,'auto'")).toBeLessThan(seg.indexOf("fillCurrentTabInternal(id,'fixed'"))
-    expect(seg.indexOf("fillCurrentTabInternal(id,'fixed'")).toBeLessThan(seg.indexOf('publishCurrentListingInternal(id)'))
+    expect(seg.indexOf("fillCurrentTabInternal(id,'fixed'")).toBeLessThan(seg.indexOf('publishCurrentListingInternal(id,runTabId||undefined)'))
   })
   it('标题不符中止且不点刊登（门在 publish 之前）', () => {
-    expect(seg.indexOf('readEbayCurrentTitle()')).toBeLessThan(seg.indexOf('publishCurrentListingInternal(id)'))
+    expect(seg.indexOf('readEbayCurrentTitle(runTabId||undefined)')).toBeLessThan(seg.indexOf('publishCurrentListingInternal(id,runTabId||undefined)'))
     expect(run).toContain('草稿标题与本地不符')
     expect(run.indexOf('readDraftTitle()')).toBeLessThan(run.indexOf('deps.publish()'))
   })
@@ -78,8 +78,16 @@ describe('自动发布 · chip 状态机与 once 到点放行', () => {
   })
   it('刊登成功须正向上架证据，验证码/错误页不得误判 PUBLISHED', () => {
     const pub = ws.split('async publishEbayCurrentListing(')[1]?.split('async saveEbayCurrentDraft(')[0] ?? ''
-    expect(pub, '正向证据判据改共用 shared 单一真值（逐字用例见 ebayPublishedLanding.test.ts）').toContain('const {published,itemId}=readEbayPublishedLanding(url)')
+    expect(pub, '正向证据判据改共用 shared 单一真值（逐字用例见 ebayPublishedLanding.test.ts）').toContain('const {published,itemId}=readEbayPublishedLanding(url,body)')
     expect(pub, '非成功页中文点名').toContain('落地页非上架成功页（疑似验证码/错误页）')
+  })
+  it('上架编号落位用真实上架号，不是草稿号', () => {
+    const seg = main.slice(main.indexOf('function startEbayBackgroundScheduler()'), main.indexOf('function startEbayBackgroundScheduler()') + 6000)
+    expect(run, '链把 publish 返回的上架号交给收尾').toContain('deps.afterPublished(pub.itemId)')
+    expect(seg, '收尾只认上架号并按它落位').toContain('afterPublished:(publishedItemId?:string)=>')
+    expect(seg, '拿草稿号落位会落空').not.toContain('markEbayDraftPublished(cfg.storeId,product.listingId,product.publishRef.id)')
+    expect(seg).toContain('markEbayDraftPublished(cfg.storeId,product.listingId,itemId)')
+    expect(seg).toContain('landEbayPublishedListing(cfg.storeId,itemId)')
   })
 })
 

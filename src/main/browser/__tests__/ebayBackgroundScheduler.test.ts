@@ -37,7 +37,7 @@ describe('主进程后台调度', () => {
     expect(body).toContain('检测到已在架，转出本地环节')
     expect(body).toContain('runScheduledPublishChain({title:product.title,skipFill:savedDraft,')
     expect(body).toContain('fillCurrentTabInternal(id,\'auto\',undefined)')
-    expect(body).toContain('publishCurrentListingInternal(id)')
+    expect(body).toContain('publishCurrentListingInternal(id,runTabId||undefined)')
     expect(body).toContain('const m={...map};delete m[id]')
     expect(body).toContain('writeSchedulerMap(cfg.storeId,m)')
   })

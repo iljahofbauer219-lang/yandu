@@ -122,10 +122,23 @@ export function ebayPublishRefFromUrl(url: string): EbayPublishRef | null {
 /**
  * 正向上架证据：仅卖家列表/Item 页算已上架；captcha/splashui/error 即使带 itemId 也绝不认，
  * 否则会把验证墙误判成上架而误删本地行。自动发布链与「已上架转出」实时通道共用此单一真值。
+ *
+ * 2026-11-17 真机取证：点完「刊登」后 eBay 不改地址（仍是 lstng?draftId=…），
+ * 只把正文换成「物品刊登已上线 … 编号-<上架号>」的确认面板。只看 URL 会把真上架判成失败，
+ * 所以正文也算证据源；渲染层实时通道只有 URL，仍走同一函数的 URL 分支。
  */
-export function readEbayPublishedLanding(url: string): { published: boolean; itemId: string } {
+export function readEbayPublishedLanding(url: string, bodyText?: string): { published: boolean; itemId: string } {
   const target = url || ''
-  const published = /\/sl\/list|itemId=\d+|\/itm\/\d+/.test(target) && !/captcha|splashui|\/error/.test(target)
-  const itemId = published ? (/itemId=(\d+)/.exec(target) || /\/itm\/(?:[^/]*\/)?(\d+)/.exec(target) || [])[1] || '' : ''
-  return { published, itemId }
+  const blocked = /captcha|splashui|\/error/.test(target)
+  if (!blocked && /\/sl\/list|itemId=\d+|\/itm\/\d+/.test(target)) {
+    const itemId = (/itemId=(\d+)/.exec(target) || /\/itm\/(?:[^/]*\/)?(\d+)/.exec(target) || [])[1] || ''
+    return { published: true, itemId }
+  }
+  const body = bodyText || ''
+  if (body && !blocked && !/验证码|安全验证|captcha/i.test(body)) {
+    const live = /物品刊登已上线|刊登已上线|listing\s+is\s+live/i.test(body)
+    const bodyItemId = (/编号[-－—–:：]?\s*(\d{6,})/.exec(body) || /item\s*(?:number|id)\s*[:#\-]?\s*(\d{6,})/i.exec(body) || [])[1] || ''
+    if (live && bodyItemId) return { published: true, itemId: bodyItemId }
+  }
+  return { published: false, itemId: '' }
 }

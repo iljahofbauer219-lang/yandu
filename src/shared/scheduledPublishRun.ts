@@ -18,11 +18,12 @@ export interface ScheduledRunDeps {
   fillFixed:()=>Promise<unknown>
   // 已存 eBay 草稿＝内容已是用户确认快照：只开草稿+刊登，跳过重填（政策/媒体重灌易失败/挂起）
   skipFill?:boolean
-  publish:()=>Promise<{status:string;message:string}>
+  publish:()=>Promise<{status:string;message:string;itemId?:string}>
   refreshLocal:()=>Promise<unknown>
   removeLocal:()=>Promise<unknown>
   refreshListings:()=>Promise<unknown>
-  afterPublished:()=>void
+  // 收尾拿真实上架号（itemId）：草稿号与上架号不是一回事，拿草稿号落位会落空
+  afterPublished:(itemId?:string)=>void
   delay?:(ms:number)=>Promise<void>
 }
 
@@ -45,7 +46,7 @@ export async function runScheduledPublishChain(deps:ScheduledRunDeps,timeoutMs:n
         await deps.removeLocal();guard()
         await deps.refreshLocal();guard()
         await deps.refreshListings();guard()
-        deps.afterPublished()
+        deps.afterPublished(pub.itemId)
         return
       }catch(reason){
         if(expired)throw reason

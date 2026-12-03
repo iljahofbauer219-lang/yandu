@@ -2518,31 +2518,47 @@ export class BrowserWorkspace {
       if(b.width<320||b.height<240)tab.view.setBounds({x:0,y:0,width:1280,height:900})
     }
   }
-  /** 后台调度开既有草稿：不附着视图（不扰用户当前页），loadURL 续作页＋等标题就绪 */
-  async openEbaySavedDraftForRun(accountId:string, draftId:string, draftUrl?:string):Promise<void> {
+  /** 刊登页签解析：指定页签优先（后台调度开草稿的那张页必须贯穿标题门→刊登），否则退回当前活动页 */
+  private resolveEbayListingTab(tabId?:string):DetailTab|undefined{
+    const isLstng=(u:string)=>/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(u)
+    const usable=(tab:DetailTab|undefined):tab is DetailTab=>Boolean(tab&&!tab.view.webContents.isDestroyed()&&isLstng(tab.view.webContents.getURL()))
+    const wanted=tabId?this.detailTabs.get(tabId):undefined
+    if(usable(wanted))return wanted
+    const active=this.detailTabs.get(this.activeTabId)
+    if(usable(active))return active
+    return [...this.detailTabs.values()].find(t=>usable(t))
+  }
+  /** 读刊登页正文前段：eBay 点完「刊登」后地址不变（仍是 lstng?draftId=…），只有正文会换成「物品刊登已上线 编号-<上架号>」 */
+  private async readEbayPublishBody(tab:DetailTab):Promise<string>{
+    const raw=await tab.view.webContents.executeJavaScript(`(()=>{const t=(document.body&&document.body.innerText)||'';return String(t).slice(0,4000)})()`,true).catch(()=>'') as string
+    return String(raw||'')
+  }
+  /** 后台调度开既有草稿：不附着视图（不扰用户当前页），loadURL 续作页＋等标题就绪；返回所用页签 id（标题门与刊登必须锁同一页） */
+  async openEbaySavedDraftForRun(accountId:string, draftId:string, draftUrl?:string):Promise<string> {
     const tabs=[...this.detailTabs.values()].filter(item=>item.scopeId===accountId&&!item.view.webContents.isDestroyed())
     const tab=tabs.find(item=>item.view===this.attached)||tabs[0]
     if(!tab)throw new Error('请先打开当前 eBay 店铺浏览器')
     await tab.view.webContents.loadURL(draftUrl||buildEbayDraftContinueUrl(draftId))
     for(let attempt=0;attempt<20;attempt+=1){
-      try{const ready=await this.readEbayCurrentTitle();if(ready.title)return}catch{/* 草稿页尚未就绪 */}
+      try{const ready=await this.readEbayCurrentTitle(tab.id);if(ready.title)return tab.id}catch{/* 草稿页尚未就绪 */}
       await this.sleep(750)
     }
     throw new Error('eBay 草稿页尚未加载出标题，轻量自动发布中止，请人工核对草稿')
   }
-  async readEbayCurrentTitle():Promise<{title:string;url:string}> {
-    let tab=this.detailTabs.get(this.activeTabId)
-    const isLstng=(u:string)=>/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(u)
-    if(!tab||!isLstng(tab.view.webContents.getURL()))tab=[...this.detailTabs.values()].find(t=>isLstng(t.view.webContents.getURL()))
+  async readEbayCurrentTitle(tabId?:string):Promise<{title:string;url:string}> {
+    const tab=this.resolveEbayListingTab(tabId)
     if(!tab)throw new Error('当前没有打开的 eBay 刊登页，无法读回标题')
     const title=await tab.view.webContents.executeJavaScript(`(()=>{const i=document.querySelector('input[name="title"]');return i?(i.value||''):''})()`,true) as string
     return {title:String(title||'').trim(),url:tab.view.webContents.getURL()}
   }
-  async publishEbayCurrentListing():Promise<{status:'PUBLISHED'|'FAILED';url:string;message:string;publishedAt:string;itemId:string}> {
-    let tab=this.detailTabs.get(this.activeTabId)
-    const isLstng=(u:string)=>/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(u)
-    if(!tab||!isLstng(tab.view.webContents.getURL()))tab=[...this.detailTabs.values()].find(t=>isLstng(t.view.webContents.getURL()))
+  async publishEbayCurrentListing(tabId?:string):Promise<{status:'PUBLISHED'|'FAILED';url:string;message:string;publishedAt:string;itemId:string}> {
+    const tab=this.resolveEbayListingTab(tabId)
     if(!tab)throw new Error('当前没有打开的 eBay 刊登页，无法执行最终刊登')
+    const isLstng=(u:string)=>/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(u)
+    // 幂等：页上已是上架确认面板（草稿此前已刊登）时只取上架号，绝不再点任何提交按钮
+    const preUrl=tab.view.webContents.getURL()
+    const pre=readEbayPublishedLanding(preUrl,await this.readEbayPublishBody(tab))
+    if(pre.published)return {status:'PUBLISHED',url:preUrl,message:'该 eBay 刊登页已是上架成功页（未重复提交）',publishedAt:new Date().toISOString(),itemId:pre.itemId}
     // 仅调度自动发布路径调用（用户 2026-11-17 显式授权到点直接上架）；只认最终提交按钮，排除保存草稿/预览。
     const clicked=await tab.view.webContents.executeJavaScript(String.raw`(()=>{
       const clean=v=>(v||'').replace(/\s+/g,' ').trim();
@@ -2552,10 +2568,18 @@ export class BrowserWorkspace {
     })()`,true) as boolean
     if(!clicked)return {status:'FAILED',url:tab.view.webContents.getURL(),message:'未找到最终「刊登」按钮，未提交',publishedAt:new Date().toISOString(),itemId:''}
     let url=tab.view.webContents.getURL()
-    for(let attempt=0;attempt<15;attempt+=1){await this.sleep(800);url=tab.view.webContents.getURL();if(!isLstng(url))break}
-    // 成功须有正向上架证据（卖家列表/Item 页）；仅「离开 lstng」会把验证码/错误页误判成已上架
-    const {published,itemId}=readEbayPublishedLanding(url)
-    return {status:published?'PUBLISHED':'FAILED',url,message:published?'已点最终「刊登」，商品已真正上架':(isLstng(url)?'已点刊登但页面未离开草稿页，请人工核对是否上架':'已点刊登但落地页非上架成功页（疑似验证码/错误页），未确认上架，请人工核对'),publishedAt:new Date().toISOString(),itemId}
+    let body=''
+    for(let attempt=0;attempt<15;attempt+=1){
+      await this.sleep(800)
+      url=tab.view.webContents.getURL()
+      body=await this.readEbayPublishBody(tab)
+      if(readEbayPublishedLanding(url,body).published)break
+      if(!isLstng(url))break
+    }
+    // 成功须有正向上架证据：卖家列表/Item 页，或点完「刊登」后地址不变时的「物品刊登已上线 编号-<上架号>」确认面板；
+    // 仅「离开 lstng」会把验证码/错误页误判成已上架
+    const {published,itemId}=readEbayPublishedLanding(url,body)
+    return {status:published?'PUBLISHED':'FAILED',url,message:published?'已点最终「刊登」，商品已真正上架':(isLstng(url)?'已点刊登但页面未取得上架成功证据，请人工核对是否上架':'已点刊登但落地页非上架成功页（疑似验证码/错误页），未确认上架，请人工核对'),publishedAt:new Date().toISOString(),itemId}
   }
   async saveEbayCurrentDraft():Promise<{status:'SAVED'|'FAILED';url:string;message:string;savedAt:string;draftId:string;draftUrl:string}> {
     let tab=(this.lastFillTabId?this.detailTabs.get(this.lastFillTabId):undefined)||this.detailTabs.get(this.activeTabId)

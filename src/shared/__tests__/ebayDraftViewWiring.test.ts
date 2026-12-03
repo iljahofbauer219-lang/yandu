@@ -31,7 +31,7 @@ describe('草稿查看直链继续完成草稿 · 渲染端接线', () => {
     expect(body).toContain('buildEbayDraftContinueUrl(draftId)')
     expect(body).toContain('tab.view.webContents.loadURL(')
     expect(body).not.toContain('this.show(')
-    expect(body).toContain('readEbayCurrentTitle()')
+    expect(body).toContain('readEbayCurrentTitle(tab.id)')
   })
 
   it('viewPublishDraft 先附着店铺会话页签再 navigate（防落通用罐被 splashui 当匿名拦）', () => {

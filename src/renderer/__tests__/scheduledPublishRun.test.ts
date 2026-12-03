@@ -188,4 +188,14 @@ describe('到点执行链 · 既有语义不回归', () => {
     await assertion
     expect(removeLocal).not.toHaveBeenCalled()
   })
+  it('收尾拿到真实上架号：afterPublished 收到 publish 返回的 itemId（草稿号落位会落空）', async () => {
+    const seen:string[]=[]
+    const promise=runScheduledPublishChain(okDeps({
+      publish:async()=>({status:'PUBLISHED',message:'',itemId:'840187776520'}),
+      afterPublished:(itemId?:string)=>{seen.push(itemId||'')}
+    }))
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(promise).resolves.toBeUndefined()
+    expect(seen).toEqual(['840187776520'])
+  })
 })
