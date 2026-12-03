@@ -24,7 +24,7 @@ describe('发布尊重编辑器已选平台类目', () => {
     expect(seg).toContain('catch{return product}')
   })
   it('手动发布/本地准备/读刊登规则三入口开页前接线', () => {
-    expect(app).toContain('const manualPublishLocal=async(product:EbayLocalProduct,alsoSaveDraft=false)=>{product=await ensurePlatformCategoryBeforePublish(product);')
+    expect(app).toContain('const manualPublishLocal=async(product:EbayLocalProduct)=>{product=await ensurePlatformCategoryBeforePublish(product);')
     expect(app).toContain('let product=await window.desktop.ebay.updateLocalProduct(productId,localEditorDraft);product=await ensurePlatformCategoryBeforePublish(product);')
     expect(app).toContain('const readBusinessPoliciesFor=async(product:EbayLocalProduct|null,busyKey:string,options:{silent?:boolean}={})=>{\n    if(!product||!activeStore)return\n    product=await ensurePlatformCategoryBeforePublish(product)')
   })

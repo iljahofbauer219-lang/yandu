@@ -184,10 +184,11 @@ describe('极简编辑器 · App.tsx 接线', () => {
   it('定时发布行一行布局：时间设置上移表头改全店统一，行内保留自动发布已选态', () => {
     const source=app()
     const block=source.split('<div className="ebay-scheduled-actions">')[1]?.split('</div>')[0] ?? ''
-    for(const anchor of ['>草稿发布</button>','>草稿查看</button>',"sch.enabled?'自动发布·开':'自动发布'"])
+    for(const anchor of ['>手动发布</button>',"sch.enabled?'自动发布·开':'自动发布'"])
       expect(block, '行内控件块要含 '+anchor).toContain(anchor)
-    expect(block.indexOf('>草稿发布</button>')).toBeLessThan(block.indexOf('>草稿查看</button>'))
-    expect(block.indexOf('>草稿查看</button>')).toBeLessThan(block.indexOf("sch.enabled?'自动发布·开':'自动发布'"))
+    expect(block.indexOf('>手动发布</button>')).toBeLessThan(block.indexOf("sch.enabled?'自动发布·开':'自动发布'"))
+    expect(block, '草稿发布按钮已下线').not.toContain('草稿发布')
+    expect(block, '草稿查看按钮已下线').not.toContain('草稿查看')
     expect(block, '行内时间设置已上移表头').not.toContain('>时间设置</button>')
     expect(source, '行内发布时间标签与输入框要删除').not.toContain('ebay-scheduled-time')
     const head=source.split('<div className="ebay-scheduled-head-actions">')[1]?.split('</div>')[0] ?? ''
@@ -210,14 +211,12 @@ describe('极简编辑器 · App.tsx 接线', () => {
     expect(css, '行内控件块一行不换行').toContain('.ebay-scheduled-actions{display:flex;flex-wrap:nowrap')
     expect(css, '表头两键右对齐').toContain('.ebay-scheduled-head-actions{margin-left:auto')
   })
-  it('本地定时发布每行在手动发布后、自动发布前有草稿发布/草稿查看两按钮，且接去重业务', () => {
+  it('本地定时发布每行的草稿发布/草稿查看两按钮已下线，手动发布承接去重业务', () => {
     const source=app()
     const seg=source.split('>手动发布</button>')[1]?.split('<button type="button" className={sch.enabled?\'primary\':\'\'}')[0] ?? ''
-    expect(seg, '手动发布与自动发布之间要有草稿发布').toContain('>草稿发布</button>')
-    expect(seg, '手动发布与自动发布之间要有草稿查看').toContain('>草稿查看</button>')
-    expect(seg.indexOf('>草稿发布</button>'), '草稿发布在草稿查看之前').toBeLessThan(seg.indexOf('>草稿查看</button>'))
-    expect(seg, '草稿发布复用手动发布去重链路（并传 saveDraft 开关）').toContain('onClick={()=>void manualPublishLocal(product,true)}>草稿发布')
-    expect(seg, '草稿查看打开唯一草稿/刊登').toContain('onClick={()=>viewPublishDraft(product)}>草稿查看')
+    expect(seg, '手动发布与自动发布之间不再有草稿发布').not.toContain('草稿发布')
+    expect(seg, '手动发布与自动发布之间不再有草稿查看').not.toContain('草稿查看')
+    expect(source, '手动发布按草稿引用分流').toContain("product.publishRef?.kind==='draft'?void viewPublishDraft(product):void manualPublishLocal(product)")
     const css=readFileSync(path.resolve(process.cwd(),'src/renderer/styles.css'),'utf8')
     expect(css, '行改四轨（图/标题/价格库存槽/控件块），控件块内一行').toContain('.ebay-scheduled-row{display:grid;grid-template-columns:56px minmax(0,1fr) auto auto;')
     expect(css).toContain('.ebay-scheduled-actions{display:flex;flex-wrap:nowrap')

@@ -37,7 +37,7 @@ import { importProductUrl } from './services/ImageSourceService'
 import { downloadUrlsToLocalMedia, type LocalMediaDownloadResult } from './ebayLocalMediaFiles'
 import { EBAY_IMAGE_LIMIT } from '../shared/ebayUploadMediaPlan'
 import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilledRows, inferEbaySpecificsYesNo, planEbaySpecificsFill } from '../shared/ebaySpecificsFillPlan'
-import { DEFAULT_SCHEDULE_PLAN, clearScheduleFailure, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish, type EbaySchedulePlan, type EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
+import { DEFAULT_SCHEDULE_PLAN, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish, type EbaySchedulePlan, type EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
 import { chooseEbayDraftForReuse, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
 import type { EbayPublishRef } from '../shared/ebayListingTarget'
@@ -3759,13 +3759,8 @@ function startEbayBackgroundScheduler(){
         if(!product)continue
         if(product.publishRef?.kind==='listing')continue
         if(!database.getEbayOptimizationDrafts(product.storeId).some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId))continue
-        const entry=map[id]
-        if(product.draftSavedAt&&entry?.mode!=='once'){
-          const base={...map,[id]:entry?.mode==='daily'?{...entry,lastRunAt:new Date().toISOString(),lastSkippedAt:new Date().toISOString()}:{enabled:false,at:entry?.at||'',lastSkippedAt:new Date().toISOString()}}
-          writeSchedulerMap(cfg.storeId,clearScheduleFailure(base,id))
-          console.log('[ebay-scheduler] 已在 eBay 草稿栏，跳过重复自动发布：',product.title.slice(0,40))
-          continue
-        }
+        // 已有 eBay 草稿的产品到点不再跳过：开草稿栏原链接续作并直接点「刊登」（草稿内容已是用户确认过的快照，重填只会打乱它）。
+        // 已在架的仍走下面的在架查重转出；草稿已被 eBay 删除时续作页读不出标题，执行链中止并留失败痕迹，绝不自动新建顶替。
         await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
         workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
         const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title,`ebay:${cfg.storeId}`).catch(()=>null)
@@ -3781,7 +3776,7 @@ function startEbayBackgroundScheduler(){
           continue
         }
         scheduledRunningMain.set(id,true)
-        const savedDraft=Boolean(product.draftSavedAt&&product.publishRef?.kind==='draft')
+        const savedDraft=Boolean(product.publishRef?.kind==='draft'&&product.publishRef.id)
         let preset:unknown=null
         try{preset=cfg.fixedPreset?JSON.parse(cfg.fixedPreset):null}catch{preset=null}
         console.log('[ebay-scheduler] 到点执行自动发布：',product.title.slice(0,40),savedDraft?'开既有草稿+最终刊登':'prepare+自动填写+固定填写+最终刊登')

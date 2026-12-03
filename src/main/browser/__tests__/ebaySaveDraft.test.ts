@@ -3,9 +3,9 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 草稿发布须区别于手动发布（2026-11-16）：串联 预填→自动填写→固定填写 完成后，
- * 自动点 eBay「保存草稿稍后再完成」把产品存入 eBay 草稿栏；手动发布不点。
- * 绝不点最终「刊登」提交。主进程按文案匹配点击（避开刊登/预览），渲染器仅草稿发布传 saveDraft。
+ * 保存草稿须区别于最终提交（2026-11-16）：串联 预填→自动填写→固定填写 完成后，
+ * 自动点 eBay「保存草稿稍后再完成」把产品存入 eBay 草稿栏；由「手动发布」在无草稿时触发。
+ * 绝不点最终「刊登」提交。主进程按文案匹配点击（避开刊登/预览）。
  */
 const ws = readFileSync(path.resolve(process.cwd(), 'src/main/browser/BrowserWorkspace.ts'), 'utf8')
 const main = readFileSync(path.resolve(process.cwd(), 'src/main/main.ts'), 'utf8')
@@ -56,13 +56,13 @@ describe('eBay 保存草稿 · 主进程点击通道', () => {
   })
 })
 
-describe('eBay 保存草稿 · 渲染器仅草稿发布触发', () => {
-  it('manualPublishLocal 接受 alsoSaveDraft 开关并在串联后调 saveCurrentDraft', () => {
-    expect(app).toContain('const manualPublishLocal=async(product:EbayLocalProduct,alsoSaveDraft=false)')
-    expect(app).toContain('window.desktop.ebay.saveCurrentDraft(product.id)')
+describe('eBay 保存草稿 · 渲染器手动发布触发', () => {
+  it('手动发布串联后保存草稿（无草稿时建草稿并回写真实草稿号）', () => {
+    expect(app).toContain('const manualPublishLocal=async(product:EbayLocalProduct)=>{')
+    const seg = app.split('const manualPublishLocal=')[1]?.split('const sendBackToPremium=')[0] ?? ''
+    expect(seg).toContain('window.desktop.ebay.saveCurrentDraft(product.id)')
   })
-  it('草稿发布按钮传 true，手动发布按钮不传（保持不点保存草稿）', () => {
-    expect(app).toContain('onClick={()=>void manualPublishLocal(product,true)}>草稿发布')
-    expect(app).toContain('onClick={()=>product.draftSavedAt?viewPublishDraft(product):void manualPublishLocal(product)}>手动发布')
+  it('已有草稿引用时手动发布只开续作页，不重复保存草稿', () => {
+    expect(app).toContain("product.publishRef?.kind==='draft'?void viewPublishDraft(product):void manualPublishLocal(product)")
   })
 })

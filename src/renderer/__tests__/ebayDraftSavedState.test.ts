@@ -3,9 +3,8 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 草稿发布完成态（2026-11-16）：成功后该产品「草稿发布」禁用＋异色（已完成不可操作），
- * 持久化 draftSavedAt（重启不丢）；仅当 eBay 侧草稿被删除（refDeleted）才清位恢复可操作。
- * 手动发布/草稿查看不受影响。
+ * 草稿完成态（2026-11-16）：保存成功后持久化 draftSavedAt（重启不丢）；仅当 eBay 侧草稿被删除（refDeleted）才清位。
+ * 2026-12-03 起「草稿发布/草稿查看」两按钮下线，改为「手动发布」按草稿引用分流：有引用→开既有草稿续作页，无引用→建草稿。
  */
 const contracts = readFileSync(path.resolve(process.cwd(), 'src/shared/contracts.ts'), 'utf8')
 const db = readFileSync(path.resolve(process.cwd(), 'src/main/database/AppDatabase.ts'), 'utf8')
@@ -34,22 +33,20 @@ describe('草稿发布完成态 · 持久化契约与库', () => {
   })
 })
 
-describe('草稿发布完成态 · 按钮禁用异色与恢复', () => {
-  it('草稿发布按钮按 draftSavedAt 禁用＋draft-saved 异色类；手动发布不受影响', () => {
-    expect(app).toContain("className={product.draftSavedAt?'draft-saved':''} disabled={Boolean(busy)||Boolean(product.draftSavedAt)}")
-    expect(app).toContain('onClick={()=>void manualPublishLocal(product,true)}>草稿发布')
-    expect(app).toContain('onClick={()=>product.draftSavedAt?viewPublishDraft(product):void manualPublishLocal(product)}>手动发布')
+describe('草稿完成态 · 手动发布按草稿引用分流', () => {
+  it('草稿发布/草稿查看按钮已删，异色类随之移除', () => {
+    expect(app).not.toContain('>草稿发布</button>')
+    expect(app).not.toContain('>草稿查看</button>')
+    expect(app).not.toContain("className={product.draftSavedAt?'draft-saved':''}")
+    expect(css).not.toContain('.ebay-scheduled-row button.draft-saved{')
   })
   it('保存草稿成功后回拉本地产品使按钮立即进入完成态', () => {
     const seg = app.split('const manualPublishLocal=')[1]?.split('const sendBackToPremium=')[0] ?? ''
     expect(seg).toContain('window.desktop.ebay.saveCurrentDraft(product.id)')
     expect(seg).toContain('setLocalProducts(await window.desktop.ebay.localProducts(product.storeId))')
   })
-  it('CSS 有 draft-saved 异色规则（区别于绿色常态）', () => {
-    expect(css).toContain('.ebay-scheduled-row button.draft-saved{')
-  })
-  it('完成态后手动发布仅打开既有草稿（viewPublishDraft），未置位保持原串联', () => {
-    expect(app).toContain('onClick={()=>product.draftSavedAt?viewPublishDraft(product):void manualPublishLocal(product)}>手动发布')
+  it('已有草稿引用时手动发布仅打开既有草稿（viewPublishDraft），无草稿引用保持原串联', () => {
+    expect(app).toContain("product.publishRef?.kind==='draft'?void viewPublishDraft(product):void manualPublishLocal(product)")
   })
   it('viewPublishDraft 只打开不填写不保存（无 fillCurrentTab/saveCurrentDraft）', () => {
     const seg = app.split('const viewPublishDraft=')[1]?.split('\n')[0] ?? ''

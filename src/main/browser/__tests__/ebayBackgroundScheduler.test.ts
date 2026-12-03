@@ -24,11 +24,11 @@ describe('主进程后台调度', () => {
     expect(main).toContain('workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)')
     expect(read('main', 'browser', 'BrowserWorkspace.ts')).toContain('if(b.width<320||b.height<240)tab.view.setBounds({x:0,y:0,width:1280,height:900})')
   })
-  it('门与渲染器旧口径一致：listing ref/优品非 returned/草稿已存非 once 跳过留痕', () => {
+  it('门与渲染器旧口径一致：listing ref/优品非 returned；有草稿不再跳过，到点开草稿+刊登', () => {
     expect(body).toContain("if(product.publishRef?.kind==='listing')continue")
     expect(body).toContain('!draft.returnedAt&&draft.listing.listingId===product.listingId')
-    expect(body).toContain("if(product.draftSavedAt&&entry?.mode!=='once')")
-    expect(body).toContain('lastSkippedAt:new Date().toISOString()')
+    expect(body, '已在草稿栏不再跳过到点发布').not.toContain("if(product.draftSavedAt&&entry?.mode!=='once')")
+    expect(body, '跳过日志口径一并移除').not.toContain('跳过重复自动发布')
     expect(body).toContain('markScheduleFailure(base,id,new Date().toISOString(),lastError)')
   })
   it('执行链复用 shared＋内部函数；成功后删条目写 DB＋事件', () => {

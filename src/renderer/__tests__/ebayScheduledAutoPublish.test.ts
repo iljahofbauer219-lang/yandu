@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 /**
  * 自动发布到点链（2026-11-17 用户拍板）：按各产品时间设置到点，对 publishRef 对应的 eBay 草稿
  * 执行 prepare(媒体重同步)→标题健康门→自动填写→固定填写→最终「刊登」真正上架（无需逐次二次确认）。
- * 仅调度自动发布路径点最终提交；手动/草稿发布仍禁点。标题不符/草稿已删→中止不新建顶替。
+ * 仅调度自动发布路径点最终提交；手动发布只开草稿续作页，不点最终提交。标题不符/草稿已删→中止不新建顶替。
  * 全选自动发布＝全部 enabled 并套用统一时间配置。
  */
 const ws = readFileSync(path.resolve(process.cwd(), 'src/main/browser/BrowserWorkspace.ts'), 'utf8')
@@ -67,8 +67,9 @@ describe('自动发布 · chip 状态机与 once 到点放行', () => {
     expect(sched, '状态优先级 failed>skipped>waiting>idle 不变').toMatch(/lastFailedAt\) return 'failed'[\s\S]*lastSkippedAt\) return 'skipped'[\s\S]*enabled\) return 'waiting'/)
     expect(sched, 'once 的下次时间用 at').toContain("instant = new Date(opts.at || '').getTime()")
   })
-  it('自定义 once 到点视为显式指令执行发布；每日批次仍跳过已草稿', () => {
-    expect(main, '跳过分支限定非 once（主进程）').toContain("if(product.draftSavedAt&&entry?.mode!=='once'){")
+  it('到点一律执行：有草稿开既有草稿+直接刊登，不再按模式跳过', () => {
+    expect(main, '已草稿不再按模式跳过（主进程）').not.toContain("if(product.draftSavedAt&&entry?.mode!=='once'){")
+    expect(main, '有草稿走轻量开草稿链路').toContain('openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url)')
   })
   it('确认新计划即启用（跳过分支曾置 enabled=false，确认须重新排上）', () => {
     expect(app, 'custom 确认传 enabled:true').toContain("{mode:'once',at:customRunIso(schedulePlanDraft.custom.minutes,nowIso),enabled:true}")

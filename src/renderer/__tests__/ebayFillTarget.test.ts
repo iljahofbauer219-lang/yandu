@@ -3,11 +3,11 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 缺陷：草稿页（经手动发布/草稿查看打开）点「自动填写/固定填写」无反应——
+ * 缺陷：草稿页（经手动发布/打开既有草稿）点「自动填写/固定填写」无反应——
  * ebayFillTargetId 仅认 publishEditorProduct/localEditorProduct/ebayFillLastProduct，
- * 而手动/草稿查看不置这些状态 → target 空 → runCurrentTabFill 仅 setEbayError 返回。
+ * 而手动发布/打开既有草稿不置这些状态 → target 空 → runCurrentTabFill 仅 setEbayError 返回。
  * 修复：填写目标增加「当前刊登页 URL 反解 ref → 匹配本地产品 publishRef」一路；
- * 手动发布/草稿查看同时置 ebayFillLastProduct 兜底。
+ * 手动发布/打开既有草稿同时置 ebayFillLastProduct 兜底。
  */
 const source = readFileSync(path.resolve(process.cwd(), 'src/renderer/App.tsx'), 'utf8')
 
@@ -20,8 +20,8 @@ describe('填写目标 · 草稿页 URL 反解兜底', () => {
     expect(source).toContain('ebayPublishRefFromUrl(ebayBrowserState?.url||\'\')')
     expect(source).toContain('p.publishRef?.id===currentListingRef.id')
   })
-  it('手动发布/草稿查看置 ebayFillLastProduct 兜底', () => {
-    expect(source).toContain('const manualPublishLocal=async(product:EbayLocalProduct,alsoSaveDraft=false)=>{product=await ensurePlatformCategoryBeforePublish(product);setEbayFillLastProduct(product.id)')
+  it('手动发布/打开既有草稿置 ebayFillLastProduct 兜底', () => {
+    expect(source).toContain('const manualPublishLocal=async(product:EbayLocalProduct)=>{product=await ensurePlatformCategoryBeforePublish(product);setEbayFillLastProduct(product.id)')
     expect(source).toContain('const viewPublishDraft=async(product:EbayLocalProduct)=>{setEbayFillLastProduct(product.id)')
   })
 })
