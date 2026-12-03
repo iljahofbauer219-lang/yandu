@@ -2494,8 +2494,10 @@ export class BrowserWorkspace {
     }
     return out
   }
-  /** 刮在售栏指定 itemId 行字段供转出后落线上产品；走后台视图，不拉走用户开着的页 */
-  async readEbayActiveListingRow(accountId:string, itemId:string):Promise<{title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null> {
+  /** 刮在售栏指定 itemId 行字段供转出后落线上产品；走后台视图，不拉走用户开着的页
+   *  在售栏首页只列前 200 条（新刊登与长期在线物品排在末页），首页没命中就回落物品页直读；
+   *  物品页不给库存与刊登价，用 hints（本地行发布用值）回填 */
+  async readEbayActiveListingRow(accountId:string, itemId:string, hints?:{quantity?:number;price?:string;currency?:string}):Promise<{title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null> {
     const tabs=[...this.detailTabs.values()].filter(item=>item.scopeId===accountId&&!item.view.webContents.isDestroyed())
     if(!tabs.length)return null
     return this.runEbayBackgroundScrape(accountId, async()=>{
@@ -2507,6 +2509,38 @@ export class BrowserWorkspace {
         row=await contents.executeJavaScript(`(()=>{const id=${JSON.stringify(itemId)};const a=[...document.querySelectorAll('a[href*="/itm/"]')].find(x=>(x.href||'').includes('/itm/'+id));if(!a)return null;const tr=a.closest('tr,[role=row],li,article')||a.parentElement;const clean=v=>(v||'').replace(/\\s+/g,' ').trim();const img=tr?tr.querySelector('img'):null;const cells=tr?[...tr.querySelectorAll('td')]:[];const priceText=clean((cells.find(c=>/\\$|RMB|￥/.test(c.textContent||''))||{}).textContent||'');const m=priceText.match(/\\$\\s*([0-9][0-9,.]*)/);const qtyCell=cells.find(c=>/^\\d+$/.test(clean(c.textContent)));return {title:clean(a.textContent),price:m?m[1].replace(/,/g,''):((priceText.match(/([0-9][0-9,.]*)/)||[])[1]||''),currency:m?'USD':(/RMB|￥/.test(priceText)?'CNY':'USD'),quantity:qtyCell?parseInt(clean(qtyCell.textContent),10):0,imageUrl:img?(img.src||''):'',viewUrl:'https://www.ebay.com/itm/'+id}})()`,true) as {title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null
         if(row)break
       }
+      if(row)return row
+      // 在售栏首页没有该 item（新刊登与长期在线物品排在末页）：直接读物品页
+      await contents.loadURL(`https://www.ebay.com/itm/${itemId}`).catch(()=>undefined)
+      for(let attempt=0;attempt<8;attempt+=1){
+        await this.sleep(800)
+        const raw=await contents.executeJavaScript(`(()=>{
+          const clean=v=>String(v||'').replace(/\\s+/g,' ').trim();
+          const decode=v=>{try{const el=document.createElement('textarea');el.innerHTML=String(v||'');return el.value||''}catch{return String(v||'')}};
+          let structured=null;
+          for(const node of document.querySelectorAll('script[type="application/ld+json"]')){
+            try{const parsed=JSON.parse(node.textContent||'');for(const item of (Array.isArray(parsed)?parsed:[parsed])){if(item&&item['@type']==='Product'){structured=item;break}}}catch{}
+            if(structured)break;
+          }
+          const title=clean(decode(clean((document.querySelector('h1,[data-testid="x-item-title"]')||{}).textContent||(structured&&structured.name)||'')));
+          const body=clean((document.body&&document.body.innerText)||'');
+          const usd=(body.match(/US\\s*\\$\\s*([0-9][0-9,.]*)/)||[])[1]||'';
+          const offers=structured?(Array.isArray(structured.offers)?structured.offers[0]:structured.offers):null;
+          const ldPrice=clean(offers&&offers.price).replace(/,/g,'');
+          const ldCurrency=clean(offers&&offers.priceCurrency);
+          const rawImage=structured?(Array.isArray(structured.image)?((structured.image[0]&&structured.image[0].url)||''):(typeof structured.image==='string'?structured.image:'')):'';
+          const imageUrl=rawImage||clean((document.querySelector('meta[property="og:image"]')||{}).content||'');
+          return JSON.stringify({title:title,price:usd||ldPrice,currency:usd?'USD':(ldCurrency||'USD'),quantity:0,imageUrl:imageUrl,viewUrl:'https://www.ebay.com/itm/${itemId}'});
+        })()`,true).catch(()=>'') as string
+        let parsed:{title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null=null
+        try{parsed=JSON.parse(raw||'null')}catch{parsed=null}
+        row=parsed
+        if(row&&row.title)break
+      }
+      if(!row||!row.title)return null
+      // 物品页没有库存与刊登价：按本地行的发布用值回填
+      if(!row.price&&hints?.price){row.price=hints.price;row.currency=hints.currency||row.currency}
+      if(!(row.quantity>0)&&hints?.quantity)row.quantity=hints.quantity
       return row
     })
   }

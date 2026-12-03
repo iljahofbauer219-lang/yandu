@@ -87,7 +87,7 @@ describe('自动发布 · chip 状态机与 once 到点放行', () => {
     expect(seg, '收尾只认上架号并按它落位').toContain('afterPublished:(publishedItemId?:string)=>')
     expect(seg, '拿草稿号落位会落空').not.toContain('markEbayDraftPublished(cfg.storeId,product.listingId,product.publishRef.id)')
     expect(seg).toContain('markEbayDraftPublished(cfg.storeId,product.listingId,itemId)')
-    expect(seg).toContain('landEbayPublishedListing(cfg.storeId,itemId)')
+    expect(seg).toContain('landEbayPublishedListing(cfg.storeId,itemId,ebayLocalProductLandHints(product))')
   })
 })
 

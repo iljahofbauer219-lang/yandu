@@ -3794,7 +3794,7 @@ function startEbayBackgroundScheduler(){
               refreshLocal:async()=>{emitSchedulerProductsChanged(cfg.storeId)},
               removeLocal:async()=>{removeEbayLocalProduct(id);return true},
               refreshListings:async()=>{emitSchedulerProductsChanged(cfg.storeId)},
-              afterPublished:(publishedItemId?:string)=>{const itemId=/^\d{6,}$/.test(publishedItemId||'')?publishedItemId:'';if(itemId)markEbayDraftPublished(cfg.storeId,product.listingId,itemId);if(itemId)void landEbayPublishedListing(cfg.storeId,itemId).catch(()=>undefined);emitSchedulerProductsChanged(cfg.storeId)}
+              afterPublished:(publishedItemId?:string)=>{const itemId=/^\d{6,}$/.test(publishedItemId||'')?publishedItemId:'';if(itemId)markEbayDraftPublished(cfg.storeId,product.listingId,itemId);if(itemId)void landEbayPublishedListing(cfg.storeId,itemId,ebayLocalProductLandHints(product)).catch(()=>undefined);emitSchedulerProductsChanged(cfg.storeId)}
             })
             const m={...map};delete m[id]
             writeSchedulerMap(cfg.storeId,m)
@@ -3818,15 +3818,32 @@ ipcMain.handle('ebay:read-current-settings', async (_event, storeId:string) => {
 })
 ipcMain.handle('ebay:specifics-llm', (_event, input:{title:string;descriptionText:string;slots:Array<{name:string;control:string;options:string[];maxLength:number}>}) => aiEmployeeChatService.deriveEbaySpecifics(input))
 ipcMain.handle('ebay:local-products:remove', (_event, localProductId:string) => removeEbayLocalProduct(localProductId))
+// 落线上产品的库存/价格兜底：eBay 物品页不提供库存与刊登价，用本地行的发布用值回填（刊登页填的就是它）
+function ebayLocalProductLandHints(product:EbayLocalProduct|undefined):{quantity:number;price:string;currency:string}|undefined {
+  const details=product?.snapshot?.details
+  const source=product?.snapshot?.sourceListing
+  const quantity=Number(details?.quantity||source?.quantity||0)
+  const price=String(details?.price||source?.price||'')
+  const currency=String(details?.currency||source?.currency||'')
+  if(!quantity&&!price)return undefined
+  return {quantity:Number.isFinite(quantity)?quantity:0,price,currency}
+}
 // 转出落位：会话店铺无 OAuth 时 API 同步不可达，改刮在售行字段落线上产品，并按既有分类器归入店铺目录
-async function landEbayPublishedListing(storeId:string, itemId:string):Promise<boolean> {
+async function landEbayPublishedListing(storeId:string, itemId:string, hints?:{quantity?:number;price?:string;currency?:string}):Promise<boolean> {
   if(!database||!workspace)return false
   const store=database.getEbayStores().find(item=>item.id===storeId)
   if(!store)return false
-  const row=await workspace.readEbayActiveListingRow(`ebay:${storeId}`,itemId)
+  const row=await workspace.readEbayActiveListingRow(`ebay:${storeId}`,itemId,hints)
   if(!row||!row.title)return false
   const marketplaceId=store.marketplaceId||'EBAY_US'
-  const listing:EbayListing={id:`${storeId}:${marketplaceId}:${itemId}`,storeId,marketplaceId,listingId:itemId,sku:'',title:row.title,originalTitle:row.title,translatedTitle:'',originalTitleVerified:true,titleSource:'EBAY_STRUCTURED_DATA',price:row.price,currency:row.currency||ebayMarketplaceCurrency(marketplaceId),quantity:row.quantity,imageUrl:row.imageUrl,imageUrls:row.imageUrl?[row.imageUrl]:[],categoryId:'',categoryName:'',status:'ACTIVE',viewUrl:row.viewUrl,updatedAt:new Date().toISOString()}
+  const expectedCurrency=ebayMarketplaceCurrency(marketplaceId)
+  const rowCurrency=row.currency||expectedCurrency
+  // 物品页按站点币种折算（US 店中文界面给 CNY），币种与店铺不一致时改用本地行的发布价
+  const mismatch=rowCurrency!==expectedCurrency
+  const price=mismatch?String(hints?.price||row.price||''):row.price
+  const currency=mismatch?expectedCurrency:rowCurrency
+  const quantity=row.quantity>0?row.quantity:Number(hints?.quantity||0)
+  const listing:EbayListing={id:`${storeId}:${marketplaceId}:${itemId}`,storeId,marketplaceId,listingId:itemId,sku:'',title:row.title,originalTitle:row.title,translatedTitle:'',originalTitleVerified:true,titleSource:'EBAY_STRUCTURED_DATA',price,currency,quantity,imageUrl:row.imageUrl,imageUrls:row.imageUrl?[row.imageUrl]:[],categoryId:'',categoryName:'',status:'ACTIVE',viewUrl:row.viewUrl,updatedAt:new Date().toISOString()}
   database.upsertEbayListing(storeId,listing)
   try{const tree=database.getEbayCategoryWorkspace(storeId).categories;const result=await classifyAgainstStoreTree({title:row.title,sourceCategory:'',description:'',tree});if(result.categoryId)database.updateEbayListingCategory(storeId,itemId,result.categoryId)}catch{/* 分类失败不阻断落位，线上产品里可再手动分类 */}
   return true
@@ -3840,7 +3857,7 @@ ipcMain.handle('ebay:local-products:migrate-published', async (_event, storeId:s
   database.setEbayLocalProductPublishRef(localProductId,{kind:'listing',id:itemId,at:new Date().toISOString()})
   markEbayDraftPublished(product.storeId,product.listingId,itemId)
   removeEbayLocalProduct(localProductId)
-  await landEbayPublishedListing(storeId,itemId)
+  await landEbayPublishedListing(storeId,itemId,ebayLocalProductLandHints(product))
   return {migrated:true,title:product.title,itemId}
 })
 // 对账兜底：仅 draft ref 行参与；命中在架即回收，覆盖「提交时 App 不在场/实时监听漏跳」
@@ -3868,7 +3885,7 @@ ipcMain.handle('ebay:local-products:reconcile-published', async (_event, storeId
     const itemId=row.publishRef?.id||''
     if(!/^\d{6,}$/.test(itemId))continue
     markEbayDraftPublished(row.storeId,row.listingId,itemId)
-    await landEbayPublishedListing(storeId,itemId)
+    await landEbayPublishedListing(storeId,itemId,ebayLocalProductLandHints(row))
     removeEbayLocalProduct(row.id)
     migrated.push({localProductId:row.id,title:row.title,itemId})
   }
@@ -3880,7 +3897,7 @@ ipcMain.handle('ebay:local-products:reconcile-published', async (_event, storeId
     database.setEbayLocalProductPublishRef(row.id,{kind:'listing',id:hit.itemId,at:new Date().toISOString()})
     markEbayDraftPublished(row.storeId,row.listingId,hit.itemId)
     removeEbayLocalProduct(row.id)
-    await landEbayPublishedListing(storeId,hit.itemId)
+    await landEbayPublishedListing(storeId,hit.itemId,ebayLocalProductLandHints(row))
     migrated.push({localProductId:row.id,title:row.title,itemId:hit.itemId})
   }
   // 空 ref 行：已上架商品经「下载到本地」等重建的工作副本——按 listings 在架对账清理（纯 DB 对账不刮页）；排除正在优化的行
