@@ -127,6 +127,14 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .candidate-deleted-entry em { min-width:20px; padding:2px 6px; color:#858b90; background:#eceff1; border-radius:10px; font-size:10px; font-style:normal; text-align:center; }
 @media (max-width:1400px) { .candidate-pool-page .candidate-filterbar { grid-template-columns:minmax(200px,1fr) 210px 90px; } .candidate-pool-page .candidate-filterbar.has-deleted-entry { grid-template-columns:minmax(200px,1fr) 210px 130px 90px; } }
 
+/* 采集候选页：标题、筛选条、计数条合并为一张卡，纵向让位给商品展示 */
+.candidate-pool-page .warehouse-page-heading { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"title filters" "stats views"; align-items:center; column-gap:12px; row-gap:8px; padding:12px 15px; }
+.candidate-pool-page .warehouse-page-heading .candidate-heading-title-row { grid-area:title; }
+.candidate-pool-page .warehouse-page-heading .candidate-filterbar { grid-area:filters; padding-bottom:0; }
+.candidate-pool-page .warehouse-page-heading .candidate-zone-summary { grid-area:stats; padding:0; border-bottom:0; }
+.candidate-pool-page .warehouse-page-heading .candidate-heading-switch { grid-area:views; justify-content:flex-end; }
+.candidate-pool-page .warehouse-page-heading .candidate-zone-summary span { margin-top:0; color:#7f858a; font-size:9px; }
+
 /* Embedded browser tabs: 1688 is fixed, additional pages are opened with the plus button. */
 .tabs .new-browser-tab { flex:0 0 32px; min-width:32px; max-width:32px; width:32px; height:32px; align-self:center; margin:0 5px; padding:0; color:var(--yd-content-brand-ink); background:#e1f8f6; border:1px solid #a8e2de; border-radius:50%; font-size:20px; font-weight:400; line-height:28px; box-shadow:none; }
 .tabs .new-browser-tab:hover { color:#063c3a; background:#ccefeb; border-color:#71d4ce; }

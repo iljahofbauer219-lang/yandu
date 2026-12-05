@@ -9,11 +9,19 @@ import { describe, expect, it } from 'vitest'
  */
 const read = (file: string) => readFileSync(path.resolve(process.cwd(), file), 'utf8')
 
+/** 采集候选页标题卡（合并筛选条后带 candidate-heading-merged 标记），取其起始片段 */
+const candidateHeading = (app: string) => {
+  const marker = '<div className="warehouse-page-heading candidate-heading-merged">'
+  const start = app.indexOf(marker)
+  if (start < 0) return ''
+  return app.slice(start, app.indexOf('</div>', start) + 6)
+}
+
 describe('目录库与候选页标题区', () => {
   const app = read('src/renderer/App.tsx')
   const styles = read('src/renderer/styles.css')
   const catalogHeading = app.match(/<div className="catalog-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
-  const warehouseHeading = app.match(/<div className="warehouse-page-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
+  const warehouseHeading = candidateHeading(app)
 
   it('产品目录库标题区删掉英文小标 PRODUCT CATALOG，主标题保留', () => {
     expect(catalogHeading, '英文小标已删').not.toContain('PRODUCT CATALOG')
