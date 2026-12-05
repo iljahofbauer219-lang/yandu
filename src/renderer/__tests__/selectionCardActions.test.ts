@@ -27,6 +27,24 @@ describe('正式入库卡片操作', () => {
 const workspace = app.slice(app.indexOf('function SelectionWorkspace('), app.indexOf('type GenerationPlan ='))
 
 describe('优选卡片精简与操作按钮', () => {
+  const filters = [
+    ['导航计数', app.match(/const activeSelectionItems=(.+)/)?.[1], 'warehouseSelectionItems'],
+    ['列表及目录', workspace.match(/const activeItems = (.+)/)?.[1], 'items']
+  ] as const
+  for (const [label, expression, parameter] of filters) {
+    it(`${label}排除淘汰及已通过商品，保留待复核并支持重新启用`, () => {
+      expect(expression).toBeTruthy()
+      const filter = new Function(parameter, `return ${expression}`) as (items: { id: string; decision: string }[]) => { id: string; decision: string }[]
+      const items = [{ id: '861654', decision: 'PENDING' }, { id: 'approved', decision: 'APPROVED' }, { id: 'pending', decision: 'PENDING' }]
+      expect(filter(items).map(item => item.id)).toEqual(['861654', 'pending'])
+      items[0].decision = 'REJECTED'
+      expect(filter(items).map(item => item.id)).toEqual(['pending'])
+      expect(filter(JSON.parse(JSON.stringify(items))).map(item => item.id)).toEqual(['pending'])
+      items[0].decision = 'PENDING'
+      expect(filter(items).map(item => item.id)).toEqual(['861654', 'pending'])
+    })
+  }
+
   it('标题、待复核数量和搜索合并，删除状态筛选及显示计数', () => {
     const heading = workspace.slice(workspace.indexOf('<div className="selection-main">'), workspace.indexOf('{visible.length===0?'))
     expect(heading).toContain('selection-heading-compact')

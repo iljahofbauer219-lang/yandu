@@ -2411,7 +2411,7 @@ export function App() {
     if (activeWarehouse === '1688' || activeWarehouse === 'GIGACLOUD') setCandidatePlatform(activeWarehouse)
   }, [page, activeWarehouseProfile.kind, candidateArea, products.length, activeWarehouse])
   const warehouseSelectionItems=selectionItems.filter(item=>item.platformCode===activeWarehouse)
-  const activeSelectionItems=warehouseSelectionItems.filter(item=>item.decision!=='APPROVED')
+  const activeSelectionItems=warehouseSelectionItems.filter(item=>item.decision!=='APPROVED'&&item.decision!=='REJECTED')
   const warehouseComparisons=activeWarehouse==='OZON'?comparisons:[]
   const warehouseCount=(code:ProductWarehouseCode)=>code==='1688'||code==='GIGACLOUD'
     ? warehouseProducts.filter(item=>item.warehouseCode===code).length
@@ -2844,7 +2844,7 @@ function SelectionWorkspace({ warehouseName, items, onItemsChange, onDecision, o
     } catch (error) { setEliminateError(error instanceof Error ? error.message : '淘汰失败') }
   }
   const normalized = query.trim().toLocaleLowerCase()
-  const activeItems = items.filter(item => item.decision !== 'APPROVED')
+  const activeItems = items.filter(item => item.decision !== 'APPROVED' && item.decision !== 'REJECTED')
   const visible = activeItems.filter(item => (category === 'ALL' || item.category === category || item.subcategory === category || item.tertiaryCategory === category) && (!normalized || `${item.title} ${item.productId} ${item.platformCode}`.toLocaleLowerCase().includes(normalized)))
   const count = (value: SelectionDecision) => items.filter(item => item.decision === value).length
   const replaceItem = (next: SelectionCatalogItem) => onItemsChange(items.map(item => item.id === next.id ? next : item))
