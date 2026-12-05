@@ -51,6 +51,15 @@ describe('目录库与候选页标题区', () => {
     expect(styles).toContain('.supply-warehouse-page .warehouse-heading-compact')
   })
 
+  it('正式入库搜索限宽，五个状态等分并具备清晰交互样式', () => {
+    expect(styles).toContain('grid-template-columns:auto clamp(140px,calc(100vw - 1000px),260px) minmax(0,1fr)')
+    expect(styles).toMatch(/\.warehouse-heading-compact \.candidate-view-switch \{[^}]*grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/)
+    expect(styles).toMatch(/\.warehouse-heading-compact \.candidate-view-switch button \{[^}]*font-size:11px/)
+    expect(styles).toContain('.warehouse-heading-compact .candidate-view-switch button.active')
+    expect(styles).toContain('.warehouse-heading-compact .candidate-view-switch button:hover:not(.active)')
+    expect(styles).toContain('.warehouse-heading-compact .candidate-view-switch button:focus-visible')
+  })
+
   it('供应链候选卡移除状态和类目标签行，保留商品事实与操作', () => {
     const card = app.slice(app.indexOf('function SupplyCandidateCard('), app.indexOf('function SupplyImageBadges('))
     expect(card).not.toContain('product-tags')
