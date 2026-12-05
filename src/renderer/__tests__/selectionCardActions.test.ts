@@ -3,6 +3,27 @@ import { describe, expect, it } from 'vitest'
 
 const app = readFileSync('src/renderer/App.tsx', 'utf8')
 const css = readFileSync('src/renderer/styles.css', 'utf8')
+describe('正式入库卡片操作', () => {
+  const supply = app.slice(app.indexOf("{(view!=='DELISTED')"), app.indexOf("{view==='DELISTED'&&"))
+  it('删除冗余标签而保留事实、来源、地区和下载结果', () => {
+    expect(supply).not.toContain('product-tags')
+    for (const marker of ['SupplyFactsDl', 'sourceTextFor(item.sourceUrl)', 'warehouse-region-row', 'onRereadSource(item)', 'warehouse-download-note']) expect(supply).toContain(marker)
+  })
+  it('六个操作保持原顺序、回调及禁用条件，合为三列网格', () => {
+    expect(supply).toContain('className="warehouse-card-actions"')
+    const actions = supply.slice(supply.indexOf('className="warehouse-card-actions"'))
+    const handlers = ['onCopyPallet(item)', 'openDelist([item])', 'onReturnPreferred(item)', 'onDownload(item)', 'onOpenDownload(item.id)', 'onOpenSource(item)']
+    let previous = -1
+    for (const handler of handlers) { const index = actions.indexOf(handler); expect(index).toBeGreaterThan(previous); previous = index }
+    expect(actions).toContain("disabled={!canEdit||!item.region||downloads[item.id]?.status!=='DOWNLOADED'}")
+    expect(actions).toContain('disabled={!canEdit||downloadingIds.has(item.id)}')
+    expect(actions).toContain("copiedIds.includes(item.id)?'已抄送':'抄送货盘'")
+    expect(actions).toContain('downloadLabel(item)')
+    expect(css).toMatch(/\.supply-warehouse-page \.warehouse-card-actions \{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)[^}]*gap:var\(--yd-space-2\)/)
+    for (const state of [':focus-visible', ':disabled', ':hover:not(:disabled)', '.copied']) expect(css).toContain(`.warehouse-card-actions button${state}`)
+  })
+})
+
 const workspace = app.slice(app.indexOf('function SelectionWorkspace('), app.indexOf('type GenerationPlan ='))
 
 describe('优选卡片精简与操作按钮', () => {
