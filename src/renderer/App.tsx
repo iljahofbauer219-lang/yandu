@@ -2550,7 +2550,7 @@ export function App() {
       {alive('tasks')&&<PageFrame show={page==='tasks'}><div className={`workspace${collectPanel.collapsed?' side-collapsed':''}`}>
         {collectPanel.collapsed?<PanelExpandRail panel={collectPanel} label="采集工作台"/>:<section className="task-panel collapsible-aside">
           <PanelCollapseButton panel={collectPanel}/>
-          <div className="task-workbench-heading"><small>COLLECTION WORKBENCH</small><h2>采集工作台</h2><p>配置采集平台、入口和任务参数</p></div>
+          <div className="task-workbench-heading"><h2>采集工作台</h2></div>
           <form onSubmit={createTask}>
             <section className="task-config-card">
               <div className="config-card-title"><span>01</span><div><b>平台与采集身份</b><small>查看登录状态和管理登录凭据</small></div></div>
