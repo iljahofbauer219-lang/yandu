@@ -27,6 +27,7 @@ function makeWorkspace(landedUrl: string, failure?: LoadFailure) {
     detailTabs: new Map(),
     activeTabId: 'home-1688',
     emitTabs: () => undefined,
+    emitState: () => undefined,
     getCurrentView: () => ({
       webContents: { loadURL, isDestroyed: () => false, getURL: () => landedUrl }
     }),
@@ -44,10 +45,30 @@ describe('BrowserWorkspace.navigate 加载失败处理', () => {
     await expect(navigateMethod.call(host, '1688', GIGA_LOGIN)).resolves.toBeUndefined()
   })
 
-  it('仅有 errno -3 没有 code 时同样按跳转容错', async () => {
+  it('仅有 errno -3 但停在无关允许页（首页）时重试一次仍不落地则抛错并回落地址栏', async () => {
     const failure = Object.assign(new Error(`ERR_ABORTED (-3) loading '${GIGA_LOGIN}'`), { errno: -3 })
-    const { host } = makeWorkspace('https://www.gigab2b.com/index.php?route=common/home', failure)
+    const { host, loadURL } = makeWorkspace('https://www.gigab2b.com/index.php?route=common/home', failure)
+    await expect(navigateMethod.call(host, '1688', GIGA_LOGIN)).rejects.toThrow(/视图实际停在 https:\/\/www\.gigab2b\.com\/index\.php\?route=common\/home/)
+    expect(loadURL).toHaveBeenCalledTimes(2)
+  })
+
+  it('ERR_ABORTED 后重试落地到请求目标则视为成功', async () => {
+    let landed = 'https://www.gigab2b.com/index.php?route=common/home'
+    const failure = Object.assign(new Error(`ERR_ABORTED (-3) loading '${GIGA_LOGIN}'`), { code: 'ERR_ABORTED', errno: -3 })
+    const loadURL = vi.fn(async () => {
+      if (loadURL.mock.calls.length === 1) throw failure
+      landed = GIGA_LOGIN
+    })
+    const host: WorkspaceHost = {
+      detailTabs: new Map(),
+      activeTabId: 'home-1688',
+      emitTabs: () => undefined,
+      emitState: () => undefined,
+      getCurrentView: () => ({ webContents: { loadURL, isDestroyed: () => false, getURL: () => landed } }),
+      isAllowedUrl: isAllowedUrlMethod
+    }
     await expect(navigateMethod.call(host, '1688', GIGA_LOGIN)).resolves.toBeUndefined()
+    expect(loadURL).toHaveBeenCalledTimes(2)
   })
 
   it('ERR_ABORTED 但页面没有落到白名单内时仍抛中文错误并保留技术串', async () => {
@@ -77,6 +98,7 @@ function makeEbayTabHost(landedUrl = '') {
     detailTabs: new Map([['login-ebay:s1', { domains: EBAY_SITE_ROOT_DOMAINS }]]),
     activeTabId: 'login-ebay:s1',
     emitTabs: () => undefined,
+    emitState: () => undefined,
     getCurrentView: () => ({ webContents: { loadURL, isDestroyed: () => false, getURL: () => landedUrl } }),
     isAllowedUrl: isAllowedUrlMethod
   }

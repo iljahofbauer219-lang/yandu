@@ -2287,7 +2287,10 @@ async function restoreGigaSession(): Promise<boolean> {
   return await workspace.restoreGigaSession(row.username, password, row.automation_mode === 'AUTO_FILL')
 }
 
-ipcMain.handle('browser:navigate', (_event, platform: Platform, url: string) => workspace?.navigate(platform, url))
+ipcMain.handle('browser:navigate', async (_event, platform: Platform, url: string) => {
+  if (!workspace) return
+  return await workspace.navigate(platform, url)
+})
 ipcMain.handle('browser:back', (_event, platform: Platform) => workspace?.goBack(platform))
 ipcMain.handle('browser:forward', (_event, platform: Platform) => workspace?.goForward(platform))
 ipcMain.handle('browser:reload', (_event, platform: Platform) => workspace?.reload(platform))

@@ -1496,6 +1496,7 @@ export function App() {
 
   // 采集工作台只跟随自己页签的状态：IE浏览/eBay 等他页状态推送不得劫持 platform/address（11-28 nav 串台根因）
   const collectorActiveTabRef = useRef<BrowserTab | null>(null)
+  const [collectorActiveTabId, setCollectorActiveTabId] = useState<string | null>(null)
   useEffect(() => window.desktop.browser.onState(next => {
     const own = collectorActiveTabRef.current
     const owns = Boolean(own) && own!.platform === next.platform && own!.platform !== 'ie' && !own!.scopeId && (next.platform !== 'web' || Boolean(own!.group))
@@ -1507,7 +1508,7 @@ export function App() {
     setAddress(prev => addressAfterPush(prev, basis, next.url))
   }), [])
 
-  useEffect(() => window.desktop.browser.onTabs(next => { setBrowserTabs(next); collectorActiveTabRef.current = next.find(tab => tab.active) || null }), [])
+  useEffect(() => window.desktop.browser.onTabs(next => { setBrowserTabs(next); const activeTab = next.find(tab => tab.active) || null; if (activeTab?.id !== collectorActiveTabRef.current?.id) collectorAddressPushedUrl.current = null; collectorActiveTabRef.current = activeTab; setCollectorActiveTabId(activeTab?.id ?? null) }), [])
 
   // 站点会话失效（站点响应头回 X-ORI-Redirect，页面弹原生 alert）：主进程已掐掉弹窗，这里翻转会话徽标并给中文提示与重登动作
   const gigaNoticeTextRef = useRef('')
@@ -1741,11 +1742,11 @@ export function App() {
       void window.desktop.browser.hide()
       return
     }
-    void window.desktop.browser.show(platform)
-    void window.desktop.browser.getState(platform).then(next => {
+    void window.desktop.browser.show(page === 'tasks' && collectorActiveTabRef.current && collectorActiveTabRef.current.platform !== 'ie' ? collectorActiveTabRef.current.platform : platform)
+    void window.desktop.browser.getState(page === 'tasks' && collectorActiveTabRef.current && collectorActiveTabRef.current.platform !== 'ie' ? collectorActiveTabRef.current.platform : platform).then(next => {
       if (next) { setState(next); const basis = collectorAddressPushedUrl.current; collectorAddressPushedUrl.current = next.url; setAddress(prev => addressAfterPush(prev, basis, next.url)) }
     })
-  }, [platform, page])
+  }, [platform, page, collectorActiveTabId])
 
   useEffect(() => {
     if (activeWarehouse === 'GIGACLOUD' && page === 'sourcing') setPage('review')

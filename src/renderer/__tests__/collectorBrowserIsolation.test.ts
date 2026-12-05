@@ -19,7 +19,8 @@ describe('采集浏览器与IE浏览视图隔离', () => {
     expect(app).toContain('if (!owns) return')
   })
   it('onTabs 同步 active 页签基准', () => {
-    expect(app).toContain('collectorActiveTabRef.current = next.find(tab => tab.active) || null')
+    expect(app).toContain('const activeTab = next.find(tab => tab.active) || null')
+    expect(app).toContain('collectorActiveTabRef.current = activeTab')
   })
   it('采集页签条本就不列 ie 页签', () => {
     expect(app).toContain("browserTabs.filter(tab=>!tab.scopeId&&tab.platform!=='ie'")

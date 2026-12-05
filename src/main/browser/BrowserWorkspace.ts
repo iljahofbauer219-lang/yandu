@@ -7,6 +7,7 @@ import { adapterForHost, adapterForCode, buildCollectorScript, buildRegistryExtr
 import { collectorBadgeAnchor, collectorBadgeCss, collectorBadgeState, collectorBadgeView, collectorEffectiveCollected, COLLECTOR_BADGE_CSS } from '../../shared/collectorBadge'
 import { buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../../shared/ebayListingTarget'
 import { pickSupplyDescriptionText } from '../../shared/supplyDescription'
+import { isExpectedLanding } from '../../shared/navLanding'
 import { GIGA_PAGE_EXPIRED_CODE, buildGigaExpiryMessage, buildGigaSessionRestoredMessage, classifyGigaExpirySignal, readGigaExpirySignal, type GigaExpiryKind, type GigaExpirySignal } from '../../shared/gigaSession'
 import { pickSupplyFees } from '../../shared/supplyFeePick'
 import { pickDropshipShippingFee } from '../../shared/supplyDropshipFee'
@@ -4556,12 +4557,20 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       }
     }
     const view=this.getCurrentView(platform)
-    return view.webContents.loadURL(url).catch(error=>{
+    return view.webContents.loadURL(url).catch(async error=>{
       const loadError=error as Error & {code?:string;errno?:number}
-      // 目标页自身跳转或被下一次导航取代时，Electron 以 ERR_ABORTED(-3) 拒绝 loadURL，但页面已落地，不该报错给用户
-      if((loadError.code==='ERR_ABORTED'||loadError.errno===-3)&&!view.webContents.isDestroyed()&&isAllowed(view.webContents.getURL()))return
+      // 目标页自身跳转或被下一次导航取代时，Electron 以 ERR_ABORTED(-3) 拒绝 loadURL；
+      // 只有「落地页与请求同目标」才算成功，停在首页/类目等其它允许页必须重试一次再报错，
+      // 否则地址栏停留请求 URL 而视图停在旧页（11-29 脱同步根因）。
+      const aborted=(loadError.code==='ERR_ABORTED'||loadError.errno===-3)&&!view.webContents.isDestroyed()
+      if(aborted&&isExpectedLanding(view.webContents.getURL(),url))return
+      if(aborted){
+        await view.webContents.loadURL(url).catch(()=>undefined)
+        if(isExpectedLanding(view.webContents.getURL(),url))return
+      }
+      this.emitState(platform)
       const reason=error instanceof Error?error.message:String(error)
-      throw new Error(`打开「${url}」失败：${reason}`)
+      throw new Error(`打开「${url}」失败：${reason}；视图实际停在 ${view.webContents.getURL()||'空白页'}，地址栏已回落实际页面`)
     })
   }
 

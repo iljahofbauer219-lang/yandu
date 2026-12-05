@@ -108,7 +108,7 @@ describe('采集工作台 地址栏接线', () => {
   })
 
   it('切回采集工作台只挂回视图，读回地址时同样不得冲掉草稿', () => {
-    const reattach = appSource.split('void window.desktop.browser.show(platform)')[1]?.split('}, [platform, page])')[0] ?? ''
+    const reattach = appSource.split('void window.desktop.browser.show(page ===')[1]?.split('}, [platform, page])')[0] ?? ''
     expect(reattach, '读回地址要走草稿保护，且基准先快照').toContain('setAddress(prev => addressAfterPush(prev, basis, next.url))')
     expect(reattach).toContain('const basis = collectorAddressPushedUrl.current')
   })
