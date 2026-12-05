@@ -18,7 +18,7 @@ describe('我的货盘 / 优选产品 / 正式入库 标题区', () => {
   const palletHeading = pallet.match(/<div className="warehouse-page-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
   const selectionHeading = app.match(/<div className="selection-heading selection-heading-compact">[\s\S]*?<\/div>/)?.[0] ?? ''
   const stockHeading = app.match(/<div className="stock-workspace-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
-  const warehouseHeadings = app.match(/<div className="warehouse-heading">[\s\S]*?<\/div>/g) ?? []
+  const warehouseHeadings = app.match(/<div className="warehouse-heading(?: warehouse-heading-compact)?">[\s\S]*?<\/div>/g) ?? []
 
   it('我的货盘标题区删掉「我的货盘 / 货盘仓库」小标，主标题保留', () => {
     expect(palletHeading, '小标已删').not.toContain('我的货盘<')

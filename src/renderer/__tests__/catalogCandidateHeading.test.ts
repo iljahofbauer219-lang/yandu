@@ -32,8 +32,23 @@ describe('目录库与候选页标题区', () => {
     expect(catalogComponent).toContain('alignHeading = false')
     expect(catalogComponent).toContain('!alignHeading&&panel')
     const catalogs = app.match(/<ThreeLevelCatalog\b[^>]*>/g) ?? []
-    expect(catalogs.filter(tag => tag.includes('alignHeading'))).toHaveLength(1)
+    expect(catalogs.filter(tag => tag.includes('alignHeading'))).toHaveLength(2)
+    expect(catalogs.find(tag => tag.includes('railLabel="产品目录"'))).toContain('alignHeading')
     expect(catalogs.find(tag => tag.includes('alignHeading'))).toContain('railLabel="候选目录"')
+  })
+
+  it('正式入库工具栏合为单行，保留状态切换和搜索，删除显示计数', () => {
+    const source = app.slice(app.indexOf('function SupplyWarehouseWorkspace('))
+    const header = source.slice(0, source.indexOf("{(view!=='DELISTED')"))
+    expect(header).toContain('warehouse-heading-compact')
+    expect(header).not.toContain('当前显示')
+    expect(header).not.toContain('warehouse-toolbar')
+    expect(header).toContain('onClick={onOpenCatalog}')
+    expect(header).toContain('onChange={event=>setQuery(event.target.value)}')
+    for (const state of ['FORMAL', 'NOT_COPIED', 'NOT_DOWNLOADED', 'DELISTED', 'ALL']) {
+      expect(header).toContain(`setView('${state}')`)
+    }
+    expect(styles).toContain('.supply-warehouse-page .warehouse-heading-compact')
   })
 
   it('供应链候选卡移除状态和类目标签行，保留商品事实与操作', () => {
