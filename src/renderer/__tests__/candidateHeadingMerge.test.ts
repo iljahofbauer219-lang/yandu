@@ -41,6 +41,7 @@ describe('采集候选页：筛选条并入标题卡，纵向让位给商品展�
   it('标题、筛选控件、计数条、视图切换同在标题卡内', () => {
     expect(inCard('className="candidate-heading-title-row"'), '标题在卡内').toBe(true)
     expect(inCard('candidate-filterbar'), '筛选条在卡内').toBe(true)
+    expect(inCard('candidate-heading-bottom'), '底部带在卡内').toBe(true)
     expect(inCard('candidate-zone-summary'), '计数条在卡内').toBe(true)
     expect(inCard('candidate-heading-switch'), '视图切换在卡内').toBe(true)
   })
@@ -51,10 +52,39 @@ describe('采集候选页：筛选条并入标题卡，纵向让位给商品展�
     expect(idx, '批量条位于合并卡之后').toBeGreaterThan(cardEnd)
   })
 
+  it('计数条与视图切换并进同一条底部带，不再各占一行', () => {
+    const bandOpen = app.indexOf('className="candidate-heading-bottom"')
+    expect(bandOpen, '存在底部带容器').toBeGreaterThan(-1)
+    const bandEnd = matchDivEnd(app, app.lastIndexOf('<div', bandOpen))
+    const summary = app.indexOf('candidate-zone-summary')
+    const viewSwitch = app.indexOf('candidate-heading-switch')
+    expect(summary, '计数条在底部带内').toBeGreaterThan(bandOpen)
+    expect(summary, '计数条在底部带内').toBeLessThan(bandEnd)
+    expect(viewSwitch, '视图切换在底部带内').toBeGreaterThan(bandOpen)
+    expect(viewSwitch, '视图切换在底部带内').toBeLessThan(bandEnd)
+    expect(styles, '底部带左右分列').toMatch(/\.candidate-pool-page \.warehouse-page-heading \.candidate-heading-bottom \{[^}]*display:flex[^}]*justify-content:space-between/)
+  })
+
   it('合并后的标题卡按两行网格排布', () => {
-    expect(styles, '合并卡用网格分区').toMatch(/\.candidate-pool-page \.warehouse-page-heading \{[^}]*grid-template-areas:\s*"title filters"\s*"stats views"/)
+    expect(styles, '合并卡用网格分区').toMatch(/\.candidate-pool-page \.warehouse-page-heading \{[^}]*grid-template-areas:\s*"title filters"\s*"bottom bottom"/)
     expect(styles, '卡内筛选条去掉下留白').toMatch(/\.candidate-pool-page \.warehouse-page-heading \.candidate-filterbar \{[^}]*padding-bottom:0/)
     expect(styles, '卡内计数条去掉下边框').toMatch(/\.candidate-pool-page \.warehouse-page-heading \.candidate-zone-summary \{[^}]*border-bottom:0/)
+    expect(styles, '卡内视图切换去掉下外边距').toMatch(/\.candidate-pool-page \.warehouse-page-heading \.candidate-view-switch \{[^}]*margin-bottom:0/)
+    expect(styles, '合并卡内边距收紧').toMatch(/\.candidate-pool-page \.warehouse-page-heading \{[^}]*padding:10px 15px/)
+  })
+
+  it('计数chip不折行、卡片上下留白收紧，纵向空间全部让给商品卡', () => {
+    expect(styles, '计数chip不折行').toMatch(/\.candidate-pool-page \.warehouse-page-heading \.candidate-zone-summary span \{[^}]*white-space:nowrap/)
+    expect(styles, '计数chip不被压缩').toMatch(/\.candidate-pool-page \.warehouse-page-heading \.candidate-zone-summary span \{[^}]*flex:none/)
+    expect(styles, 'chip内数字不另起一行').toMatch(/\.candidate-pool-page \.warehouse-page-heading \.candidate-zone-summary span b \{[^}]*display:inline/)
+    expect(styles, '候选页主列上留白收紧').toMatch(/\.candidate-pool-page \.candidate-catalog-main \{[^}]*padding-top:10px/)
+    expect(styles, '合并卡下间距收紧').toMatch(/\.candidate-pool-page \.warehouse-page-heading \{[^}]*margin-bottom:6px/)
+  })
+
+  it('窄窗口回落三行排布，不横向溢出', () => {
+    expect(styles, '窄窗口改三行分区').toMatch(/@media \(max-width:1350px\)[\s\S]*?\.candidate-pool-page \.warehouse-page-heading \{[^}]*grid-template-areas:"title views" "filters filters" "stats stats"/)
+    expect(styles, '窄窗口底部带展开为网格子项').toMatch(/@media \(max-width:1350px\)[\s\S]*?\.candidate-pool-page \.warehouse-page-heading \.candidate-heading-bottom \{[^}]*display:contents/)
+    expect(styles, '窄窗口筛选条占满整行').toMatch(/@media \(max-width:1350px\)[\s\S]*?grid-template-areas:"title views" "filters filters" "stats stats"/)
   })
 
   it('我的货盘页的同类筛选条不受影响', () => {

@@ -42,7 +42,7 @@ describe('采集候选：状态筛选改为「已删除 N」显性入口', () =>
   it('采集候选页与我的货盘页的 filterbar 列宽互不影响', () => {
     expect(app, '采集候选页带区分类').toContain('candidate-pool-page')
     expect(styles, '采集候选页默认三列').toMatch(/\.candidate-pool-page \.candidate-filterbar \{[^}]*grid-template-columns:minmax\(260px,1fr\) 260px 100px/)
-    expect(styles, '有已删除入口时四列').toMatch(/\.candidate-pool-page \.candidate-filterbar\.has-deleted-entry \{[^}]*grid-template-columns:minmax\(260px,1fr\) 260px 150px 100px/)
+    expect(styles, '有已删除入口时四列').toMatch(/\.candidate-pool-page \.candidate-filterbar\.has-deleted-entry \{[^}]*grid-template-columns:minmax\(200px,1fr\) 260px 150px 100px/)
     expect(styles, '已删除入口按钮样式').toMatch(/\.candidate-deleted-entry \{[^}]*height:36px/)
   })
 })
