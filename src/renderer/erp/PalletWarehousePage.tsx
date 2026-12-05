@@ -595,6 +595,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
 
   return <>
     <div className="selection-module-nav warehouse-flow-nav">
+      <button type="button" className="section-home-entry" aria-label={`回到${scope==='mine'?'我的货盘':'货盘仓库'}栏目首页`} title={`回到${scope==='mine'?'我的货盘':'货盘仓库'}栏目首页`} onClick={() => { const first = hubTabsForScope(scope)[0]; setHubTab(first); setBatchMode(false); setCheckedKeys(new Set()); setActiveInboundId(''); setManualPick(null) }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5"/><path d="M6 10.5V20h12v-9.5"/><path d="M10 20v-5.5h4V20"/></svg><span>栏目首页</span></button>
       {hubTabsForScope(scope).map(tab => <button key={tab} className={hubTab === tab ? 'active' : ''} onClick={() => { setHubTab(tab); setBatchMode(false); setCheckedKeys(new Set()); setActiveInboundId(''); setManualPick(null) }}><span>{tab}</span></button>)}
     </div>
     <section className={`candidate-page pallet-catalog-page${catalogPanel.collapsed?' side-collapsed':''}`}>

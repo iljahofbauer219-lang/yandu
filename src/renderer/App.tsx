@@ -6,6 +6,7 @@ import { friendlyEbayError, friendlySupplyError, unwrapIpcError, type FriendlyEr
 import { UpdateStatusPill } from './UpdateStatusPill'
 import { BrowserFullscreenToggle, useBrowserFullscreenBounds, useBrowserSurfaceRegistration, type BrowserSurface } from './BrowserFullscreen'
 import { activeTabIdOf, createKeepAliveRegistry, ebayBrowserLaunchKey } from './pageKeepAlive'
+import { createSectionPageMemory, resolveSectionTarget, sectionOfPage } from './sectionMemory'
 import { addressAfterPush } from './addressDraft'
 import { PageFrame, PagePortal } from './PageFrame'
 import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
@@ -1307,6 +1308,9 @@ export function App() {
     return !nav || !MENU_PERMISSION_TREE.some(node => node.code === nav.perm) || canMenu(nav.perm)
   }
   const [page, setPage] = useState<AppPage>('ie-browser')
+  // 一级栏目界面记忆：切到别的栏目再回来时回到本栏目上次所在界面（货盘采集→采集候选不被清掉）。
+  const sectionMemoryRef = useRef(createSectionPageMemory())
+  useEffect(()=>{ sectionMemoryRef.current.record(page) },[page])
   // 栏目保活：首次进入即常驻挂载，之后切栏目只隐藏不卸载，页面内状态与进行中任务原样保留。
   const keepAliveRef = useRef(createKeepAliveRegistry([page]))
   keepAliveRef.current.visit(page)
@@ -2398,8 +2402,6 @@ export function App() {
 
   const selectionModulePages: AppPage[] = ['warehouse-dashboard','tasks','ozon','sourcing','comparison','eliminated','review','catalog']
   const inSelectionModule = selectionModulePages.includes(page)
-  const artModulePages: AppPage[] = ['image-studio','realshift']
-  const aiHqChildPages: AppPage[] = ['system-admin','finance','ai-support','feishu','amazon-data-source','llm-keys','article-crawler']
   const activeWarehouseProfile=productWarehouses.find(item=>item.code===activeWarehouse)!
   // 进入采集候选自愈：供应仓且跨境方无数据时纠正停留在跨境侧的空态（默认 area=MARKET 残留）
   useEffect(() => {
@@ -2472,9 +2474,8 @@ export function App() {
     </div>
     <aside className="sidebar">
       <nav>
-        {aiModuleNav.filter(item=>!item.hidden).filter(item=>item.page==='ai-hub-warehouse'?pageAllowed(item.page):canMenu(item.perm)).map(item=><NavButton key={item.page} label={item.label} icon={item.icon} active={page===item.page||(item.page==='ai-advisor'&&page==='online-advisor')||(item.page==='ai-planet'&&(page==='compliance-knowledge'||page==='ops-knowledge'||page==='cb-news'))||(item.page==='ai-hq'&&aiHqChildPages.includes(page))||(item.page==='ai-art'&&artModulePages.includes(page))||(item.page==='ai-employee'&&(page==='ai-employee-workspace'||page==='ai-employee-listing'||page==='ai-employee-guardian'))||(item.page==='ai-crossborder'&&page==='ebay')||(item.page==='ai-search-collect'&&page==='ebay-search-collect')} onClick={()=>{
-          if(item.page==='ie-browser'){setPage(item.page);return}
-          setPage(item.page==='ai-advisor'?'online-advisor':item.page)
+        {aiModuleNav.filter(item=>!item.hidden).filter(item=>item.page==='ai-hub-warehouse'?pageAllowed(item.page):canMenu(item.perm)).map(item=><NavButton key={item.page} label={item.label} icon={item.icon} active={sectionOfPage(page)===item.page} onClick={()=>{
+          setPage(resolveSectionTarget(item.page,sectionMemoryRef.current,candidate=>pageAllowed(candidate as AppPage)) as AppPage)
         }} />)}
       </nav>
     </aside>
@@ -2526,7 +2527,7 @@ export function App() {
       {alive('compliance-knowledge')&&<PageFrame show={page==='compliance-knowledge'}>{pageAllowed('compliance-knowledge')&&<ComplianceKnowledgePage/>}</PageFrame>}
       {alive('ops-knowledge')&&<PageFrame show={page==='ops-knowledge'}>{pageAllowed('ops-knowledge')&&<KnowledgeHub onOpenEmployee={()=>setPage('ai-employee')}/>}</PageFrame>}
       {alive('system-admin')&&<PageFrame show={page==='system-admin'}>{pageAllowed('system-admin')&&<SystemAdmin/>}</PageFrame>}
-      {inSelectionModule && <>{page!=='warehouse-dashboard'&&<div className="selection-module-nav warehouse-flow-nav"><button className={page==='tasks'?'active':''} onClick={()=>setPage('tasks')}><span>AI采集</span></button><button className={page==='ozon'?'active':''} onClick={()=>setPage('ozon')}><span>采集候选</span></button><button className={page==='comparison'?'active':''} onClick={()=>setPage('comparison')}><span>优选产品</span>{activeSelectionItems.length>0&&<em>{activeSelectionItems.length}</em>}</button>{activeWarehouse!=='GIGACLOUD'&&<button className={page==='sourcing'?'active':''} onClick={()=>setPage('sourcing')}><span>AI比价</span>{warehouseComparisons.length>0&&<em>{warehouseComparisons.length}</em>}</button>}{page==='eliminated'&&<button className="active" onClick={()=>setPage('eliminated')}><span>淘汰产品</span></button>}<button className={page==='review'?'active':''} onClick={()=>setPage('review')}><span>正式入库</span>{warehouseCount(activeWarehouse)>0&&<em>{warehouseCount(activeWarehouse)}</em>}</button></div>}</>}
+      {inSelectionModule && <>{page!=='warehouse-dashboard'&&<div className="selection-module-nav warehouse-flow-nav"><button type="button" className="section-home-entry" aria-label="回到货盘采集栏目首页" title="回到货盘采集栏目首页" onClick={()=>setPage('ai-collect')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5"/><path d="M6 10.5V20h12v-9.5"/><path d="M10 20v-5.5h4V20"/></svg><span>栏目首页</span></button><button className={page==='tasks'?'active':''} onClick={()=>setPage('tasks')}><span>AI采集</span></button><button className={page==='ozon'?'active':''} onClick={()=>setPage('ozon')}><span>采集候选</span></button><button className={page==='comparison'?'active':''} onClick={()=>setPage('comparison')}><span>优选产品</span>{activeSelectionItems.length>0&&<em>{activeSelectionItems.length}</em>}</button>{activeWarehouse!=='GIGACLOUD'&&<button className={page==='sourcing'?'active':''} onClick={()=>setPage('sourcing')}><span>AI比价</span>{warehouseComparisons.length>0&&<em>{warehouseComparisons.length}</em>}</button>}{page==='eliminated'&&<button className="active" onClick={()=>setPage('eliminated')}><span>淘汰产品</span></button>}<button className={page==='review'?'active':''} onClick={()=>setPage('review')}><span>正式入库</span>{warehouseCount(activeWarehouse)>0&&<em>{warehouseCount(activeWarehouse)}</em>}</button></div>}</>}
       {page==='warehouse-dashboard'&&<section className="warehouse-dashboard">
         <div className="warehouse-dashboard-heading"><div><small>WAREHOUSE OVERVIEW</small><h2>供应仓库总览</h2><p>本页只读取本地业务数据，不连接或登录任何供应平台。</p></div><span>本地数据</span></div>
         <div className="warehouse-dashboard-metrics">

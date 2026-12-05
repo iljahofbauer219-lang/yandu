@@ -1,0 +1,49 @@
+/*
+ * 「栏目首页」入口：顶栏页签行最左的返回键，把当前栏目退回它的一级落地页（重新选操作）。
+ * 绝对定位贴行左缘，不挤动居中的页签组；颜色全走既有品牌变量，浅色/深色/砚石三档随主题走。
+ */
+.selection-module-nav {
+  position: relative;
+}
+
+.selection-module-nav button.section-home-entry {
+  position: absolute;
+  left: 20px;
+  top: 50%;
+  z-index: 1;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
+  color: var(--yd-content-brand-ink);
+  background: var(--yd-content-brand-wash);
+  border: 1px solid var(--yd-content-brand-bright);
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.selection-module-nav button.section-home-entry svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.selection-module-nav button.section-home-entry:hover {
+  color: var(--yd-text);
+  background: var(--yd-content-brand-bright);
+  border-color: var(--yd-content-brand-bright);
+}
+
+.selection-module-nav button.section-home-entry:active {
+  transform: translateY(calc(-50% + 1px));
+}

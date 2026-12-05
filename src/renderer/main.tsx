@@ -18,6 +18,7 @@ import './theme-graphite.css'
 import './ui/migrations.css'
 import './ui/phase4.css'
 import './crawler.css'
+import './section-nav.css'
 
 class RootRenderBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
