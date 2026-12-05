@@ -20,8 +20,33 @@ const candidateHeading = (app: string) => {
 describe('目录库与候选页标题区', () => {
   const app = read('src/renderer/App.tsx')
   const styles = read('src/renderer/styles.css')
-  const catalogHeading = app.match(/<div className="catalog-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
+  const catalogComponent = app.slice(app.indexOf('function ThreeLevelCatalog('), app.indexOf('const catalogSelectionMatches'))
+  const catalogHeading = catalogComponent.match(/<div className=\{alignHeading[^>]*>[\s\S]*?<\/div>/)?.[0] ?? ''
   const warehouseHeading = candidateHeading(app)
+
+  it('目录标题和折叠按钮属于同一对齐行', () => {
+    expect(catalogHeading).toContain('catalog-heading-row')
+    expect(catalogHeading).toContain('<h2>产品目录库</h2>')
+    expect(catalogHeading).toContain('<PanelCollapseButton panel={panel}/>')
+    expect(catalogHeading).toContain('alignHeading&&panel')
+    expect(catalogComponent).toContain('alignHeading = false')
+    expect(catalogComponent).toContain('!alignHeading&&panel')
+    const catalogs = app.match(/<ThreeLevelCatalog\b[^>]*>/g) ?? []
+    expect(catalogs.filter(tag => tag.includes('alignHeading'))).toHaveLength(1)
+    expect(catalogs.find(tag => tag.includes('alignHeading'))).toContain('railLabel="候选目录"')
+  })
+
+  it('供应链候选卡移除状态和类目标签行，保留商品事实与操作', () => {
+    const card = app.slice(app.indexOf('function SupplyCandidateCard('), app.indexOf('function SupplyImageBadges('))
+    expect(card).not.toContain('product-tags')
+    expect(card).not.toContain('exactCatalog')
+    expect(card).toContain('candidate-source-facts')
+    expect(card).toContain('onClick={onPrefer}')
+    expect(card).toContain('onClick={onReread}')
+    expect(card).toContain('onClick={onEliminate}')
+    expect(card).toContain('onClick={onRestore}')
+    expect(card).toContain('onClick={onPurge}')
+  })
 
   it('产品目录库标题区删掉英文小标 PRODUCT CATALOG，主标题保留', () => {
     expect(catalogHeading, '英文小标已删').not.toContain('PRODUCT CATALOG')
