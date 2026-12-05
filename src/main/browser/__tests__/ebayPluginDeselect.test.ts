@@ -18,7 +18,7 @@ describe('eBay 研究页采集插件 · 已入库徽标可取消已选外观', (
   it('toggle 对 collected 不再盲早退，而是切换 dismissed（可取消/恢复）', () => {
     expect(source).toContain('if(collected.has(entry.product.url)){if(dismissed.has(entry.product.url))dismissed.delete(entry.product.url);else dismissed.add(entry.product.url);update(entry);return}')
   })
-  it('update 将 dismissed 折入 isCollected，使取消后不再显 ✓/红底', () => {
-    expect(source).toContain('const isCollected=collected.has(entry.product.url)&&!dismissed.has(entry.product.url)')
+  it('update 通过共享口径把 dismissed 折入已入库态，使取消后不再显已入库外观', () => {
+    expect(source).toContain('collectorEffectiveCollected(collected,dismissed)')
   })
 })

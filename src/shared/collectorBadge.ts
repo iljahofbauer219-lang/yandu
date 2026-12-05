@@ -30,6 +30,17 @@ export interface CollectorBadgeAnchor {
   left: number
 }
 
+export interface CollectorBadgeAnchorOptions {
+  /** 商品图最小可用尺寸（像素），小于该值视为未就绪，标识不出现 */
+  minSize?: number
+  /** 标识自身宽度（像素），用于判断能否完整落在商品图内 */
+  badgeWidth?: number
+  /** inside=贴在商品图右上角内侧；after=紧贴商品图右侧外沿 */
+  place?: 'inside' | 'after'
+  /** after 模式下标识与商品图右侧的间距（像素） */
+  gapAfter?: number
+}
+
 export function collectorBadgeState(
   url: string,
   selected: { has(value: string): boolean },
@@ -38,6 +49,14 @@ export function collectorBadgeState(
   if (collected.has(url)) return 'collected'
   if (selected.has(url)) return 'selected'
   return 'uncollected'
+}
+
+/** 已入库但被用户忽略的商品（eBay 插件可点掉「已入库」标记）不再算已入库 */
+export function collectorEffectiveCollected(
+  collected: { has(value: string): boolean },
+  dismissed: { has(value: string): boolean }
+): { has(value: string): boolean } {
+  return { has: (value: string) => collected.has(value) && !dismissed.has(value) }
 }
 
 export function collectorBadgeView(state: CollectorBadgeState): CollectorBadgeView {
@@ -52,21 +71,51 @@ export function collectorBadgeView(state: CollectorBadgeState): CollectorBadgeVi
 
 export function collectorBadgeAnchor(
   rect: CollectorBadgeRect,
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number },
+  options: CollectorBadgeAnchorOptions = {}
 ): CollectorBadgeAnchor | null {
-  if (!rect || !(rect.width > 40) || !(rect.height > 40)) return null
+  const minSize = options.minSize ?? 40
+  if (!rect || !(rect.width >= minSize) || !(rect.height >= minSize)) return null
   if (rect.bottom <= 0 || rect.top >= viewport.height || rect.right <= 0 || rect.left >= viewport.width) return null
-  return { top: rect.top + 8, left: rect.right - 8 }
+  const badgeWidth = options.badgeWidth ?? 0
+  const gapAfter = options.gapAfter ?? 8
+  const insideRight = rect.right - 8
+  const fitsInside = badgeWidth <= 0 || insideRight - badgeWidth >= rect.left
+  if (options.place === 'after' || !fitsInside) {
+    return { top: rect.top + 8, left: rect.right + gapAfter + badgeWidth }
+  }
+  return { top: rect.top + 8, left: insideRight }
 }
 
-/** 两处注入脚本共用的标识样式：未采集蓝、准备采集红、已入库绿，卡片描边同步区分 */
-export const COLLECTOR_BADGE_CSS = [
-  '#cross-border-collector-overlay{position:fixed!important;z-index:2147483646!important;inset:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important}',
-  '.cross-border-collector-select{position:fixed!important;z-index:2147483647!important;transform:translateX(-100%)!important;padding:6px 9px!important;border:2px solid #fff!important;border-radius:8px!important;color:#fff!important;background:#4f92cf!important;box-shadow:0 4px 14px rgba(30,91,145,.35)!important;font:700 12px/1 sans-serif!important;white-space:nowrap!important;pointer-events:auto!important;cursor:pointer!important}',
-  '.cross-border-collector-select.is-uncollected{background:#4f92cf!important}',
-  '.cross-border-collector-select.is-selected{background:#e5484d!important}',
-  '.cross-border-collector-select.is-collected{background:#2f9e44!important}',
-  '.cross-border-collector-card-active{outline:3px solid #e79500!important;outline-offset:-3px!important;border-radius:12px!important}',
-  '.cross-border-collector-card-collected{outline:3px solid #2f9e44!important;outline-offset:-3px!important;border-radius:12px!important}',
-  '.cross-border-collector-select.cross-border-collector-current{top:auto!important;left:auto!important;right:24px!important;bottom:24px!important;transform:none!important;padding:14px 18px!important}'
-].join('')
+export interface CollectorBadgeCssOptions {
+  overlayId: string
+  selectClass: string
+  cardActiveClass: string
+  cardCollectedClass: string
+  currentClass?: string
+}
+
+/** 三处注入脚本同源生成的标识样式：未采集蓝、准备采集红、已入库绿，卡片描边同步区分 */
+export function collectorBadgeCss(options: CollectorBadgeCssOptions): string {
+  const select = options.selectClass
+  const current = options.currentClass ? `${select}.${options.currentClass}` : ''
+  return [
+    `#${options.overlayId}{position:fixed!important;z-index:2147483646!important;inset:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important}`,
+    `.${select}{position:fixed!important;z-index:2147483647!important;transform:translateX(-100%)!important;padding:6px 9px!important;border:2px solid #fff!important;border-radius:8px!important;color:#fff!important;background:#4f92cf!important;box-shadow:0 4px 14px rgba(30,91,145,.35)!important;font:700 12px/1 sans-serif!important;white-space:nowrap!important;pointer-events:auto!important;cursor:pointer!important}`,
+    `.${select}.is-uncollected{background:#4f92cf!important}`,
+    `.${select}.is-selected{background:#e5484d!important}`,
+    `.${select}.is-collected{background:#2f9e44!important}`,
+    `.${options.cardActiveClass}{outline:3px solid #e79500!important;outline-offset:-3px!important;border-radius:12px!important}`,
+    `.${options.cardCollectedClass}{outline:3px solid #2f9e44!important;outline-offset:-3px!important;border-radius:12px!important}`,
+    current ? `.${current}{top:auto!important;left:auto!important;right:24px!important;bottom:24px!important;transform:none!important;padding:14px 18px!important}` : ''
+  ].filter(Boolean).join('')
+}
+
+/** 名录货盘（大健云仓与各货盘适配器）注入脚本使用的标识样式 */
+export const COLLECTOR_BADGE_CSS = collectorBadgeCss({
+  overlayId: 'cross-border-collector-overlay',
+  selectClass: 'cross-border-collector-select',
+  cardActiveClass: 'cross-border-collector-card-active',
+  cardCollectedClass: 'cross-border-collector-card-collected',
+  currentClass: 'cross-border-collector-current'
+})
