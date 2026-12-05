@@ -70,8 +70,10 @@
 .ai-collect-region-empty { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); }
 
 /* ── 采集工作台「预采集产品」高密度网址行列表 ── */
-/* 左面板加宽（仅 .workspace 采集工作台使用），为网址列留出可读宽度 */
-div.workspace { grid-template-columns: 400px minmax(0, 1fr); }
+/* 左栏与搜索采集「eBay 工作台」同宽同款：列宽取自共享目录变量 --side-panel-w-catalog（220px），
+   不再硬编码固定列宽；窄栏后的密集控件与网址行版式见文件末尾「窄栏适配」段 */
+div.workspace { grid-template-columns: var(--side-panel-w-catalog) minmax(0, 1fr); }
+@media (max-width:900px) { div.workspace { grid-template-columns: 1fr; } }
 .collection-preview-card { margin-top: 13px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--bg-panel, #fff); overflow: hidden; }
 .collection-preview-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 12px 14px; border-bottom: 1px solid var(--border-soft); }
 .collection-preview-title > b { font-size: 13px; color: var(--text-primary); }
@@ -125,3 +127,32 @@ div.workspace { grid-template-columns: 400px minmax(0, 1fr); }
   font-size: 14px; font-weight: 600; letter-spacing: 2px; cursor: pointer;
 }
 .ai-collect-search-btn:hover { filter: brightness(1.06); }
+
+/* ── 采集工作台窄栏适配 ──
+   左栏收到与 eBay 工作台同宽（220px）后：表单控件保持可读、预采集网址行整行换行，
+   不再出现控件溢出或网址被挤成零宽 */
+div.workspace .task-panel { padding: 12px; }
+div.workspace .task-workbench-heading h2 { font-size: 18px; }
+div.workspace .config-card-title { padding: 10px; }
+div.workspace .config-card-body { padding: 2px 10px 10px; }
+div.workspace .collector-entry-guide { padding: 9px; }
+div.workspace .collector-entry-guide dl { gap: 5px; }
+div.workspace .field-row { gap: 6px; }
+div.workspace .field-row > label,
+div.workspace .field-row input { min-width: 0; }
+div.workspace .field-row select { min-width: 0; width: 100%; }
+div.workspace .url-input-row { gap: 5px; }
+div.workspace .url-input-row button { height: 32px; padding: 0 8px; font-size: 11px; }
+div.workspace .task-summary-card.compact { padding: 10px; }
+div.workspace .collection-preview-title { padding: 10px 12px; }
+div.workspace .collection-preview-tools { padding: 8px 12px; }
+div.workspace .collection-preview-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; }
+div.workspace .collection-preview-row .row-check { flex: none; }
+div.workspace .collection-preview-row .row-thumb { flex: none; width: 30px; height: 30px; }
+div.workspace .collection-preview-row .row-actions { flex: none; order: 2; margin-left: auto; }
+div.workspace .collection-preview-row .row-main { order: 3; flex: 1 1 100%; min-width: 0; }
+div.workspace .collection-preview-row .row-line b {
+  display: -webkit-box; white-space: normal; overflow: hidden; text-overflow: clip;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+div.workspace .collection-preview-row .row-meta { display: none; }
