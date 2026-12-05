@@ -607,12 +607,12 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
             return <div className="catalog-group" key={group.name}>
               <button className={treeActiveClass(group.name, '')} title={group.name} onClick={() => {
                 if (manualPick) { setExpanded(group.name); setSelectedSubcategory(''); setManualPath({ category: group.name, subcategory: '', tertiaryCategory: '' }); return }
-                setSelected(group.name); setExpanded(open ? '' : group.name); setSelectedSubcategory(open ? '' : group.children[0] || '')
+                setSelected(group.name); setExpanded(open ? '' : group.name); setSelectedSubcategory('')
               }}>
                 <i>{open ? '⌄' : '›'}</i><span>{group.name}</span><em>{countCategory(group.name)}</em>
               </button>
               {open && <div>
-                {group.children.map(child => <button key={child} className={treeActiveClass(child, group.name)} title={child} onClick={() => {
+                {group.children.map(child => <button key={child} className={treeActiveClass(child, group.name)} title={child} aria-expanded={selectedSubcategory===child} onClick={() => {
                   if (manualPick) {
                     setSelectedSubcategory((catalogTree.tertiary[child] || []).length ? child : '')
                     setManualPath({ category: group.name, subcategory: child, tertiaryCategory: '' })
@@ -620,7 +620,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
                   }
                   setSelected(child); setSelectedSubcategory(child)
                 }}>
-                  <span>{child}</span><em>{countSubcategory(group.name, child)}</em>
+                  <span>{child}</span><em>{countSubcategory(group.name, child)}</em><i className="catalog-sub-chevron" aria-hidden="true">›</i>
                 </button>)}
               </div>}
             </div>
