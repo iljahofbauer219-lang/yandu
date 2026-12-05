@@ -114,9 +114,9 @@ form label{font-size:12px;line-height:17px}
 
 .publishing-page,.supply-warehouse-page{padding:14px;gap:12px}
 .publishing-top{min-height:86px;height:auto;padding:14px 20px}
-.publishing-top>div>small,.warehouse-heading small,.platform-library-heading small,.platform-media-queue>div:first-child>small{font-size:10px}
+.publishing-top>div>small,.platform-library-heading small,.platform-media-queue>div:first-child>small{font-size:10px}
 .publishing-top h2,.warehouse-heading h2,.platform-library-heading h3,.platform-media-queue h3{font-size:21px;line-height:28px}
-.publishing-top p,.warehouse-heading p,.platform-library-heading p,.platform-media-queue p{font-size:12px;line-height:18px}
+.publishing-top p,.platform-library-heading p,.platform-media-queue p{font-size:12px;line-height:18px}
 .publishing-top>span,.publishing-platform-tabs em{font-size:11px}
 .publishing-platform-tabs button{min-height:70px;padding:12px 15px}
 .publishing-platform-tabs b{font-size:14px}

@@ -36,6 +36,6 @@ describe('目录库与候选页标题区', () => {
 
   it('样式层不再保留已删元素的专属规则，共享规则保留', () => {
     expect(styles, 'catalog-heading 的 p 专属规则已清理').not.toContain('.catalog-heading p')
-    expect(styles, '共享的 small 规则保留').toContain('.selection-heading small')
+    expect(styles, '优选产品主标题规则保留').toContain('.selection-heading b')
   })
 })
