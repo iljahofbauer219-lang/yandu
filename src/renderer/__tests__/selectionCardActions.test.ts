@@ -6,6 +6,21 @@ const css = readFileSync('src/renderer/styles.css', 'utf8')
 const workspace = app.slice(app.indexOf('function SelectionWorkspace('), app.indexOf('type GenerationPlan ='))
 
 describe('优选卡片精简与操作按钮', () => {
+  it('标题、待复核数量和搜索合并，删除状态筛选及显示计数', () => {
+    const heading = workspace.slice(workspace.indexOf('<div className="selection-main">'), workspace.indexOf('{visible.length===0?'))
+    expect(heading).toContain('selection-heading-compact')
+    expect(heading).toContain('{warehouseName} · 优选产品')
+    expect(heading).toContain("count('PENDING')")
+    expect(heading).toContain('placeholder="搜索商品标题、ID或平台"')
+    expect(heading).not.toContain('<select')
+    expect(heading).not.toContain('当前显示')
+    expect(workspace).not.toContain('setDecision')
+    expect(workspace).not.toContain("decision === 'ALL'")
+    expect(workspace).toContain("item.decision !== 'APPROVED'")
+    expect(workspace).not.toContain('请切换目录、状态或清除搜索条件。')
+    expect(css).toMatch(/\.selection-workbench \.selection-heading-compact \{[^}]*grid-template-columns:auto auto minmax\(0,1fr\)/)
+  })
+
   it('删除黄框说明和标签，保留参数、来源及三级类目选择器', () => {
     expect(workspace).not.toContain('<p>{item.recommendation||item.reason}</p>')
     expect(workspace).not.toContain('selection-tags')

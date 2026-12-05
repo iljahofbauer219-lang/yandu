@@ -16,7 +16,7 @@ describe('我的货盘 / 优选产品 / 正式入库 标题区', () => {
   const imageStudio = read('src/renderer/image-studio.css')
   const readability = read('src/renderer/ui-readability.css')
   const palletHeading = pallet.match(/<div className="warehouse-page-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
-  const selectionHeading = app.match(/<div className="selection-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
+  const selectionHeading = app.match(/<div className="selection-heading selection-heading-compact">[\s\S]*?<\/div>/)?.[0] ?? ''
   const stockHeading = app.match(/<div className="stock-workspace-heading">[\s\S]*?<\/div>/)?.[0] ?? ''
   const warehouseHeadings = app.match(/<div className="warehouse-heading">[\s\S]*?<\/div>/g) ?? []
 
@@ -28,7 +28,7 @@ describe('我的货盘 / 优选产品 / 正式入库 标题区', () => {
 
   it('优选产品标题区删掉英文小标 AI SELECTION WORKSPACE，主标题保留', () => {
     expect(selectionHeading, '英文小标已删').not.toContain('AI SELECTION WORKSPACE')
-    expect(selectionHeading, '主标题保留').toContain('AI选品')
+    expect(selectionHeading, '主标题保留').toContain('{warehouseName} · 优选产品')
   })
 
   it('优选产品标题区删掉说明行「当前选品决策只影响本仓库」', () => {
