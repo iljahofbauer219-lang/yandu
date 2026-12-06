@@ -640,23 +640,25 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         </div>}
       </aside>}
       <div className="candidate-catalog-main">
+        <div className={hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'}>
         <div className="warehouse-page-heading"><div><div className="pallet-heading-title-row"><b>{hubTab === '入库处理' ? '入库处理 · 待确认队列' : hubTab === '下架产品' ? '下架产品 · 可恢复' : scope === 'mine' ? '我的入选 · 货盘仓库选入' : '全部货源 · 已存放'}</b><em>{hubTab === '入库处理' ? inboundVisible.length : hubTab === '下架产品' ? delistedVisible.length : visible.length}</em></div></div>{hubTab === '入库处理' && <div className="pallet-heading-switch"><div className="candidate-view-switch inbound-status-filter">
           {INBOUND_FILTERS.map(filter => <button key={filter.key} className={inboundFilter === filter.key ? 'active' : ''} onClick={() => setInboundFilter(filter.key)}>
             {filter.label} <em>{inboundItems.filter(item => item.status === filter.key).length}</em>
           </button>)}
         </div></div>}</div>
         <div className="candidate-filterbar">
-          <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索商品标题、商品ID或供应商"/>
+          <input value={query} onChange={event => setQuery(event.target.value)} aria-label="搜索商品标题、商品ID或供应商" placeholder={hubTab === '入库处理' ? '搜索商品、ID' : '搜索商品标题、商品ID或供应商'}/>
           <select value={batchId} onChange={event => setBatchId(event.target.value)}>
             <option value="ALL">全部采集批次</option>
           </select>
-          <select value={status} onChange={event => setStatus(event.target.value)}>
+          {hubTab !== '入库处理' && <select value={status} onChange={event => setStatus(event.target.value)}>
             <option value="ALL">全部状态</option>
             <option value="SELECTED">AI已入选</option>
             <option value="REVIEW">待人工复核</option>
             <option value="DELETED">已删除</option>
-          </select>
+          </select>}
           <button className={batchMode ? 'active candidate-batch-toggle' : 'candidate-batch-toggle'} onClick={() => { setBatchMode(!batchMode); setCheckedKeys(new Set()) }}>{batchMode ? '退出批量' : '批量管理'}</button>
+        </div>
         </div>
         {batchMode && <div className="candidate-batchbar">
           <label><input type="checkbox" checked={visible.length > 0 && visible.every(item => checkedKeys.has(item.id))} onChange={event => setCheckedKeys(event.target.checked ? new Set(visible.map(item => item.id)) : new Set())}/>全选当前结果</label>
@@ -666,12 +668,8 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
             : <button disabled={!checkedKeys.size} onClick={() => removeFromMyPallet(checkedWarehouseIds())}>移除已选</button>}
           {canEdit && scope === 'warehouse' && <button className="danger" disabled={!checkedKeys.size} onClick={() => removeItems([...checkedKeys])}>删除已选</button>}
         </div>}
-        <div className="candidate-zone-summary">
-          {hubTab === '入库处理' ? <>
-            <span>待确认 <b>{inboundItems.filter(item => item.status === 'PENDING').length}</b></span>
-            <span>采集源 <b>{new Set(inboundItems.map(item => item.snapshot.platformCode)).size}</b></span>
-            <span>当前显示 <b>{inboundVisible.length}</b></span>
-          </> : hubTab === '下架产品' ? <>
+        {hubTab !== '入库处理' && <div className="candidate-zone-summary">
+          {hubTab === '下架产品' ? <>
             <span>已下架 <b>{delistedItems.length}</b></span>
             <span>可恢复 <b>{delistedItems.length}</b></span>
             <span>当前显示 <b>{delistedVisible.length}</b></span>
@@ -681,7 +679,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
             <span>采集方式 <b>{items.length ? 1 : 0}</b></span>
             <span>当前显示 <b>{visible.length}</b></span>
           </>}
-        </div>
+        </div>}
         {inboundOk ? <div className="erp-banner erp-banner-ok">{inboundOk}</div> : null}
         {inboundNotice ? <div className="erp-banner erp-banner-error">{inboundNotice}</div> : null}
         {notice ? <div className="erp-banner erp-banner-error"><span>{notice}</span>{noticeRetry ? <button type="button" onClick={() => noticeRetry()}>重试</button> : null}</div> : null}
