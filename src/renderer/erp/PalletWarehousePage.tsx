@@ -113,6 +113,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const [membershipFilter, setMembershipFilter] = useState('ALL')
   const isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'
   const isAllMine = scope === 'mine' && hubTab === '全部产品'
+  const isRegionMine = scope === 'mine' && hubTab === '地区货盘'
   const [sentFilter, setSentFilter] = useState('ALL')
   const sendingIdsRef = useRef(new Set<string>())
   const [sendingIds, setSendingIds] = useState<ReadonlySet<string>>(new Set())
@@ -417,13 +418,16 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const countCategory = (name: string) => items.filter(item => item.category === name).length
   const countSubcategory = (category: string, sub: string) => items.filter(item => item.category === category && item.subcategory === sub).length
 
+  const regionGroups = [...new Set(items.map(entry => entry.region).filter((region): region is string => Boolean(region)))]
+  const activeRegion = selectedRegion && regionGroups.includes(selectedRegion) ? selectedRegion : regionGroups[0] || ''
   const visible = useMemo(() => {
-    if (hubTab !== '全部产品' && hubTab !== '新品速递') return [] as PalletWarehouseItem[]
+    if (hubTab !== '全部产品' && hubTab !== '新品速递' && !(scope === 'mine' && hubTab === '地区货盘')) return [] as PalletWarehouseItem[]
     const base = hubTab === '新品速递'
       ? items.filter(item => Date.now() - Date.parse(item.storedAt) <= 7 * DAY_MS).sort((a, b) => Date.parse(b.storedAt) - Date.parse(a.storedAt))
       : items
     const normalized = query.trim().toLocaleLowerCase()
     return base.filter(item => {
+      if (scope === 'mine' && hubTab === '地区货盘' && item.region !== activeRegion) return false
       if (selected !== 'ALL' && item.category !== selected && item.subcategory !== selected && item.tertiaryCategory !== selected) return false
       if (normalized && !`${item.title} ${item.itemCode}`.toLocaleLowerCase().includes(normalized)) return false
       if (scope === 'warehouse' && hubTab === '全部产品') {
@@ -436,7 +440,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
       }
       return true
     })
-  }, [items, hubTab, selected, query, scope, myPalletIds, membershipFilter, sentFilter, ebaySentIds])
+  }, [items, hubTab, selected, query, scope, myPalletIds, membershipFilter, activeRegion, sentFilter, ebaySentIds])
 
   const delistedVisible = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
@@ -470,8 +474,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
       .catch(reason => failNotice(reason, '删除产品'))
   }
 
-  const regionGroups = [...new Set(items.map(entry => entry.region).filter((region): region is string => Boolean(region)))]
-  const activeRegion = selectedRegion && regionGroups.includes(selectedRegion) ? selectedRegion : regionGroups[0] || ''
+
 
   // 错误横幅：中文全文；加载类失败附重试动作；不直显英文技术串
   const failNotice = (reason: unknown, context: string, retry?: () => void) => {
@@ -660,8 +663,8 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         </div>}
       </aside>}
       <div className="candidate-catalog-main">
-        <div className={isAllWarehouse || isAllMine ? 'pallet-toolbar inbound-toolbar-compact warehouse-toolbar-compact' : hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'}>
-        <div className="warehouse-page-heading"><div><div className="pallet-heading-title-row"><b>{hubTab === '入库处理' ? '入库处理 · 待确认队列' : hubTab === '下架产品' ? '下架产品 · 可恢复' : isAllMine ? '我的货盘 · 入选产品' : scope === 'mine' ? '我的入选 · 货盘仓库选入' : '全部货源 · 已存放'}</b><em>{hubTab === '入库处理' ? inboundVisible.length : hubTab === '下架产品' ? delistedVisible.length : visible.length}</em></div></div>{hubTab === '入库处理' && <div className="pallet-heading-switch"><div className="candidate-view-switch inbound-status-filter">
+        <div className={isAllWarehouse || isAllMine || isRegionMine ? 'pallet-toolbar inbound-toolbar-compact warehouse-toolbar-compact' : hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'}>
+        <div className="warehouse-page-heading"><div><div className="pallet-heading-title-row"><b>{hubTab === '入库处理' ? '入库处理 · 待确认队列' : hubTab === '下架产品' ? '下架产品 · 可恢复' : isRegionMine ? '我的货盘 · 地区货盘' : isAllMine ? '我的货盘 · 入选产品' : scope === 'mine' ? '我的入选 · 货盘仓库选入' : '全部货源 · 已存放'}</b><em>{hubTab === '入库处理' ? inboundVisible.length : hubTab === '下架产品' ? delistedVisible.length : isRegionMine ? items.length : visible.length}</em></div></div>{hubTab === '入库处理' && <div className="pallet-heading-switch"><div className="candidate-view-switch inbound-status-filter">
           {INBOUND_FILTERS.map(filter => <button key={filter.key} className={inboundFilter === filter.key ? 'active' : ''} onClick={() => setInboundFilter(filter.key)}>
             {filter.label} <em>{inboundItems.filter(item => item.status === filter.key).length}</em>
           </button>)}
@@ -669,13 +672,13 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
           {[{ key: 'ALL', label: '全部货源' }, { key: 'ADDED', label: '已加入货盘' }, { key: 'NOT_ADDED', label: '未加入货盘' }].map(filter => <button key={filter.key} className={membershipFilter === filter.key ? 'active' : ''} aria-pressed={membershipFilter === filter.key} onClick={() => { setMembershipFilter(filter.key); setCheckedKeys(new Set()) }}>{filter.label}</button>)}
         </div></div>}{isAllMine && <div className="pallet-heading-switch"><div className="candidate-view-switch sent-status-filter">
           {[{ key: 'ALL', label: '全部产品' }, { key: 'SENT', label: '已抄送产品' }, { key: 'NOT_SENT', label: '未抄送产品' }].map(filter => <button key={filter.key} className={sentFilter === filter.key ? 'active' : ''} aria-pressed={sentFilter === filter.key} onClick={() => { setSentFilter(filter.key); setCheckedKeys(new Set()) }}>{filter.label}</button>)}
-        </div></div>}</div>
+        </div></div>}{isRegionMine && <div className="pallet-heading-switch"><div className="candidate-view-switch region-toolbar-switch">{regionGroups.map(region => <button key={region} className={activeRegion === region ? 'active' : ''} aria-pressed={activeRegion === region} onClick={() => { setSelectedRegion(region); setCheckedKeys(new Set()) }}>{region} <em>{items.filter(entry => entry.region === region).length}</em></button>)}</div></div>}</div>
         <div className="candidate-filterbar">
-          <input value={query} onChange={event => setQuery(event.target.value)} aria-label="搜索商品标题、商品ID或供应商" placeholder={hubTab === '入库处理' || isAllWarehouse || isAllMine ? '搜索商品、ID' : '搜索商品标题、商品ID或供应商'}/>
-          {!isAllWarehouse && !isAllMine && <select value={batchId} onChange={event => setBatchId(event.target.value)}>
+          <input value={query} onChange={event => setQuery(event.target.value)} aria-label="搜索商品标题、商品ID或供应商" placeholder={hubTab === '入库处理' || isAllWarehouse || isAllMine || isRegionMine ? '搜索商品、ID' : '搜索商品标题、商品ID或供应商'}/>
+          {!isAllWarehouse && !isAllMine && !isRegionMine && <select value={batchId} onChange={event => setBatchId(event.target.value)}>
             <option value="ALL">全部采集批次</option>
           </select>}
-          {hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <select value={status} onChange={event => setStatus(event.target.value)}>
+          {hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <select value={status} onChange={event => setStatus(event.target.value)}>
             <option value="ALL">全部状态</option>
             <option value="SELECTED">AI已入选</option>
             <option value="REVIEW">待人工复核</option>
@@ -692,7 +695,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
             : <button disabled={!checkedKeys.size} onClick={() => removeFromMyPallet(checkedWarehouseIds())}>移除已选</button>}
           {canEdit && scope === 'warehouse' && <button className="danger" disabled={!checkedKeys.size} onClick={() => removeItems([...checkedKeys])}>删除已选</button>}
         </div>}
-        {hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <div className="candidate-zone-summary">
+        {hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <div className="candidate-zone-summary">
           {hubTab === '下架产品' ? <>
             <span>已下架 <b>{delistedItems.length}</b></span>
             <span>可恢复 <b>{delistedItems.length}</b></span>
@@ -818,8 +821,8 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
           </div>
         ) : hubTab === '地区货盘' ? (
           regionGroups.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无地区货盘</h2><p>产品确认入库时携带地区货盘（如美国货盘）后，会在此按国家货盘分组展示。</p></div> : <>
-            <div className="candidate-view-switch inbound-status-filter">{regionGroups.map(region => <button key={region} className={activeRegion === region ? 'active' : ''} onClick={() => setSelectedRegion(region)}>{region} <em>{items.filter(entry => entry.region === region).length}</em></button>)}</div>
-            <div className="product-grid">{items.filter(entry => entry.region === activeRegion).map(item => renderStoredCard(item))}</div>
+            {!isRegionMine && <div className="candidate-view-switch inbound-status-filter">{regionGroups.map(region => <button key={region} className={activeRegion === region ? 'active' : ''} onClick={() => setSelectedRegion(region)}>{region} <em>{items.filter(entry => entry.region === region).length}</em></button>)}</div>}
+            <div className="product-grid">{(isRegionMine ? visible : items.filter(entry => entry.region === activeRegion)).map(item => renderStoredCard(item))}</div>
           </>
         ) : !DATA_READY_TABS.includes(hubTab) ? (
           <div className="empty-state"><span>◎</span><h2>{hubTab} · 即将上线</h2><p>该栏目暂未接入数据源，敬请期待；当前可使用「入库处理 / 全部产品 / 新品速递 / 下架产品」。</p></div>

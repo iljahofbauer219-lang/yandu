@@ -7,8 +7,8 @@ describe('入库处理紧凑工具栏', () => {
   const css = readFileSync('src/renderer/styles.css', 'utf8')
   it('仅入库处理合并工具栏并移除多余筛选和统计', () => {
     expect(source).toContain("hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'")
-    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <select value={status}")
-    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <div className=\"candidate-zone-summary\">")
+    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <select value={status}")
+    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <div className=\"candidate-zone-summary\">")
     expect(source).not.toContain('<span>待确认 <b>{inboundItems.filter')
     expect(source).not.toContain('<span>采集源 <b>{new Set(inboundItems.map')
     for (const handler of ['setQuery(event.target.value)', 'setBatchId(event.target.value)', 'setBatchMode(!batchMode)', 'setInboundFilter(filter.key)']) expect(source).toContain(handler)
@@ -42,9 +42,9 @@ describe('全部货源加入状态筛选', () => {
   })
   it('仅总货盘全部产品删除批次统计并提供三状态按钮', () => {
     expect(source).toContain("const isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'")
-    expect(source).toContain('!isAllWarehouse && !isAllMine && <select value={batchId}')
-    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <select value={status}")
-    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <div className=\"candidate-zone-summary\">")
+    expect(source).toContain('!isAllWarehouse && !isAllMine && !isRegionMine && <select value={batchId}')
+    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <select value={status}")
+    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <div className=\"candidate-zone-summary\">")
     for (const text of ['全部货源', '已加入货盘', '未加入货盘']) expect(source).toContain(`label: '${text}'`)
     expect(source).toContain('setMembershipFilter(filter.key)')
     expect(source).toContain('myPalletIds, membershipFilter')
@@ -75,10 +75,32 @@ describe('我的货盘抄送状态筛选', () => {
     expect(source).toContain("const isAllMine = scope === 'mine' && hubTab === '全部产品'")
     expect(source).toContain("isAllMine ? '我的货盘 · 入选产品'")
     expect(source).toContain('isAllWarehouse || isAllMine')
-    expect(source).toContain('!isAllWarehouse && !isAllMine && <select value={batchId}')
+    expect(source).toContain('!isAllWarehouse && !isAllMine && !isRegionMine && <select value={batchId}')
     for (const label of ['全部产品', '已抄送产品', '未抄送产品']) expect(source).toContain(`label: '${label}'`)
     expect(source).toContain('setSentFilter(filter.key)')
     expect(source).toContain('sentFilter, ebaySentIds])')
+  })
+})
+
+describe('我的地区货盘工具栏', () => {
+  const source = readFileSync('src/renderer/erp/PalletWarehousePage.tsx', 'utf8')
+  it('标题总数读取我的货盘而非空的全部产品结果', () => {
+    expect(source).toContain("const isRegionMine = scope === 'mine' && hubTab === '地区货盘'")
+    expect(source).toContain("isRegionMine ? '我的货盘 · 地区货盘'")
+    expect(source).toContain('isRegionMine ? items.length : visible.length')
+    expect(source).toContain('!isAllMine && !isRegionMine && <select value={batchId}')
+    expect(source).toContain('region-toolbar-switch')
+  })
+  it('地区结果与搜索目录联动且批量操作共用结果', () => {
+    const body = source.match(/const visible = useMemo\(\(\) => \{([\s\S]*?)\n  \}, \[/)?.[1]
+    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', 'sentFilter', 'ebaySentIds', 'activeRegion', body!.replace(' as PalletWarehouseItem[]', ''))
+    const items = [{ id: 'a', title: '商品甲', itemCode: 'A', category: '汽车', region: '美国货盘' }, { id: 'b', title: '商品乙', itemCode: 'B', category: '家具', region: '英国货盘' }]
+    const run = (region: string, query = '', category = 'ALL') => filter(items, '地区货盘', category, query, 'mine', 'ALL', new Set(), 'ALL', new Set(), region)
+    expect(run('美国货盘')).toEqual([items[0]])
+    expect(run('英国货盘')).toEqual([items[1]])
+    expect(run('美国货盘', '商品乙')).toEqual([])
+    expect(run('美国货盘', '', '家具')).toEqual([])
+    expect(source).toContain('(isRegionMine ? visible : items.filter(entry => entry.region === activeRegion))')
   })
 })
 
