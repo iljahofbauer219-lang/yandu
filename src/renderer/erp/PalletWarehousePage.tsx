@@ -114,6 +114,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'
   const isAllMine = scope === 'mine' && hubTab === '全部产品'
   const isRegionMine = scope === 'mine' && hubTab === '地区货盘'
+  const isSecondaryMine = scope === 'mine' && (hubTab === '即将到货' || hubTab === '下架产品')
   const [sentFilter, setSentFilter] = useState('ALL')
   const sendingIdsRef = useRef(new Set<string>())
   const [sendingIds, setSendingIds] = useState<ReadonlySet<string>>(new Set())
@@ -616,6 +617,19 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     </article>
   }
 
+  const toolbarSummary = hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <div className="candidate-zone-summary">
+    {hubTab === '下架产品' ? <>
+      <span>已下架 <b>{delistedItems.length}</b></span>
+      <span>可恢复 <b>{delistedItems.length}</b></span>
+      <span>当前显示 <b>{delistedVisible.length}</b></span>
+    </> : <>
+      <span>{scope === 'mine' ? '我的货盘商品' : '货盘商品'} <b>{items.length}</b></span>
+      <span>采集批次 <b>—</b></span>
+      <span>采集方式 <b>{items.length ? 1 : 0}</b></span>
+      <span>当前显示 <b>{visible.length}</b></span>
+    </>}
+  </div>
+
   return <>
     <div className="selection-module-nav warehouse-flow-nav">
       <button type="button" className="section-home-entry" aria-label={`回到${scope==='mine'?'我的货盘':'货盘仓库'}栏目首页`} title={`回到${scope==='mine'?'我的货盘':'货盘仓库'}栏目首页`} onClick={() => { const first = hubTabsForScope(scope)[0]; setHubTab(first); setBatchMode(false); setCheckedKeys(new Set()); setActiveInboundId(''); setManualPick(null) }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5 12 4l8.5 7.5"/><path d="M6 10.5V20h12v-9.5"/><path d="M10 20v-5.5h4V20"/></svg><span>栏目首页</span></button>
@@ -663,7 +677,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         </div>}
       </aside>}
       <div className="candidate-catalog-main">
-        <div className={isAllWarehouse || isAllMine || isRegionMine ? 'pallet-toolbar inbound-toolbar-compact warehouse-toolbar-compact' : hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'}>
+        <div className={isSecondaryMine ? 'pallet-toolbar inbound-toolbar-compact secondary-toolbar-compact' : isAllWarehouse || isAllMine || isRegionMine ? 'pallet-toolbar inbound-toolbar-compact warehouse-toolbar-compact' : hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'}>
         <div className="warehouse-page-heading"><div><div className="pallet-heading-title-row"><b>{hubTab === '入库处理' ? '入库处理 · 待确认队列' : hubTab === '下架产品' ? '下架产品 · 可恢复' : isRegionMine ? '我的货盘 · 地区货盘' : isAllMine ? '我的货盘 · 入选产品' : scope === 'mine' ? '我的入选 · 货盘仓库选入' : '全部货源 · 已存放'}</b><em>{hubTab === '入库处理' ? inboundVisible.length : hubTab === '下架产品' ? delistedVisible.length : isRegionMine ? items.length : visible.length}</em></div></div>{hubTab === '入库处理' && <div className="pallet-heading-switch"><div className="candidate-view-switch inbound-status-filter">
           {INBOUND_FILTERS.map(filter => <button key={filter.key} className={inboundFilter === filter.key ? 'active' : ''} onClick={() => setInboundFilter(filter.key)}>
             {filter.label} <em>{inboundItems.filter(item => item.status === filter.key).length}</em>
@@ -674,7 +688,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
           {[{ key: 'ALL', label: '全部产品' }, { key: 'SENT', label: '已抄送产品' }, { key: 'NOT_SENT', label: '未抄送产品' }].map(filter => <button key={filter.key} className={sentFilter === filter.key ? 'active' : ''} aria-pressed={sentFilter === filter.key} onClick={() => { setSentFilter(filter.key); setCheckedKeys(new Set()) }}>{filter.label}</button>)}
         </div></div>}{isRegionMine && <div className="pallet-heading-switch"><div className="candidate-view-switch region-toolbar-switch">{regionGroups.map(region => <button key={region} className={activeRegion === region ? 'active' : ''} aria-pressed={activeRegion === region} onClick={() => { setSelectedRegion(region); setCheckedKeys(new Set()) }}>{region} <em>{items.filter(entry => entry.region === region).length}</em></button>)}</div></div>}</div>
         <div className="candidate-filterbar">
-          <input value={query} onChange={event => setQuery(event.target.value)} aria-label="搜索商品标题、商品ID或供应商" placeholder={hubTab === '入库处理' || isAllWarehouse || isAllMine || isRegionMine ? '搜索商品、ID' : '搜索商品标题、商品ID或供应商'}/>
+          <input value={query} onChange={event => setQuery(event.target.value)} aria-label="搜索商品标题、商品ID或供应商" placeholder={hubTab === '入库处理' || isAllWarehouse || isAllMine || isRegionMine || isSecondaryMine ? '搜索商品、ID' : '搜索商品标题、商品ID或供应商'}/>
           {!isAllWarehouse && !isAllMine && !isRegionMine && <select value={batchId} onChange={event => setBatchId(event.target.value)}>
             <option value="ALL">全部采集批次</option>
           </select>}
@@ -686,6 +700,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
           </select>}
           <button className={batchMode ? 'active candidate-batch-toggle' : 'candidate-batch-toggle'} onClick={() => { setBatchMode(!batchMode); setCheckedKeys(new Set()) }}>{batchMode ? '退出批量' : '批量管理'}</button>
         </div>
+        {isSecondaryMine && toolbarSummary}
         </div>
         {batchMode && <div className="candidate-batchbar">
           <label><input type="checkbox" checked={visible.length > 0 && visible.every(item => checkedKeys.has(item.id))} onChange={event => setCheckedKeys(event.target.checked ? new Set(visible.map(item => item.id)) : new Set())}/>全选当前结果</label>
@@ -695,18 +710,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
             : <button disabled={!checkedKeys.size} onClick={() => removeFromMyPallet(checkedWarehouseIds())}>移除已选</button>}
           {canEdit && scope === 'warehouse' && <button className="danger" disabled={!checkedKeys.size} onClick={() => removeItems([...checkedKeys])}>删除已选</button>}
         </div>}
-        {hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <div className="candidate-zone-summary">
-          {hubTab === '下架产品' ? <>
-            <span>已下架 <b>{delistedItems.length}</b></span>
-            <span>可恢复 <b>{delistedItems.length}</b></span>
-            <span>当前显示 <b>{delistedVisible.length}</b></span>
-          </> : <>
-            <span>{scope === 'mine' ? '我的货盘商品' : '货盘商品'} <b>{items.length}</b></span>
-            <span>采集批次 <b>—</b></span>
-            <span>采集方式 <b>{items.length ? 1 : 0}</b></span>
-            <span>当前显示 <b>{visible.length}</b></span>
-          </>}
-        </div>}
+        {!isSecondaryMine && toolbarSummary}
         {inboundOk ? <div className="erp-banner erp-banner-ok">{inboundOk}</div> : null}
         {inboundNotice ? <div className="erp-banner erp-banner-error">{inboundNotice}</div> : null}
         {notice ? <div className="erp-banner erp-banner-error"><span>{notice}</span>{noticeRetry ? <button type="button" onClick={() => noticeRetry()}>重试</button> : null}</div> : null}

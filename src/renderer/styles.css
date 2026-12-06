@@ -108,6 +108,15 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .pallet-catalog-page .warehouse-toolbar-compact { grid-template-columns:auto clamp(140px,calc(100vw - 1000px),260px) 70px minmax(0,1fr); }
 .warehouse-toolbar-compact .candidate-filterbar>button { grid-column:3; }
 .warehouse-toolbar-compact .pallet-heading-switch { grid-column:4; }
+.pallet-catalog-page .secondary-toolbar-compact { grid-template-columns:auto minmax(80px,260px) 90px 72px 64px auto; gap:3px; padding:var(--yd-space-2); }
+.secondary-toolbar-compact .candidate-filterbar>select:nth-of-type(2) { grid-column:4; }
+.secondary-toolbar-compact .candidate-filterbar>button { grid-column:5; }
+.secondary-toolbar-compact .pallet-heading-title-row { font-size:13px; }
+.secondary-toolbar-compact .pallet-heading-title-row b { font-size:inherit; }
+.secondary-toolbar-compact .candidate-filterbar>input,.secondary-toolbar-compact .candidate-filterbar>select,.secondary-toolbar-compact .candidate-filterbar>button { padding:0 4px; }
+.secondary-toolbar-compact .candidate-zone-summary { grid-column:6; grid-row:1; display:flex; flex-wrap:nowrap; align-items:center; gap:4px; margin:0; padding:0; border:0; }
+.secondary-toolbar-compact .candidate-zone-summary>span { display:flex; flex-direction:column; justify-content:center; align-items:center; gap:2px; height:38px; padding:0 4px; white-space:nowrap; font-size:10px; border-radius:var(--yd-radius-control); }
+.secondary-toolbar-compact .candidate-zone-summary>span b { font-size:11px; }
 .build-stamp { align-self:center; margin-right:8px; color:var(--yd-text-secondary); font-size:11px; font-variant-numeric:tabular-nums; }
 .ip-chip { align-self:center; margin-right:8px; max-width:210px; padding:4px 8px; color:var(--yd-text-secondary); font-size:11px; font-variant-numeric:tabular-nums; border:1px solid var(--border-soft); border-radius:var(--yd-radius-control); background:transparent; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .ip-chip:hover:not(:disabled) { color:var(--yd-content-brand-ink); background:#edf9f8; }

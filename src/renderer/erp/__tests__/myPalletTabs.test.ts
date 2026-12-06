@@ -8,7 +8,7 @@ describe('入库处理紧凑工具栏', () => {
   it('仅入库处理合并工具栏并移除多余筛选和统计', () => {
     expect(source).toContain("hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'")
     expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <select value={status}")
-    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <div className=\"candidate-zone-summary\">")
+    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && !isRegionMine && <div className=\"candidate-zone-summary\">")
     expect(source).not.toContain('<span>待确认 <b>{inboundItems.filter')
     expect(source).not.toContain('<span>采集源 <b>{new Set(inboundItems.map')
     for (const handler of ['setQuery(event.target.value)', 'setBatchId(event.target.value)', 'setBatchMode(!batchMode)', 'setInboundFilter(filter.key)']) expect(source).toContain(handler)
@@ -101,6 +101,24 @@ describe('我的地区货盘工具栏', () => {
     expect(run('美国货盘', '商品乙')).toEqual([])
     expect(run('美国货盘', '', '家具')).toEqual([])
     expect(source).toContain('(isRegionMine ? visible : items.filter(entry => entry.region === activeRegion))')
+  })
+})
+
+describe('我的货盘其他页签单行工具栏', () => {
+  const source = readFileSync('src/renderer/erp/PalletWarehousePage.tsx', 'utf8')
+  const css = readFileSync('src/renderer/styles.css', 'utf8')
+  it('仅即将到货和下架产品启用，保留原有筛选统计与批量管理', () => {
+    expect(source).toContain("const isSecondaryMine = scope === 'mine' && (hubTab === '即将到货' || hubTab === '下架产品')")
+    expect(source).toContain("isSecondaryMine ? 'pallet-toolbar inbound-toolbar-compact secondary-toolbar-compact'")
+    expect(source).toContain('{isSecondaryMine && toolbarSummary}')
+    expect(source).toContain('{!isSecondaryMine && toolbarSummary}')
+    for (const text of ['全部采集批次', '全部状态', '已下架', '可恢复', '当前显示', '采集方式']) expect(source).toContain(text)
+    expect(source).toContain('setBatchMode(!batchMode)')
+  })
+  it('六列单行排列，统计紧凑展示而不删除', () => {
+    expect(css).toContain('.pallet-catalog-page .secondary-toolbar-compact')
+    expect(css).toContain('.secondary-toolbar-compact .candidate-filterbar>select:nth-of-type(2)')
+    expect(css).toMatch(/\.secondary-toolbar-compact \.candidate-zone-summary\s*\{[^}]*grid-column:6;[^}]*grid-row:1;/)
   })
 })
 
