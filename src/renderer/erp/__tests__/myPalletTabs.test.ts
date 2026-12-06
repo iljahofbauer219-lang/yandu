@@ -7,8 +7,8 @@ describe('入库处理紧凑工具栏', () => {
   const css = readFileSync('src/renderer/styles.css', 'utf8')
   it('仅入库处理合并工具栏并移除多余筛选和统计', () => {
     expect(source).toContain("hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'")
-    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && <select value={status}")
-    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && <div className=\"candidate-zone-summary\">")
+    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <select value={status}")
+    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <div className=\"candidate-zone-summary\">")
     expect(source).not.toContain('<span>待确认 <b>{inboundItems.filter')
     expect(source).not.toContain('<span>采集源 <b>{new Set(inboundItems.map')
     for (const handler of ['setQuery(event.target.value)', 'setBatchId(event.target.value)', 'setBatchMode(!batchMode)', 'setInboundFilter(filter.key)']) expect(source).toContain(handler)
@@ -25,7 +25,7 @@ describe('全部货源加入状态筛选', () => {
   it('全部产品按真实加入关系筛选，并与搜索和目录联动', () => {
     const body = source.match(/const visible = useMemo\(\(\) => \{([\s\S]*?)\n  \}, \[/)?.[1]
     expect(body).toBeTruthy()
-    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', body!.replace(' as PalletWarehouseItem[]', ''))
+    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', 'sentFilter', 'ebaySentIds', body!.replace(' as PalletWarehouseItem[]', ''))
     const items = [{ id: 'a', warehouseProductId: 'wp-a', title: '商品甲', itemCode: 'A', category: '家具' }, { id: 'b', warehouseProductId: 'wp-b', title: '商品乙', itemCode: 'B', category: '汽车' }]
     const ids = new Set(['wp-a'])
     const run = (mode: string, query = '', selected = 'ALL', scope = 'warehouse') => filter(items, '全部产品', selected, query, scope, mode, ids).map((i: { id: string }) => i.id)
@@ -42,12 +42,43 @@ describe('全部货源加入状态筛选', () => {
   })
   it('仅总货盘全部产品删除批次统计并提供三状态按钮', () => {
     expect(source).toContain("const isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'")
-    expect(source).toContain('!isAllWarehouse && <select value={batchId}')
-    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && <select value={status}")
-    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && <div className=\"candidate-zone-summary\">")
+    expect(source).toContain('!isAllWarehouse && !isAllMine && <select value={batchId}')
+    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <select value={status}")
+    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && !isAllMine && <div className=\"candidate-zone-summary\">")
     for (const text of ['全部货源', '已加入货盘', '未加入货盘']) expect(source).toContain(`label: '${text}'`)
     expect(source).toContain('setMembershipFilter(filter.key)')
     expect(source).toContain('myPalletIds, membershipFilter')
+  })
+})
+
+describe('我的货盘抄送状态筛选', () => {
+  const source = readFileSync('src/renderer/erp/PalletWarehousePage.tsx', 'utf8')
+  it('按送入eBay真实记录筛选，支持搜索目录及状态更新', () => {
+    const body = source.match(/const visible = useMemo\(\(\) => \{([\s\S]*?)\n  \}, \[/)?.[1]
+    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', 'sentFilter', 'ebaySentIds', body!.replace(' as PalletWarehouseItem[]', ''))
+    const items = [{ id: 'a', warehouseProductId: 'wp-a', title: '商品甲', itemCode: 'A', category: '家具' }, { id: 'b', warehouseProductId: 'wp-b', title: '商品乙', itemCode: 'B', category: '汽车' }]
+    const ids = new Set(['wp-a'])
+    const run = (mode: string, query = '', selected = 'ALL', scope = 'mine', sentIds: Set<string> | undefined = ids) => filter(items, '全部产品', selected, query, scope, 'ALL', new Set(), mode, sentIds).map((item: { id: string }) => item.id)
+    expect(run('ALL')).toEqual(['a', 'b'])
+    expect(run('SENT')).toEqual(['a'])
+    expect(run('NOT_SENT')).toEqual(['b'])
+    expect(run('SENT', '商品乙')).toEqual([])
+    expect(run('SENT', '', '汽车')).toEqual([])
+    ids.add('wp-b')
+    expect(run('NOT_SENT')).toEqual([])
+    ids.clear()
+    expect(run('SENT')).toEqual([])
+    expect(run('SENT', '', 'ALL', 'warehouse')).toEqual(['a', 'b'])
+    expect(filter(items, '全部产品', 'ALL', '', 'mine', 'ALL', new Set(), 'NOT_SENT', undefined)).toEqual(items)
+  })
+  it('仅我的货盘全部产品使用紧凑工具栏和抄送按钮', () => {
+    expect(source).toContain("const isAllMine = scope === 'mine' && hubTab === '全部产品'")
+    expect(source).toContain("isAllMine ? '我的货盘 · 入选产品'")
+    expect(source).toContain('isAllWarehouse || isAllMine')
+    expect(source).toContain('!isAllWarehouse && !isAllMine && <select value={batchId}')
+    for (const label of ['全部产品', '已抄送产品', '未抄送产品']) expect(source).toContain(`label: '${label}'`)
+    expect(source).toContain('setSentFilter(filter.key)')
+    expect(source).toContain('sentFilter, ebaySentIds])')
   })
 })
 
