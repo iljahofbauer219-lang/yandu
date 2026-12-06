@@ -296,6 +296,7 @@ form label{font-size:12px;line-height:17px}
 .ebay-title-workbench .ebay-market-actions{grid-column:3;grid-row:1}
 .ebay-title-workbench .ebay-market-controls .ebay-market-channel{grid-column:1/-1;grid-row:2;min-height:24px;font-size:12px}
 .ebay-title-workbench .ebay-market-controls .ebay-market-channel input{width:16px;height:16px}
+.ebay-title-workbench .ebay-market-term-translation{display:block;margin-top:2px;font-size:11px;line-height:1.5;color:var(--yd-text-secondary);font-style:normal;overflow-wrap:anywhere}
 .ebay-title-workbench .ebay-market-latest{gap:var(--yd-space-2);min-width:0}
 .ebay-title-workbench .ebay-market-latest>header{padding:var(--yd-space-2) 0;border:0;border-radius:0;background:transparent}
 .ebay-title-workbench .ebay-market-latest>header>div{min-width:0;gap:4px}
@@ -316,9 +317,14 @@ form label{font-size:12px;line-height:17px}
 .ebay-title-workbench .ebay-market-latest-terms>b{font-size:13px;line-height:1.5;margin-bottom:var(--yd-space-2)}
 .ebay-title-workbench .ebay-market-latest-terms>div{gap:var(--yd-space-2)}
 .ebay-title-workbench .ebay-market-latest-terms span{font-size:12px;line-height:1.5;padding:4px 8px;overflow-wrap:anywhere;max-width:100%}
+.ebay-title-workbench .ebay-market-latest-terms .ebay-market-term-tag{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px}
+.ebay-title-workbench .ebay-market-term-tag b{font-weight:600;color:var(--yd-text-primary)}
+.ebay-title-workbench .ebay-market-term-tag i{font-size:11px;color:var(--yd-text-secondary);font-style:normal}
+.ebay-title-workbench .ebay-market-term-tag em{margin-left:auto;font-size:11px;color:var(--yd-text-secondary);font-style:normal;white-space:nowrap}
 .ebay-title-workbench .ebay-market-latest-terms small{font-size:12px;line-height:1.5}
 .ebay-title-workbench .ebay-market-keyword-review article{gap:var(--yd-space-2);flex-wrap:wrap}
 .ebay-title-workbench .ebay-market-keyword-review article>div{min-width:0;overflow-wrap:anywhere}
+.ebay-title-workbench .ebay-market-keyword-review article b{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
 .ebay-title-workbench .ebay-market-term-actions{display:flex;gap:var(--yd-space-2);flex:none}
 .ebay-title-workbench .ebay-market-term-actions button{font-size:12px}
 
