@@ -110,6 +110,8 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const [query, setQuery] = useState('')
   const [batchId, setBatchId] = useState('ALL')
   const [status, setStatus] = useState('ALL')
+  const [membershipFilter, setMembershipFilter] = useState('ALL')
+  const isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'
   const [batchMode, setBatchMode] = useState(false)
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(new Set())
   const [items, setItems] = useState<PalletWarehouseItem[]>([])
@@ -420,9 +422,13 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     return base.filter(item => {
       if (selected !== 'ALL' && item.category !== selected && item.subcategory !== selected && item.tertiaryCategory !== selected) return false
       if (normalized && !`${item.title} ${item.itemCode}`.toLocaleLowerCase().includes(normalized)) return false
+      if (scope === 'warehouse' && hubTab === '全部产品') {
+        if (membershipFilter === 'ADDED' && !myPalletIds.has(item.warehouseProductId)) return false
+        if (membershipFilter === 'NOT_ADDED' && myPalletIds.has(item.warehouseProductId)) return false
+      }
       return true
     })
-  }, [items, hubTab, selected, query])
+  }, [items, hubTab, selected, query, scope, myPalletIds, membershipFilter])
 
   const delistedVisible = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
@@ -640,18 +646,20 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         </div>}
       </aside>}
       <div className="candidate-catalog-main">
-        <div className={hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'}>
+        <div className={isAllWarehouse ? 'pallet-toolbar inbound-toolbar-compact warehouse-toolbar-compact' : hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'}>
         <div className="warehouse-page-heading"><div><div className="pallet-heading-title-row"><b>{hubTab === '入库处理' ? '入库处理 · 待确认队列' : hubTab === '下架产品' ? '下架产品 · 可恢复' : scope === 'mine' ? '我的入选 · 货盘仓库选入' : '全部货源 · 已存放'}</b><em>{hubTab === '入库处理' ? inboundVisible.length : hubTab === '下架产品' ? delistedVisible.length : visible.length}</em></div></div>{hubTab === '入库处理' && <div className="pallet-heading-switch"><div className="candidate-view-switch inbound-status-filter">
           {INBOUND_FILTERS.map(filter => <button key={filter.key} className={inboundFilter === filter.key ? 'active' : ''} onClick={() => setInboundFilter(filter.key)}>
             {filter.label} <em>{inboundItems.filter(item => item.status === filter.key).length}</em>
           </button>)}
+        </div></div>}{isAllWarehouse && <div className="pallet-heading-switch"><div className="candidate-view-switch membership-status-filter">
+          {[{ key: 'ALL', label: '全部货源' }, { key: 'ADDED', label: '已加入货盘' }, { key: 'NOT_ADDED', label: '未加入货盘' }].map(filter => <button key={filter.key} className={membershipFilter === filter.key ? 'active' : ''} aria-pressed={membershipFilter === filter.key} onClick={() => { setMembershipFilter(filter.key); setCheckedKeys(new Set()) }}>{filter.label}</button>)}
         </div></div>}</div>
         <div className="candidate-filterbar">
-          <input value={query} onChange={event => setQuery(event.target.value)} aria-label="搜索商品标题、商品ID或供应商" placeholder={hubTab === '入库处理' ? '搜索商品、ID' : '搜索商品标题、商品ID或供应商'}/>
-          <select value={batchId} onChange={event => setBatchId(event.target.value)}>
+          <input value={query} onChange={event => setQuery(event.target.value)} aria-label="搜索商品标题、商品ID或供应商" placeholder={hubTab === '入库处理' || isAllWarehouse ? '搜索商品、ID' : '搜索商品标题、商品ID或供应商'}/>
+          {!isAllWarehouse && <select value={batchId} onChange={event => setBatchId(event.target.value)}>
             <option value="ALL">全部采集批次</option>
-          </select>
-          {hubTab !== '入库处理' && <select value={status} onChange={event => setStatus(event.target.value)}>
+          </select>}
+          {hubTab !== '入库处理' && !isAllWarehouse && <select value={status} onChange={event => setStatus(event.target.value)}>
             <option value="ALL">全部状态</option>
             <option value="SELECTED">AI已入选</option>
             <option value="REVIEW">待人工复核</option>
@@ -668,7 +676,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
             : <button disabled={!checkedKeys.size} onClick={() => removeFromMyPallet(checkedWarehouseIds())}>移除已选</button>}
           {canEdit && scope === 'warehouse' && <button className="danger" disabled={!checkedKeys.size} onClick={() => removeItems([...checkedKeys])}>删除已选</button>}
         </div>}
-        {hubTab !== '入库处理' && <div className="candidate-zone-summary">
+        {hubTab !== '入库处理' && !isAllWarehouse && <div className="candidate-zone-summary">
           {hubTab === '下架产品' ? <>
             <span>已下架 <b>{delistedItems.length}</b></span>
             <span>可恢复 <b>{delistedItems.length}</b></span>

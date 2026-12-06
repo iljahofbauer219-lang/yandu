@@ -105,6 +105,9 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .inbound-toolbar-compact .candidate-view-switch button.active { color:var(--yd-on-brand); background:var(--yd-brand); border-color:var(--yd-brand); }
 .inbound-toolbar-compact .candidate-view-switch button:hover:not(.active) { color:var(--yd-text); background:var(--yd-surface); border-color:var(--yd-border-strong); }
 .inbound-toolbar-compact .candidate-view-switch button:focus-visible { outline:2px solid var(--yd-brand); outline-offset:2px; box-shadow:var(--yd-focus-ring); }
+.pallet-catalog-page .warehouse-toolbar-compact { grid-template-columns:auto clamp(140px,calc(100vw - 1000px),260px) 70px minmax(0,1fr); }
+.warehouse-toolbar-compact .candidate-filterbar>button { grid-column:3; }
+.warehouse-toolbar-compact .pallet-heading-switch { grid-column:4; }
 .build-stamp { align-self:center; margin-right:8px; color:var(--yd-text-secondary); font-size:11px; font-variant-numeric:tabular-nums; }
 .ip-chip { align-self:center; margin-right:8px; max-width:210px; padding:4px 8px; color:var(--yd-text-secondary); font-size:11px; font-variant-numeric:tabular-nums; border:1px solid var(--border-soft); border-radius:var(--yd-radius-control); background:transparent; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .ip-chip:hover:not(:disabled) { color:var(--yd-content-brand-ink); background:#edf9f8; }

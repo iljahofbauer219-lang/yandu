@@ -7,8 +7,8 @@ describe('入库处理紧凑工具栏', () => {
   const css = readFileSync('src/renderer/styles.css', 'utf8')
   it('仅入库处理合并工具栏并移除多余筛选和统计', () => {
     expect(source).toContain("hubTab === '入库处理' ? 'pallet-toolbar inbound-toolbar-compact' : 'pallet-toolbar'")
-    expect(source).toContain("{hubTab !== '入库处理' && <select value={status}")
-    expect(source).toContain("{hubTab !== '入库处理' && <div className=\"candidate-zone-summary\">")
+    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && <select value={status}")
+    expect(source).toContain("{hubTab !== '入库处理' && !isAllWarehouse && <div className=\"candidate-zone-summary\">")
     expect(source).not.toContain('<span>待确认 <b>{inboundItems.filter')
     expect(source).not.toContain('<span>采集源 <b>{new Set(inboundItems.map')
     for (const handler of ['setQuery(event.target.value)', 'setBatchId(event.target.value)', 'setBatchMode(!batchMode)', 'setInboundFilter(filter.key)']) expect(source).toContain(handler)
@@ -17,6 +17,37 @@ describe('入库处理紧凑工具栏', () => {
     expect(css).toContain('.pallet-catalog-page .inbound-toolbar-compact')
     expect(css).toMatch(/\.inbound-toolbar-compact \.candidate-view-switch\s*\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
     for (const state of ['button.active', 'button:hover:not(.active)', 'button:focus-visible']) expect(css).toContain(`.inbound-toolbar-compact .candidate-view-switch ${state}`)
+  })
+})
+
+describe('全部货源加入状态筛选', () => {
+  const source = readFileSync('src/renderer/erp/PalletWarehousePage.tsx', 'utf8')
+  it('全部产品按真实加入关系筛选，并与搜索和目录联动', () => {
+    const body = source.match(/const visible = useMemo\(\(\) => \{([\s\S]*?)\n  \}, \[/)?.[1]
+    expect(body).toBeTruthy()
+    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', body!.replace(' as PalletWarehouseItem[]', ''))
+    const items = [{ id: 'a', warehouseProductId: 'wp-a', title: '商品甲', itemCode: 'A', category: '家具' }, { id: 'b', warehouseProductId: 'wp-b', title: '商品乙', itemCode: 'B', category: '汽车' }]
+    const ids = new Set(['wp-a'])
+    const run = (mode: string, query = '', selected = 'ALL', scope = 'warehouse') => filter(items, '全部产品', selected, query, scope, mode, ids).map((i: { id: string }) => i.id)
+    expect(run('ALL')).toEqual(['a', 'b'])
+    expect(run('ADDED')).toEqual(['a'])
+    expect(run('NOT_ADDED')).toEqual(['b'])
+    expect(run('ADDED', '商品乙')).toEqual([])
+    expect(run('ADDED', '', '汽车')).toEqual([])
+    ids.add('wp-b')
+    expect(run('NOT_ADDED')).toEqual([])
+    ids.delete('wp-a')
+    expect(run('ADDED')).toEqual(['b'])
+    expect(run('ADDED', '', 'ALL', 'mine')).toEqual(['a', 'b'])
+  })
+  it('仅总货盘全部产品删除批次统计并提供三状态按钮', () => {
+    expect(source).toContain("const isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'")
+    expect(source).toContain('!isAllWarehouse && <select value={batchId}')
+    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && <select value={status}")
+    expect(source).toContain("hubTab !== '入库处理' && !isAllWarehouse && <div className=\"candidate-zone-summary\">")
+    for (const text of ['全部货源', '已加入货盘', '未加入货盘']) expect(source).toContain(`label: '${text}'`)
+    expect(source).toContain('setMembershipFilter(filter.key)')
+    expect(source).toContain('myPalletIds, membershipFilter')
   })
 })
 
