@@ -930,19 +930,14 @@ async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductI
   const marketplaceId = store.marketplaceId || 'EBAY_US'
   const capturedAt = new Date().toISOString()
   const { listing, details } = palletItemToEbayLocalInput(item, store.id, marketplaceId, capturedAt)
-  const description = database.candidateDescription(item.sourceUrl)
-  if (description) details.descriptionText = description
-  const match = await classifyAgainstStoreTree({ title: item.title, sourceCategory: item.category || '', description, tree: database.getEbayCategoryWorkspace(store.id).categories, subcategory: item.subcategory || '', tertiaryCategory: item.tertiaryCategory || '' })
-  if (match.categoryId) {
-    listing.categoryId = match.categoryId
-    listing.categoryName = match.categoryName
-  } else {
-    listing.categoryId = ''
-    listing.categoryName = '未分类'
-  }
   const existing = database.getEbayLocalProducts(store.id).find(row => row.listingId === listing.listingId)
   if (existing) return existing
+  const description = database.candidateDescription(item.sourceUrl)
+  if (description) details.descriptionText = description
   const media: EbayLocalProductMedia[] = []
+  const [match] = await Promise.all([
+    classifyAgainstStoreTree({ title: item.title, sourceCategory: item.category || '', description, tree: database.getEbayCategoryWorkspace(store.id).categories, subcategory: item.subcategory || '', tertiaryCategory: item.tertiaryCategory || '' }),
+    (async () => {
   if (listing.imageUrl) {
     const directory = path.join(app.getPath('userData'), 'ebay-local-products', safeLocalSegment(store.id), safeLocalSegment(listing.listingId), capturedAt.replace(/[:.]/g, '-'))
     fs.mkdirSync(directory, { recursive: true })
@@ -963,6 +958,15 @@ async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductI
     } catch {
       media.push({ id, mediaType: 'IMAGE', sortOrder: 0, remoteUrl: listing.imageUrl, localPath: '', mimeType: '', width: 0, height: 0, fileSize: 0, sha256: '', downloadStatus: 'FAILED' })
     }
+  }
+    })()
+  ])
+  if (match.categoryId) {
+    listing.categoryId = match.categoryId
+    listing.categoryName = match.categoryName
+  } else {
+    listing.categoryId = ''
+    listing.categoryName = '未分类'
   }
   return database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({ listing, details, media, capturedAt }))
 }

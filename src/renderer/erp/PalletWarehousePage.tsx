@@ -114,6 +114,8 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'
   const isAllMine = scope === 'mine' && hubTab === '全部产品'
   const [sentFilter, setSentFilter] = useState('ALL')
+  const sendingIdsRef = useRef(new Set<string>())
+  const [sendingIds, setSendingIds] = useState<ReadonlySet<string>>(new Set())
   const [batchMode, setBatchMode] = useState(false)
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(new Set())
   const [items, setItems] = useState<PalletWarehouseItem[]>([])
@@ -482,13 +484,18 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     setInboundNotice(describeDesktopError(reason, context))
   }
   const sendToEbay = async (warehouseProductId: string) => {
-    if (!onSendToEbay) return
+    if (!onSendToEbay || sendingIdsRef.current.has(warehouseProductId)) return
+    sendingIdsRef.current.add(warehouseProductId)
+    setSendingIds(new Set(sendingIdsRef.current))
     setNotice('')
     setNoticeRetry(null)
     try {
       await onSendToEbay(warehouseProductId)
     } catch (reason) {
       failNotice(reason, '送入eBay工作台失败', () => void sendToEbay(warehouseProductId))
+    } finally {
+      sendingIdsRef.current.delete(warehouseProductId)
+      setSendingIds(new Set(sendingIdsRef.current))
     }
   }
   const retryLoad = () => {
@@ -558,6 +565,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     const downloadId = item.warehouseProductId && warehouseDownloads[item.warehouseProductId]?.status === 'DOWNLOADED' ? item.warehouseProductId : ''
     const openStoredDownload = () => { if (!downloadId) return; void window.desktop.warehouses.openDownload(downloadId).catch(reason => failInbound(reason, '打开下载图文页')) }
     const sentToEbay = Boolean(ebaySentIds?.has(item.warehouseProductId))
+    const sendingToEbay = sendingIds.has(item.warehouseProductId)
     return <article className={`product-card candidate-product-card supply-source-card${delisted ? ' delisted-product-card' : ''}`} key={item.id}>
       <div className="candidate-card-tools">{batchMode ? <label title="选择商品"><input type="checkbox" checked={checkedKeys.has(item.id)} onChange={() => toggleKey(item.id)}/></label> : null}</div>
       <button type="button" className="product-image" aria-label={downloadId ? `查看下载图文页：${item.title}` : `查看商品图片：${item.title}`} title={downloadId ? '点击查看下载图文页' : undefined} onClick={downloadId ? () => openStoredDownload() : undefined}>
@@ -595,7 +603,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
                 ? <button className="my-pallet-added" title="点击移出我的货盘" onClick={() => removeFromMyPallet([item.warehouseProductId])}>已加入</button>
                 : <button onClick={() => addToMyPallet([item.warehouseProductId])}>加入我的货盘</button>
             ) : <>
-              <button className={sentToEbay ? 'pallet-ebay-sent' : 'primary'} title={sentToEbay ? '已送入 eBay 工作台，点击仍可再次送入' : '送入 eBay 工作台本地产品'} onClick={() => void sendToEbay(item.warehouseProductId)}>{sentToEbay ? '已送eBay' : '送eBay'}</button>
+              <button className={sentToEbay ? 'pallet-ebay-sent' : 'primary'} disabled={sendingToEbay} aria-busy={sendingToEbay} title={sendingToEbay ? '正在送入 eBay 工作台，请稍候' : sentToEbay ? '已送入 eBay 工作台，点击仍可再次送入' : '送入 eBay 工作台本地产品'} onClick={() => void sendToEbay(item.warehouseProductId)}>{sendingToEbay ? '发送中' : sentToEbay ? '已送eBay' : '送eBay'}</button>
               <button className="candidate-delete" onClick={() => removeFromMyPallet([item.warehouseProductId])}>移除</button>
             </>}
             {scope === 'warehouse' && canEdit && <button onClick={() => returnPalletItem(item)}>退回入库处理</button>}

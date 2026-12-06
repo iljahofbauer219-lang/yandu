@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import ts from 'typescript'
 import { palletWarehouseIdFromListingId } from '../../shared/palletToEbayLocal'
 
 /**
@@ -36,11 +37,70 @@ describe('货盘送eBay已送态 · 判定源与接线', () => {
   })
 })
 
+describe('抄送等待与并发', () => {
+  const main = readFileSync('src/main/main.ts', 'utf8')
+  const source = main.match(/async function sendMyPalletToEbay\([\s\S]*?\n\}/)![0]
+  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  function setup(existing = false) {
+    let resolveCategory!: (value: { categoryId: string; categoryName: string }) => void
+    const classify = vi.fn(() => new Promise(resolve => { resolveCategory = resolve }))
+    const saved = vi.fn(value => value)
+    const product = { listingId: 'PALLET-p' }
+    const database = { getEbayStores: () => [{ id: 's' }], listMyPalletItems: () => [{ warehouseProductId: 'p' }], getEbayLocalProducts: () => existing ? [product] : [], candidateDescription: () => '描述', getEbayCategoryWorkspace: () => ({ categories: [] }), saveEbayLocalProductSnapshot: saved }
+    const fetch = vi.fn(async () => { throw new Error('图片不可用') })
+    const send = new Function('database', 'classifyAgainstStoreTree', 'palletItemToEbayLocalInput', 'completeEbayLocalSnapshot', 'app', 'path', 'safeLocalSegment', 'fs', 'crypto', 'fetch', `${compiled}; return sendMyPalletToEbay`)(database, classify, () => ({ listing: { ...product, imageUrl: 'https://example.test/image.jpg' }, details: {} }), (value: unknown) => value, { getPath: () => '/tmp' }, path, (s: string) => s, { mkdirSync: vi.fn() }, { randomUUID: () => 'media-id' }, fetch)
+    return { send, classify, fetch, saved, product, resolve: () => resolveCategory({ categoryId: 'cat', categoryName: '类目' }) }
+  }
+  it('已有产品不再等待分类或下载且不重复保存', async () => {
+    const h = setup(true)
+    const task = h.send('s', 'p')
+    const calls = h.classify.mock.calls.length
+    if (calls) h.resolve()
+    expect(await task).toBe(h.product)
+    expect(calls).toBe(0)
+    expect(h.fetch).not.toHaveBeenCalled()
+    expect(h.saved).not.toHaveBeenCalled()
+  })
+  it('新产品分类等待时已启动图片下载，全部结束才保存', async () => {
+    const h = setup()
+    const task = h.send('s', 'p')
+    await Promise.resolve()
+    const downloads = h.fetch.mock.calls.length
+    expect(h.saved).not.toHaveBeenCalled()
+    h.resolve()
+    const result = await task
+    expect(downloads).toBe(1)
+    expect(result.listing.categoryId).toBe('cat')
+    expect(result.details.descriptionText).toBe('描述')
+    expect(result.media[0].downloadStatus).toBe('FAILED')
+    expect(h.saved).toHaveBeenCalledTimes(1)
+  })
+  it('点击立即进入发送态，防重复并在失败后释放', async () => {
+    const body = page.match(/const sendToEbay = async \(warehouseProductId: string\) => \{([\s\S]*?)\n  \}/)![1]
+    const sendingIdsRef = { current: new Set<string>() }
+    let state = new Set<string>()
+    let reject!: (reason: Error) => void
+    const pending = new Promise((_, no) => { reject = no })
+    const callback = vi.fn(() => pending)
+    const failure = vi.fn()
+    const compiledBody = ts.transpileModule(`async function sendToEbay(warehouseProductId: string) {${body}}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    const send = new Function('onSendToEbay', 'sendingIdsRef', 'setSendingIds', 'setNotice', 'setNoticeRetry', 'failNotice', `${compiledBody};return sendToEbay`)(callback, sendingIdsRef, (next: Set<string>) => { state = next }, vi.fn(), vi.fn(), failure)
+    const first = send('p'); const second = send('p')
+    const busy = state.has('p'); const calls = callback.mock.calls.length
+    reject(new Error('测试失败')); await Promise.all([first, second])
+    expect(busy).toBe(true)
+    expect(calls).toBe(1)
+    expect(state.has('p')).toBe(false)
+    expect(failure).toHaveBeenCalled()
+  })
+})
+
 describe('货盘送eBay已送态 · 两态渲染', () => {
   it('按钮按已送集合区分类名与文案，点击行为不变', () => {
     expect(page).toContain('const sentToEbay = Boolean(ebaySentIds?.has(item.warehouseProductId))')
     expect(page).toContain("className={sentToEbay ? 'pallet-ebay-sent' : 'primary'}")
-    expect(page).toContain("{sentToEbay ? '已送eBay' : '送eBay'}")
+    expect(page).toContain("{sendingToEbay ? '发送中' : sentToEbay ? '已送eBay' : '送eBay'}")
+    expect(page).toContain('disabled={sendingToEbay} aria-busy={sendingToEbay}')
     expect(page).toContain('onClick={() => void sendToEbay(item.warehouseProductId)}')
   })
   it('CSS 已送态中性灰扁平，与青绿 primary 区分', () => {
