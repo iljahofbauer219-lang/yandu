@@ -5282,7 +5282,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   {downloadToast&&!ebayFixedPresetOpen&&<div className={`ebay-download-toast ${downloadToast.kind}`} role={downloadToast.kind==='error'?'alert':'status'} aria-live={downloadToast.kind==='error'?'assertive':'polite'}><span aria-hidden="true">{downloadToast.kind==='progress'?'↻':downloadToast.kind==='success'?'✓':downloadToast.kind==='warning'?'!':'×'}</span><div><b>{downloadToast.kind==='progress'?'正在下载':downloadToast.kind==='success'?'下载成功':downloadToast.kind==='warning'?'下载部分完成':'下载失败'}</b><p>{downloadToast.message}</p></div>{downloadToast.kind!=='progress'&&<button type="button" aria-label="关闭下载通知" onClick={()=>setDownloadToast(null)}>×</button>}</div>}
     </>
   const ebayInfoInAside=(activeTab==='browser'&&Boolean(activeStore)&&!ebayWorkbenchPanel.collapsed)||(activeTab==='library'&&!ebayCatalogPanel.collapsed)||(activeTab==='local'&&!ebayCatalogPanel.collapsed)||(activeTab==='premium'&&!ebayCatalogPanel.collapsed)||(activeTab==='optimize'&&!lockTitleMode)
-  return <section className="ebay-platform-page">
+  return <section className={`ebay-platform-page${activeTab==='optimize'&&!lockTitleMode?' ebay-optimize-shell':''}`}>
     <div className="ebay-store-bar">
       <div className="ebay-platform-identity"><span className={ebayPlatformLogo?'has-site-logo':''}>{ebayPlatformLogo?<img src={ebayPlatformLogo} alt="eBay平台Logo" onError={()=>setEbayPlatformLogo('')}/>:<i>e</i>}</span><div><b>eBay平台</b></div></div>
       <div className="ebay-store-scopes" aria-label="eBay店铺范围">
