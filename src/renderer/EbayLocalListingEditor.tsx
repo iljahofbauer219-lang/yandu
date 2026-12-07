@@ -27,6 +27,8 @@ type Props={
   onAutoClassify:()=>void
   platformCategory?:PlatformCategoryController
   palletCoreTerms?:{zh:string;en:string}|null
+  retryingMedia?:boolean
+  onRetryMedia?:()=>void
   gaps:EbayFormGap[]
   businessPolicies:EbayStoreBusinessPolicy[]
   readingPolicies:boolean
@@ -202,9 +204,10 @@ function CustomCategoryDropdown({options,value,onChange,disabled,placeholder,sav
   )
 }
 
-export default function EbayLocalListingEditor({product,draft,uploading,preparing,categories,onChange,onClose,onUpload,onPrepare,onSetCategory,onAutoClassify,platformCategory,palletCoreTerms,gaps,businessPolicies,readingPolicies,onReadPolicies,policyCarrierItemId,onPolicyCarrierItemIdChange,routeKind='revise',attributeSection,attributeSlotsAt='',suggestedCard=null,onReadSpecifics,onFillSpecifics,readingSpecifics=false,fillingSpecifics=false,specificsFilledAt='',nativeChinese=false,inline,mode='full'}:Props) {
+export default function EbayLocalListingEditor({product,draft,uploading,preparing,categories,onChange,onClose,onUpload,onPrepare,onSetCategory,onAutoClassify,platformCategory,palletCoreTerms,retryingMedia=false,onRetryMedia,gaps,businessPolicies,readingPolicies,onReadPolicies,policyCarrierItemId,onPolicyCarrierItemIdChange,routeKind='revise',attributeSection,attributeSlotsAt='',suggestedCard=null,onReadSpecifics,onFillSpecifics,readingSpecifics=false,fillingSpecifics=false,specificsFilledAt='',nativeChinese=false,inline,mode='full'}:Props) {
   const fileInput=useRef<HTMLInputElement>(null)
   const [draggedId,setDraggedId]=useState('')
+  const failedMediaCount=draft.media.filter(item=>item.downloadStatus!=='DOWNLOADED'||!item.localPath).length
   // 视频瓦片左上的时长徽章照现网画（现网原文「00:41」）：只画媒体元素真读到的秒数，读不到就不画，不编 00:00
   const [videoSeconds,setVideoSeconds]=useState<Record<string,number>>({})
   const [descriptionMode,setDescriptionMode]=useState<'TEXT'|'HTML'>('TEXT')
@@ -389,6 +392,7 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
               <div className="ebay-media-head-actions">
                 <span className="ebay-media-count" data-ebay-counter="photos"><Bi en={`${draft.media.length}/${EBAY_IMAGE_LIMIT}`} zh={`已上传 ${EBAY_IMAGE_LIMIT} 张照片或视频中的 ${draft.media.length} 张`} zhNative={`${draft.media.length}/${EBAY_IMAGE_LIMIT}`}/></span>
                 <button type="button" className="ebay-media-select" disabled={uploading} onClick={()=>fileInput.current?.click()}><Bi en="Select" zh="选择文件" zhNative="选择文件"/></button>
+                {failedMediaCount>0&&onRetryMedia&&<button type="button" className="ebay-media-retry" disabled={retryingMedia||uploading} onClick={onRetryMedia}>{retryingMedia?'正在重新下载…':`重新下载失败图片（${failedMediaCount}）`}</button>}
               </div>
             </header>
             {!nativeChinese&&mediaTips}
@@ -404,6 +408,7 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
                 ):(
                   <img src={mediaUrl(media.localPath,media.remoteUrl)} alt={`商品图片 ${index+1}`}/>
                 )}
+                {(media.downloadStatus!=='DOWNLOADED'||!media.localPath)&&<span className="ebay-photo-failed">落盘失败</span>}
                 {index===0&&<span className="ebay-photo-pill"><Bi en="Main" zh="主图"/></span>}
                 <div className="ebay-photo-tools">
                   {index>0&&media.mediaType!=='VIDEO'&&<button type="button" onClick={()=>makeMain(media.id)}>设为主图</button>}

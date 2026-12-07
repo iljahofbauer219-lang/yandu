@@ -81,6 +81,10 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
 .ebay-photo-tile img{width:100%;height:100%;object-fit:contain;background:#fff}
 /* 现网视频瓦片是视频帧铺满整格（量到 .uploader-thumbnails-ux__video-icon 透明底白字叠在帧上），contain 会留白边 */
 .ebay-photo-video video{width:100%;height:100%;object-fit:cover;background:#000}
+.ebay-photo-failed{position:absolute;left:8px;top:8px;display:inline-flex;padding:4px 8px;background:#b3261e;color:#fff;border-radius:6px;font-size:11px;font-weight:700;line-height:14px;pointer-events:none}
+.ebay-media-retry{padding:9px 16px;border:1px solid #b3261e;background:#fdecec;color:#b3261e;border-radius:10px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.ebay-media-retry:hover:not(:disabled){background:#fbdcdc}
+.ebay-media-retry:disabled{opacity:.55;cursor:progress}
 .ebay-photo-pill{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:inline-flex;padding:8px 12px;background:#707070;color:#fff;border-radius:30px;font-size:12px;font-weight:700;line-height:14px;pointer-events:none}
 .ebay-photo-pill .ebay-zh{color:#fff;font-size:11px;line-height:14px}
 .ebay-photo-duration{position:absolute;top:9px;left:9px;font-size:12px;font-weight:700;line-height:16px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.75);pointer-events:none}

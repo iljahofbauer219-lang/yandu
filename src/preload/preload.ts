@@ -481,6 +481,7 @@ contextBridge.exposeInMainWorld('desktop', {
     platformCategories: (storeId:string, query:string):Promise<EbayPlatformCategoryOption[]> => ipcRenderer.invoke('ebay:local-products:platform-categories',storeId,query),
     autoClassifyLocal: (localProductId:string):Promise<{product:EbayLocalProduct;engine:'rule'|'llm'|'none';categoryId:string|null;categoryName:string;reason:string}> => ipcRenderer.invoke('ebay:local-products:auto-classify',localProductId),
     localCoreTerms: (localProductId:string):Promise<{product:EbayLocalProduct;reason:string}> => ipcRenderer.invoke('ebay:local-products:core-terms',localProductId),
+    retryLocalMedia: (localProductId:string):Promise<EbayLocalProduct> => ipcRenderer.invoke('ebay:local-products:retry-media',localProductId),
     suggestResearchQuery: (title:string,categoryName:string):Promise<{query:string|null;reason:string}> => ipcRenderer.invoke('ebay:research-query:suggest',{title,categoryName}),
     localProductSnapshots: (localProductId:string):Promise<EbayLocalProductSnapshot[]> => ipcRenderer.invoke('ebay:local-products:snapshots',localProductId),
     downloadLocalProduct: (storeId:string,listingId:string):Promise<EbayLocalProduct> => ipcRenderer.invoke('ebay:local-products:download',storeId,listingId),

@@ -708,6 +708,56 @@ async function downloadEbayLocalProduct(storeId:string,listingId:string):Promise
   return database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({listing:updated,details:mergedDetails,media,capturedAt}))
 }
 
+/** 落盘失败媒体行重试：只重下 FAILED/缺 localPath 的行，成功回填 DOWNLOADED 与尺寸；全部仍失败则不写快照并给中文原因 */
+async function retryFailedLocalMedia(localProductId: string): Promise<EbayLocalProduct> {
+  if(!database)throw new Error('数据库尚未初始化')
+  const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
+  if(!product)throw new Error('本地产品不存在，请刷新后重试')
+  const isLocal=(item:EbayLocalProductMedia)=>item.downloadStatus==='DOWNLOADED'&&Boolean(item.localPath)
+  const failed=product.snapshot.media.filter(item=>!isLocal(item))
+  if(!failed.length)return product
+  const capturedAt=new Date().toISOString()
+  const directory=path.join(app.getPath('userData'),'ebay-local-products',safeLocalSegment(product.storeId),safeLocalSegment(product.listingId),capturedAt.replace(/[:.]/g,'-'))
+  fs.mkdirSync(directory,{recursive:true})
+  const media=[...product.snapshot.media]
+  const failures:string[]=[]
+  let cursor=0
+  const worker=async()=>{
+    while(cursor<failed.length){
+      const row=failed[cursor++]
+      const index=media.findIndex(item=>item.id===row.id)
+      if(index<0)continue
+      try{
+        const response=await fetch(row.remoteUrl,{signal:AbortSignal.timeout(20_000),headers:{'User-Agent':'Mozilla/5.0'}})
+        if(!response.ok)throw new Error(`HTTP ${response.status}`)
+        const buffer=Buffer.from(await response.arrayBuffer())
+        if(!buffer.length)throw new Error('内容为空')
+        const mimeType=(response.headers.get('content-type')||'').split(';')[0].toLowerCase()
+        const localPath=path.join(directory,`${String(row.sortOrder+1).padStart(2,'0')}.${row.mediaType==='VIDEO'?'mp4':(ebayImageFormat(mimeType)?.extension||'jpg')}`)
+        if(row.mediaType==='VIDEO'){
+          if(!mimeType.startsWith('video/'))throw new Error(`不支持的视频类型：${mimeType||'未知'}`)
+          fs.writeFileSync(localPath,buffer)
+          media[index]={...row,localPath,mimeType,width:0,height:0,fileSize:buffer.length,sha256:createHash('sha256').update(buffer).digest('hex'),downloadStatus:'DOWNLOADED'}
+        }else{
+          const selected=ebayImageFormat(mimeType)
+          if(!selected)throw new Error(`不支持的图片类型：${mimeType||'未知'}`)
+          const dimensions=imageDimensions(buffer,selected.format)
+          if(!dimensions.width||!dimensions.height)throw new Error('无法识别图片尺寸')
+          fs.writeFileSync(localPath,buffer)
+          media[index]={...row,localPath,mimeType,width:dimensions.width,height:dimensions.height,fileSize:buffer.length,sha256:createHash('sha256').update(buffer).digest('hex'),downloadStatus:'DOWNLOADED'}
+        }
+      }catch(error){
+        failures.push(`${row.mediaType==='VIDEO'?'视频':`第 ${row.sortOrder+1} 张`}:${error instanceof Error?error.message:'未知错误'}`)
+      }
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(4,failed.length)},()=>worker()))
+  const before=product.snapshot.media.filter(isLocal).length
+  const after=media.filter(isLocal).length
+  if(after<=before)throw new Error(`重新下载仍失败：${failures.slice(0,3).join('；')||'远程源不可达'}`)
+  return database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({listing:product.snapshot.sourceListing,details:product.snapshot.details,media,capturedAt}))
+}
+
 /** 店铺类目树两层归类（规则→LLM），送入本地产品与编辑器『自动分类』共用；未匹配返回 null 类目（落未分类） */
 /** 千问核心商品词提取：AI优化『核心商品词』预填建议；失败返回中文 reason 由渲染器回落规则 */
 const researchQueryLlmCache = new Map<string, string>()
@@ -3536,6 +3586,7 @@ ipcMain.handle('ebay:local-products:auto-classify', async (_event, localProductI
   // 只返回建议不落库：与入库卡同语义，采纳/确定时才经 setLocalCategory 写店铺类目
   return {product,engine:result.engine,categoryId:result.categoryId,categoryName:result.categoryName,reason:result.reason}
 })
+ipcMain.handle('ebay:local-products:retry-media', (_event, localProductId:string) => retryFailedLocalMedia(localProductId))
 ipcMain.handle('ebay:local-products:core-terms', async (_event, localProductId:string) => {
   if(!database)throw new Error('数据库尚未初始化')
   const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)

@@ -411,6 +411,7 @@ declare global {
         platformCategories(storeId:string, query:string):Promise<EbayPlatformCategoryOption[]>
         autoClassifyLocal(localProductId:string):Promise<{product:EbayLocalProduct;engine:'rule'|'llm'|'none';categoryId:string|null;categoryName:string;reason:string}>
         localCoreTerms(localProductId:string):Promise<{product:EbayLocalProduct;reason:string}>
+        retryLocalMedia(localProductId:string):Promise<EbayLocalProduct>
         suggestResearchQuery(title:string,categoryName:string):Promise<{query:string|null;reason:string}>
         localProductSnapshots(localProductId:string):Promise<EbayLocalProductSnapshot[]>
         downloadLocalProduct(storeId:string,listingId:string):Promise<EbayLocalProduct>
