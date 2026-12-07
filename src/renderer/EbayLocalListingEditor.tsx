@@ -15,12 +15,10 @@ import './ebay-local-listing-validation.css'
 type Props={
   product:EbayLocalProduct
   draft:EbayLocalProductUpdateInput
-  saving:boolean
   uploading:boolean
   preparing:boolean
   categories:EbayStoreCategory[]
   onChange:(draft:EbayLocalProductUpdateInput)=>void
-  onSave:()=>void
   onClose:()=>void
   onUpload:(files:File[])=>void
   onPrepare:()=>void
@@ -202,7 +200,7 @@ function CustomCategoryDropdown({options,value,onChange,disabled,placeholder,sav
   )
 }
 
-export default function EbayLocalListingEditor({product,draft,saving,uploading,preparing,categories,onChange,onSave,onClose,onUpload,onPrepare,onSetCategory,onAutoClassify,platformCategory,gaps,businessPolicies,readingPolicies,onReadPolicies,policyCarrierItemId,onPolicyCarrierItemIdChange,routeKind='revise',attributeSection,attributeSlotsAt='',suggestedCard=null,onReadSpecifics,onFillSpecifics,readingSpecifics=false,fillingSpecifics=false,specificsFilledAt='',nativeChinese=false,inline,mode='full'}:Props) {
+export default function EbayLocalListingEditor({product,draft,uploading,preparing,categories,onChange,onClose,onUpload,onPrepare,onSetCategory,onAutoClassify,platformCategory,gaps,businessPolicies,readingPolicies,onReadPolicies,policyCarrierItemId,onPolicyCarrierItemIdChange,routeKind='revise',attributeSection,attributeSlotsAt='',suggestedCard=null,onReadSpecifics,onFillSpecifics,readingSpecifics=false,fillingSpecifics=false,specificsFilledAt='',nativeChinese=false,inline,mode='full'}:Props) {
   const fileInput=useRef<HTMLInputElement>(null)
   const [draggedId,setDraggedId]=useState('')
   // 视频瓦片左上的时长徽章照现网画（现网原文「00:41」）：只画媒体元素真读到的秒数，读不到就不画，不编 00:00
@@ -359,7 +357,7 @@ export default function EbayLocalListingEditor({product,draft,saving,uploading,p
       <header className="ebay-revise-topbar">
         <div className="ebay-wordmark" aria-label="eBay"><i>e</i><i>b</i><i>a</i><i>y</i></div>
         <div><b>本地产品编辑</b></div>
-        <button type="button" aria-label="关闭编辑器" disabled={saving} onClick={onClose}>×</button>
+        <button type="button" aria-label="关闭编辑器" disabled={uploading||preparing} onClick={onClose}>×</button>
       </header>
 
       <main className="ebay-revise-body">
@@ -602,7 +600,7 @@ export default function EbayLocalListingEditor({product,draft,saving,uploading,p
               这是便利按钮不是门禁：只是随流程结束的瞬时锁定，就绪度读数不受影响。 */}
           <section id="ebay-revise-policies" className="ebay-revise-band">
             <header className="ebay-revise-band-head"><div><h2>运输与所在地</h2><p>店铺级可复用资产：从 Seller Hub 读一次即入库，之后同类发布直接选用。政策按 eBay 政策 ID 命中，不按名称猜。</p></div>
-              <button type="button" className="ebay-band-action" data-ebay-slot="section-action" disabled={readingPolicies||saving||uploading||preparing} onClick={onReadPolicies}>{readingPolicies?'正在读取…':saving||uploading||preparing?'请等待当前操作完成':'从 Seller Hub 读取政策与类目属性'}</button></header>
+              <button type="button" className="ebay-band-action" data-ebay-slot="section-action" disabled={readingPolicies||uploading||preparing} onClick={onReadPolicies}>{readingPolicies?'正在读取…':uploading||preparing?'请等待当前操作完成':'从 Seller Hub 读取政策与类目属性'}</button></header>
             <div className="ebay-policy-carrier"><label><span>在架商品编号（读取载体）</span><input data-policy-carrier inputMode="numeric" placeholder="例如 189035181453" value={policyCarrierItemId} onChange={event=>onPolicyCarrierItemIdChange(event.target.value.replace(/\s+/g,''))}/></label>
               <p className={policyCarrierCheck.ok?'ebay-policy-carrier-ok':'ebay-revise-category-error'}>{policyCarrierCheck.ok?`读取时只用它开一次修改页，政策入库后本店所有商品都能选用。上次抓取：${policyFetchedAtText}。`:policyCarrierCheck.message}</p></div>
             {businessPolicies.length===0&&<p className="ebay-revise-category-error">尚未读取到店铺政策。点上方按钮开一次修改页即可抓取；读取前这些字段保留 eBay 线上原值。</p>}
@@ -640,7 +638,7 @@ export default function EbayLocalListingEditor({product,draft,saving,uploading,p
         </div>
       </main>
 
-      <footer className="ebay-revise-footer"><span>{errors.length?`还有 ${errors.length} 项必须修改后才能保存：${errors.map(item=>item.message).join('、')}`:'保存标题、描述、价格、状况、数量、SKU、类目属性与政策所在地；库存与业务政策仍只在 eBay 页面生效'}</span><button type="button" disabled={saving||preparing} onClick={onClose}>取消</button><button type="button" disabled={saving||preparing||uploading||errors.length>0} onClick={onSave}>{saving?'正在保存…':'本地定时发布'}</button><button className="primary" type="button" disabled={saving||preparing||uploading||errors.length>0} onClick={onPrepare}>{preparing?route.preparing:route.prepare}</button></footer>
+      <footer className="ebay-revise-footer"><span>{errors.length?`还有 ${errors.length} 项必须修改后才能保存：${errors.map(item=>item.message).join('、')}`:'保存标题、描述、价格、状况、数量、SKU、类目属性与政策所在地；库存与业务政策仍只在 eBay 页面生效'}</span><button type="button" disabled={uploading||preparing} onClick={onClose}>取消</button><button className="primary" type="button" disabled={preparing||uploading||errors.length>0} onClick={onPrepare}>{preparing?route.preparing:route.prepare}</button></footer>
     </div>
   </div></NativeChineseContext.Provider>
 }

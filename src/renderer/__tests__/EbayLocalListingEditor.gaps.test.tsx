@@ -20,8 +20,8 @@ const noop=vi.fn()
 // 载体编号默认给一个合法在架 itemId：R1 后 07 区恒渲染校验提示，默认值让上面既有断言仍针对「政策已就绪」的正常态，
 // 不合法的分支由下面 R1 专测按 over 覆盖，避免每条旧断言都被红色提示污染。
 const props=(draft:EbayLocalProductUpdateInput,over:Partial<ComponentProps<typeof EbayLocalListingEditor>>={}):ComponentProps<typeof EbayLocalListingEditor>=>({
-  inline:true,product,draft,saving:false,uploading:false,preparing:false,readingPolicies:false,businessPolicies:[],categories:[],
-  onChange:noop,onSave:noop,onClose:noop,onUpload:noop,onPrepare:noop,onSetCategory:noop,onAutoClassify:noop,onReadPolicies:noop,
+  inline:true,product,draft,uploading:false,preparing:false,readingPolicies:false,businessPolicies:[],categories:[],
+  onChange:noop,onClose:noop,onUpload:noop,onPrepare:noop,onSetCategory:noop,onAutoClassify:noop,onReadPolicies:noop,
   policyCarrierItemId:'189035181453',onPolicyCarrierItemIdChange:noop,
   gaps:requiredFormGaps([],formValuesFromInput(draft)),...over
 })
@@ -100,7 +100,7 @@ describe('EbayLocalListingEditor · 运输与所在地段', () => {
     expect(html).toContain('尚未读取到店铺政策')
   })
 
-  it('读取政策按钮在保存/上传/准备进行中同样禁用，并写明为什么点不动（评审 Important-2）', () => {
+  it('读取政策按钮在上传/准备进行中同样禁用，并写明为什么点不动（评审 Important-2）', () => {
     const readButton=(over:Partial<ComponentProps<typeof EbayLocalListingEditor>>={})=>{
       const html=renderToStaticMarkup(<EbayLocalListingEditor {...props(draftOf(),{businessPolicies:policies,...over})}/>)
       const section=html.slice(html.indexOf('id="ebay-revise-policies"'))
@@ -113,7 +113,7 @@ describe('EbayLocalListingEditor · 运输与所在地段', () => {
     expect(readButton({readingPolicies:true})).toContain('disabled')
     expect(readButton({readingPolicies:true})).toContain('>正在读取…<')
     // 其它流程占用全局 busy 时：静默禁用会被读成「代码没生效」，故文案点名原因
-    for (const occupied of [{saving:true},{uploading:true},{preparing:true}]) {
+    for (const occupied of [{uploading:true},{preparing:true}]) {
       expect(readButton(occupied)).toContain('disabled')
       expect(readButton(occupied)).toContain('>请等待当前操作完成<')
     }
@@ -193,7 +193,7 @@ describe('EbayLocalListingEditor · 开页路由文案', () => {
   it('未传路由时保持修改页口径：按钮写「修改」，缺口句仍说沿用 eBay 线上原值', () => {
     expect(primaryTag()).toContain('eBay保存发布')
     const html=renderToStaticMarkup(<EbayLocalListingEditor {...props(draftOf({condition:''}),{gaps:[conditionGap]})}/>)
-    expect(html).toContain('本地定时发布')
+    expect(html).not.toContain('本地定时发布')
     expect(html).not.toContain('保存本地新版本')
     expect(html).toContain('商品状况 未在 APP 记录')
     expect(html).toContain('沿用 eBay 线上原值')
@@ -310,7 +310,7 @@ describe('EbayLocalListingEditor · 运输与所在地段的政策读取载体�
 
   it('载体编号手填回显，且任何流程进行中都不禁用它（禁用会被读成「代码没生效」）', () => {
     expect(carrierTag()).toContain('value="189035181453"')
-    expect(carrierTag({readingPolicies:true,saving:true,uploading:true,preparing:true})).not.toContain('disabled')
+    expect(carrierTag({readingPolicies:true,uploading:true,preparing:true})).not.toContain('disabled')
   })
 
   it('载体空着或填成本地 PALLET 编号时当场点名，全中文且不靠 eBay 报错', () => {

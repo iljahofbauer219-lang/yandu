@@ -49,8 +49,8 @@ const draftOf = (over: Partial<EbayLocalProductUpdateInput> = {}): EbayLocalProd
 
 const noop = vi.fn()
 const props = (draft: EbayLocalProductUpdateInput, over: Partial<ComponentProps<typeof EbayLocalListingEditor>> = {}): ComponentProps<typeof EbayLocalListingEditor> => ({
-  inline: true, product, draft, saving: false, uploading: false, preparing: false, readingPolicies: false, businessPolicies: [], categories: [],
-  onChange: noop, onSave: noop, onClose: noop, onUpload: noop, onPrepare: noop, onSetCategory: noop, onAutoClassify: noop, onReadPolicies: noop,
+  inline: true, product, draft, uploading: false, preparing: false, readingPolicies: false, businessPolicies: [], categories: [],
+  onChange: noop, onClose: noop, onUpload: noop, onPrepare: noop, onSetCategory: noop, onAutoClassify: noop, onReadPolicies: noop,
   policyCarrierItemId: '189035181453', onPolicyCarrierItemIdChange: noop,
   gaps: requiredFormGaps([], formValuesFromInput(draft)), ...over
 })
