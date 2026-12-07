@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseEbayDraftForReuse, createEbaySingleFlight, ebayDraftTitleMatches, listEbayDuplicateDrafts, normalizeEbayDraftTitle, withEbayDraftUrl, type EbayDraftRow } from '../ebayDraftDedup'
+import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFlight, ebayDraftTitleMatches, listEbayDuplicateDrafts, normalizeEbayDraftTitle, withEbayDraftUrl, type EbayDraftRow } from '../ebayDraftDedup'
 
 /**
  * eBay 草稿去重（2026-12-03）：同一本地产品在 eBay 草稿栏只允许一条草稿。
@@ -13,6 +13,49 @@ const row = (over: Partial<EbayDraftRow>): EbayDraftRow => ({
   updatedText: '',
   order: 0,
   ...over
+})
+
+describe('线上发布必须核实远端草稿', () => {
+  const product = { id: 'p1', title: 'Tailgate Lift System', publishRef: null }
+  const remote = row({ draftId: '5257788742601', title: product.title, href: 'https://www.ebay.com/lstng?draftId=5257788742601' })
+  it('只有本地行或开页引用，草稿栏无记录时不准入', async () => {
+    const products = [product, { ...product, id: 'p2', publishRef: { kind: 'draft' as const, id: remote.draftId, url: remote.href } }]
+    expect(await verifyEbayPublishDrafts(products, async () => ({ pageOk: true, rows: [], reason: '' }))).toEqual([])
+  })
+  it('匹配真实草稿后只返回一项，附带原始续作链接', async () => {
+    expect(await verifyEbayPublishDrafts([product], async () => ({ pageOk: true, rows: [remote, remote], reason: '' }))).toEqual([
+      { localProductId: 'p1', ref: { kind: 'draft', id: '5257788742601', url: remote.href } }
+    ])
+  })
+  it('优先用已跟踪ID匹配，标题手改不丢关联', async () => {
+    const tracked = { ...product, title: 'New Title', publishRef: { kind: 'draft' as const, id: remote.draftId } }
+    expect((await verifyEbayPublishDrafts([tracked], async () => ({ pageOk: true, rows: [remote], reason: '' })))[0]?.localProductId).toBe('p1')
+  })
+  it('只有相似标题或缺少草稿号时不能关联', async () => {
+    expect(await verifyEbayPublishDrafts([product], async () => ({ pageOk: true, rows: [row({ title: product.title }), { ...remote, title: 'Tailgate' }], reason: '' }))).toEqual([])
+  })
+  it('不让无引用的同标题产品抢占其他产品明确绑定的草稿', async () => {
+    const tracked = { ...product, id: 'p2', publishRef: { kind: 'draft' as const, id: remote.draftId } }
+    const result = await verifyEbayPublishDrafts([product, tracked], async () => ({ pageOk: true, rows: [remote], reason: '' }))
+    expect(result.map(item => item.localProductId)).toEqual(['p2'])
+  })
+  it('多个本地产品或多个不同远端草稿同标题时不猜关联', async () => {
+    const read = async () => ({ pageOk: true, rows: [remote], reason: '' })
+    expect(await verifyEbayPublishDrafts([product, { ...product, id: 'p2' }], read)).toEqual([])
+    expect(await verifyEbayPublishDrafts([product], async () => ({ pageOk: true, rows: [remote, { ...remote, draftId: '5257788742602' }], reason: '' }))).toEqual([])
+  })
+  it('已上架商品不再进入草稿阶段', async () => {
+    expect(await verifyEbayPublishDrafts([{ ...product, publishRef: { kind: 'listing', id: '123' } }], async () => ({ pageOk: true, rows: [remote], reason: '' }))).toEqual([])
+  })
+  it('查询失败不能使用页面残留行，错误包含完整原因', async () => {
+    await expect(verifyEbayPublishDrafts([product], async () => ({ pageOk: false, rows: [remote], reason: 'eBay 要求安全验证' }))).rejects.toThrow('eBay 要求安全验证')
+  })
+  it('刷新与重启重新核实，远端删除后不沿用旧准入结果，输入不变', async () => {
+    const before = JSON.stringify(product)
+    expect(await verifyEbayPublishDrafts([product], async () => ({ pageOk: true, rows: [remote], reason: '' }))).toHaveLength(1)
+    expect(await verifyEbayPublishDrafts([product], async () => ({ pageOk: true, rows: [], reason: '' }))).toEqual([])
+    expect(JSON.stringify(product)).toBe(before)
+  })
 })
 
 const TITLE = 'Heavy Duty Folding Spare Tire Carrier RV Trailer Mount 4 Square Bumpers 15" 16"'

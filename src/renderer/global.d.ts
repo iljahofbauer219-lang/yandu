@@ -440,6 +440,7 @@ declare global {
         specificsLlmSuggestions(input:{title:string;descriptionText:string;slots:Array<{name:string;control:string;options:string[];maxLength:number}>}):Promise<Array<{name:string;value:string}>>
         removeLocalProduct(localProductId:string):Promise<boolean>
         migratePublished(storeId:string,localProductId:string,itemId:string):Promise<{migrated:boolean;title:string;itemId:string}>
+        verifyPublishDrafts(storeId:string):Promise<import('../shared/ebayDraftDedup').EbayVerifiedPublishDraft[]>
         reconcilePublished(storeId:string,excludeIds?:string[]):Promise<Array<{localProductId:string;title:string;itemId:string}>>
         removeLocalListing(storeId:string,listingId:string):Promise<boolean>
         updateListingCategory(storeId:string,listingId:string,categoryId:string):Promise<EbayListing>

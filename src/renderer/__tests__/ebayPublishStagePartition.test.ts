@@ -1,18 +1,49 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
 /**
  * 用户口径（2026-11-19 截图红框）：AI跨境流程＝本地产品→AI优化→优品仓库→线上发布→线上产品，
  * 每产品逐环节顺序、过环节即移入下一环节且本环节不再存在。
- * 线上发布定时列表只列「本地行＋未打回同 listingId 草稿＋非 listing」的产品；
+ * 线上发布定时列表只列「远端核实成功＋本地行＋未打回同 listingId 草稿＋非 listing」的产品；
  * 打回本地/纯本地产品不得出现；离阶段产品清 enabled，due 加成员守卫双保险。
  */
 const app = readFileSync(path.resolve(process.cwd(), 'src/renderer/App.tsx'), 'utf8')
 
 describe('线上发布环节互斥 · 候选与调度', () => {
-  it('scheduledCandidates 三条件：非 listing＋存在未打回同源草稿', () => {
-    expect(app).toContain("const scheduledCandidates=localProducts.filter(product=>product.publishRef?.kind!=='listing'&&optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId))")
+  it('scheduledCandidates 只接纳远端核实成功的同源草稿，未核实仍留优品', () => {
+    const candidates = app.match(/  const publishDraftsReady=[\s\S]*?\n  \}\):\[\]/)?.[0]
+    const premium = app.match(/  const premiumStageDrafts=[^\n]+/)?.[0]
+    expect(candidates).toBeTruthy()
+    expect(premium).toBeTruthy()
+    expect(app).toContain('const rows=await window.desktop.ebay.verifyPublishDrafts(storeId)')
+    expect(app).toContain("setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'ready',rows,error:''})")
+    expect(app).toContain("setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'failed',rows:[]")
+    const localProducts = [
+      { id: 'local', listingId: 'source', publishRef: { kind: 'draft', id: 'stale' }, draftSavedAt: '2026-12-01' },
+      { id: 'published', listingId: 'published', publishRef: { kind: 'listing', id: '123456' } },
+      { id: 'returned', listingId: 'returned' },
+      { id: 'plain', listingId: 'plain' },
+    ]
+    const optimizationDrafts = [
+      { listing: { listingId: 'source' } },
+      { listing: { listingId: 'published' }, publishRef: { kind: 'listing' } },
+      { listing: { listingId: 'returned' }, returnedAt: '2026-12-01' },
+    ]
+    const ref = { kind: 'draft', id: 'remote', url: 'https://www.ebay.com/lstng?draftId=remote' }
+    const rows = localProducts.map(product => ({ localProductId: product.id, ref }))
+    const evaluate = (status: string, verifiedRows = rows, storeId = 'store', inputKey = 'current') => runInNewContext(
+      `${candidates};\n${premium};\n({ scheduledCandidates, premiumStageDrafts })`,
+      { localProducts, optimizationDrafts, activeStore: { id: 'store' }, publishDraftInputKey: 'current', publishDraftVerification: { storeId, inputKey, status, rows: verifiedRows } },
+    )
+    for (const result of [evaluate('checking'), evaluate('failed'), evaluate('ready', []), evaluate('ready', rows, 'other-store'), evaluate('ready', rows, 'store', 'stale')]) {
+      expect(result.scheduledCandidates).toEqual([])
+      expect(result.premiumStageDrafts).toEqual([optimizationDrafts[0]])
+    }
+    const verified = evaluate('ready')
+    expect(verified.scheduledCandidates).toEqual([{ ...localProducts[0], publishRef: ref }])
+    expect(verified.premiumStageDrafts).toEqual([])
   })
   it('due effect 成员守卫：无未打回同源草稿不到点执行', () => {
     const mainSrc = readFileSync(path.resolve(process.cwd(), 'src/main/main.ts'), 'utf8')

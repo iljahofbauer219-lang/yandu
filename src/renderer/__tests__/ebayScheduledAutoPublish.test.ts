@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 /**
  * 自动发布到点链（2026-11-17 用户拍板）：按各产品时间设置到点，对 publishRef 对应的 eBay 草稿
- * 执行 prepare(媒体重同步)→标题健康门→自动填写→固定填写→最终「刊登」真正上架（无需逐次二次确认）。
+ * 执行远端核实→开真实草稿→标题健康门→最终「刊登」真正上架（跳过重填，无需逐次二次确认）。
  * 仅调度自动发布路径点最终提交；手动发布只开草稿续作页，不点最终提交。标题不符/草稿已删→中止不新建顶替。
  * 全选自动发布＝全部 enabled 并套用统一时间配置。
  */
@@ -34,8 +34,16 @@ describe('自动发布 · 主进程最终刊登与标题读回', () => {
 
 describe('自动发布 · 调度到点链与全选', () => {
   const seg = main.slice(main.indexOf('function startEbayBackgroundScheduler()'), main.indexOf('function startEbayBackgroundScheduler()') + 6000)
-  it('到点链含 prepare→refDeleted 中止→标题门→auto→fixed→最终刊登（链体在 scheduledPublishRun，App 只接线）', () => {
-    expect(seg).toContain('prepareLocalProductRevisionInternal(id)')
+  it('到点链远端核实→开真实草稿→标题门→最终刊登，跳过填写且不自动新建', () => {
+    expect(seg).toContain('const savedDraft=true')
+    expect(seg).toContain('skipFill:savedDraft')
+    expect(seg).toContain('const verified=await verifyStorePublishDrafts(cfg.storeId)')
+    expect(main).toContain('const verified=await verifyEbayPublishDrafts(products,async()=>read)')
+    expect(seg).toContain('const ref=verified.find(row=>row.localProductId===id)?.ref')
+    expect(seg).toContain("if(!ref)throw new Error('eBay 后台没有该商品对应的草稿")
+    expect(seg.indexOf('if(!ref)throw')).toBeLessThan(seg.indexOf('openEbaySavedDraftForRun('))
+    expect(seg).not.toContain('prepareLocalProductRevisionInternal(id)')
+    expect(run).toContain('if(!deps.skipFill){await deps.fillAuto();guard();await deps.fillFixed();guard()}')
     expect(run).toContain('refDeleted')
     expect(seg).toContain('readEbayCurrentTitle(runTabId||undefined)')
     expect(seg).toContain("fillCurrentTabInternal(id,'auto'")
@@ -69,7 +77,7 @@ describe('自动发布 · chip 状态机与 once 到点放行', () => {
   })
   it('到点一律执行：有草稿开既有草稿+直接刊登，不再按模式跳过', () => {
     expect(main, '已草稿不再按模式跳过（主进程）').not.toContain("if(product.draftSavedAt&&entry?.mode!=='once'){")
-    expect(main, '有草稿走轻量开草稿链路').toContain('openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url)')
+    expect(main, '有草稿走轻量开草稿链路').toContain('openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,ref.id,ref.url)')
   })
   it('确认新计划即启用（跳过分支曾置 enabled=false，确认须重新排上）', () => {
     expect(app, 'custom 确认传 enabled:true').toContain("{mode:'once',at:customRunIso(schedulePlanDraft.custom.minutes,nowIso),enabled:true}")

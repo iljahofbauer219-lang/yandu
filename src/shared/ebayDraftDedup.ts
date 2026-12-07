@@ -39,6 +39,34 @@ export function ebayDraftTitleMatches(rowTitle: string, targetTitle: string): bo
   return row.length >= 24
 }
 
+export interface EbayVerifiedPublishDraft {
+  localProductId: string
+  ref: EbayPublishRef
+}
+
+export async function verifyEbayPublishDrafts(
+  products: Array<{id: string; title: string; publishRef?: EbayPublishRef | null}>,
+  read: () => Promise<{rows: EbayDraftRow[]; pageOk: boolean; reason: string}>
+): Promise<EbayVerifiedPublishDraft[]> {
+  if (!products.length) return []
+  const result = await read()
+  if (!result.pageOk) throw new Error(`无法核实 eBay 后台草稿，未将商品加入线上发布，本地内容已保留：${result.reason || '草稿列表未加载完成'}`)
+  const verified: EbayVerifiedPublishDraft[] = []
+  const rows = [...new Map(result.rows.filter(row => row.draftId).map(row => [row.draftId, row])).values()]
+  for (const product of products) {
+    if (product.publishRef?.kind === 'listing') continue
+    const trackedId = product.publishRef?.kind === 'draft' ? product.publishRef.id : ''
+    const title = normalizeEbayDraftTitle(product.title)
+    const candidates = rows.filter(row => trackedId ? row.draftId === trackedId : Boolean(title) && normalizeEbayDraftTitle(row.title) === title)
+    if (candidates.length !== 1) continue
+    const match = candidates[0]
+    const owners = products.filter(item => item.publishRef?.kind === 'draft' && item.publishRef.id === match.draftId)
+    if (trackedId ? owners.length !== 1 : owners.length || products.filter(item => item.publishRef?.kind !== 'listing' && normalizeEbayDraftTitle(item.title) === title).length !== 1) continue
+    verified.push({localProductId: product.id, ref: {kind: 'draft', id: match.draftId, url: match.href}})
+  }
+  return verified
+}
+
 export interface EbayDraftChoice {
   action: 'reuse' | 'create'
   /** 复用的草稿号；空串表示只拿到续作链接、没拿到草稿号 */

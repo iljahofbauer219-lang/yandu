@@ -39,7 +39,7 @@ import { EBAY_IMAGE_LIMIT } from '../shared/ebayUploadMediaPlan'
 import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilledRows, inferEbaySpecificsYesNo, planEbaySpecificsFill } from '../shared/ebaySpecificsFillPlan'
 import { DEFAULT_SCHEDULE_PLAN, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish, type EbaySchedulePlan, type EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
-import { chooseEbayDraftForReuse, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
+import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
 import type { EbayPublishRef } from '../shared/ebayListingTarget'
 import { adapterForCode } from '../shared/collectorAdapters'
 import type { EbayItemSpecificSlot } from '../shared/ebayItemSpecificsModel'
@@ -3834,17 +3834,20 @@ function startEbayBackgroundScheduler(){
           continue
         }
         scheduledRunningMain.set(id,true)
-        const savedDraft=Boolean(product.publishRef?.kind==='draft'&&product.publishRef.id)
+        const savedDraft=true
         let preset:unknown=null
         try{preset=cfg.fixedPreset?JSON.parse(cfg.fixedPreset):null}catch{preset=null}
         console.log('[ebay-scheduler] 到点执行自动发布：',product.title.slice(0,40),savedDraft?'开既有草稿+最终刊登':'prepare+自动填写+固定填写+最终刊登')
         void (async()=>{
           try{
+            const verified=await verifyStorePublishDrafts(cfg.storeId)
+            const ref=verified.find(row=>row.localProductId===id)?.ref
+            if(!ref)throw new Error('eBay 后台没有该商品对应的草稿，本次未执行自动发布；本地内容已保留，请从优品仓库继续编辑并保存 eBay 草稿。')
             await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
             workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
             let runTabId=''
             await runScheduledPublishChain({title:product.title,skipFill:savedDraft,
-              prepare:async()=>{if(savedDraft){runTabId=await workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,product.publishRef!.id,product.publishRef!.url);workspace!.markEbayRunTab(runTabId);return {refDeleted:false}}if(runTabId){workspace!.closeEbayRunTab(runTabId);runTabId=''}const prepared=await prepareLocalProductRevisionInternal(id);if(prepared.tabId){runTabId=prepared.tabId;workspace!.markEbayRunTab(runTabId)}return prepared},
+              prepare:async()=>{runTabId=await workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,ref.id,ref.url);workspace!.markEbayRunTab(runTabId);return {refDeleted:false}},
               readDraftTitle:()=>workspace!.readEbayCurrentTitle(runTabId||undefined),
               fillAuto:()=>fillCurrentTabInternal(id,'auto',undefined),
               fillFixed:()=>fillCurrentTabInternal(id,'fixed',preset),
@@ -3924,8 +3927,19 @@ ipcMain.handle('ebay:local-products:migrate-published', async (_event, storeId:s
   await landEbayPublishedListing(storeId,itemId,ebayLocalProductLandHints(product))
   return {migrated:true,title:product.title,itemId}
 })
-// 对账兜底：仅 draft ref 行参与；命中在架即回收，覆盖「提交时 App 不在场/实时监听漏跳」
-// 同店铺对账在飞时跳过本轮：单轮要跑几十秒，60 秒节拍会叠加成连续刮页
+const publishDraftVerificationFlight=createEbaySingleFlight<Awaited<ReturnType<BrowserWorkspace['readEbayDraftRowsBackground']>>>()
+async function verifyStorePublishDrafts(storeId:string){
+  if(!database||!workspace)throw new Error('数据库或应用内浏览器尚未初始化')
+  const read=await publishDraftVerificationFlight.run(storeId,()=>workspace!.readEbayDraftRowsBackground(`ebay:${storeId}`))
+  const products=database.getEbayLocalProducts(storeId)
+  const drafts=database.getEbayOptimizationDrafts(storeId)
+  const verified=await verifyEbayPublishDrafts(products,async()=>read)
+  return verified.filter(row=>{
+    const product=products.find(item=>item.id===row.localProductId)!
+    return drafts.some(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&draft.listing.listingId===product.listingId)
+  })
+}
+ipcMain.handle('ebay:local-products:verify-publish-drafts', (_event, storeId:string) => verifyStorePublishDrafts(storeId))
 const reconcileInFlight=new Set<string>()
 ipcMain.handle('ebay:local-products:reconcile-published', async (_event, storeId:string, excludeIds?:string[]) => {
   if(!database)throw new Error('数据库尚未初始化')

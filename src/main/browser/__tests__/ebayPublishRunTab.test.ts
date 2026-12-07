@@ -78,9 +78,15 @@ describe('自动发布收尾 · 先落库再点「完成」再关页签', () => 
     expect(tail).toContain('closeEbayRunTab(runTabId)')
     expect(tail.indexOf('dismissEbayPublishedConfirm(runTabId)')).toBeLessThan(tail.indexOf('closeEbayRunTab(runTabId)'))
   })
-  it('prepare 路径把自己开的页签登记为自动发布专用，收尾才可关', () => {
-    expect(main).toContain('workspace!.markEbayRunTab(runTabId)')
-    expect(main).toContain('if(prepared.tabId){runTabId=prepared.tabId;workspace!.markEbayRunTab(runTabId)}')
+  it('prepare 只打开核实后的真实草稿并登记专用页签，不再无草稿自动新建', () => {
+    const scheduler = body(main, 'function startEbayBackgroundScheduler()', 9000)
+    expect(scheduler).toContain('const verified=await verifyStorePublishDrafts(cfg.storeId)')
+    expect(main).toContain('const verified=await verifyEbayPublishDrafts(products,async()=>read)')
+    expect(scheduler).toContain('const ref=verified.find(row=>row.localProductId===id)?.ref')
+    expect(scheduler).toContain("if(!ref)throw new Error('eBay 后台没有该商品对应的草稿")
+    expect(scheduler.indexOf('if(!ref)throw')).toBeLessThan(scheduler.indexOf('openEbaySavedDraftForRun('))
+    expect(scheduler).toContain('runTabId=await workspace!.openEbaySavedDraftForRun(`ebay:${cfg.storeId}`,ref.id,ref.url);workspace!.markEbayRunTab(runTabId)')
+    expect(scheduler).not.toContain('prepareLocalProductRevisionInternal(id)')
   })
   it('失败路径保留页面：执行链失败分支不关页签', () => {
     const failIndex = main.indexOf('自动发布执行失败')

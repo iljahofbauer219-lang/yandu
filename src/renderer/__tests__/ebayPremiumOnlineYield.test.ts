@@ -27,6 +27,6 @@ describe('已上架优品让位 · 主进程写回核心', () => {
 
 describe('已上架优品让位 · 渲染过滤', () => {
   it('premiumStageDrafts 排除 listing 态草稿（优品视图与左树计数同源让位）', () => {
-    expect(app).toContain("const premiumStageDrafts=optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!localProducts.some(")
+    expect(app).toContain("const premiumStageDrafts=optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!scheduledCandidates.some(")
   })
 })

@@ -258,7 +258,14 @@ function ebayLocalProductDraft(product:EbayLocalProduct):EbayLocalProductUpdateI
   }
 }
 
-/** 发布表单种子：把本地产品已有的硬必填字段带进编辑器，用户不必重新手打；标题/描述/价格/图片仍由调用方覆盖。 */
+function readPublishEditorDraft(product:EbayLocalProduct):EbayLocalProductUpdateInput {
+  try{
+    const cached=JSON.parse(readScopedItem(localStorage,scopedStorageKey('ebay-publish-editor-draft:v1',product.id))||'null')
+    if(cached?.snapshotId===product.latestSnapshotId&&cached.draft)return cached.draft
+  }catch{}
+  return ebayLocalProductDraft(product)
+}
+
 function ebayLocalProductFormSeed(product:EbayLocalProduct):Pick<EbayLocalProductUpdateInput,'quantity'|'condition'|'listingFormat'|'sku'|'itemLocation'|'postalCode'|'handlingTime'|'itemSpecifics'|'policyIds'> {
   const {details,sourceListing}=product.snapshot
   // 政策三项只认纯数字政策 id：快照里这三格可能是采集页面读到的整段文字，灌进下拉既会伪装成「已填」也会让灌值引擎按 id 命不中政策
@@ -3627,6 +3634,10 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [publishEditorDraftId,setPublishEditorDraftId]=useState('')
   const [publishEditorDraft,setPublishEditorDraft]=useState<EbayLocalProductUpdateInput|null>(null)
   const [publishEditorProduct,setPublishEditorProduct]=useState<EbayLocalProduct|null>(null)
+  useEffect(()=>{
+    if(!publishEditorProduct||!publishEditorDraft)return
+    writeScopedItem(localStorage,scopedStorageKey('ebay-publish-editor-draft:v1',publishEditorProduct.id),JSON.stringify({snapshotId:publishEditorProduct.latestSnapshotId,draft:publishEditorDraft}))
+  },[publishEditorProduct,publishEditorDraft])
   // 07 政策下拉的店铺级数据源：政策按店铺入库、不按商品，所以两个编辑器（发布内嵌 + 本地浮层）共用这一份状态。
   const [publishEditorPolicies,setPublishEditorPolicies]=useState<EbayStoreBusinessPolicy[]>([])
   // 05 段的现网槽位清单与建议卡按产品 id 只存在本次会话：它们来自 eBay 修改页 DOM 的一次读取，没有落库（类目属性随类目变，
@@ -4502,8 +4513,34 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   schedulePlanRef.current=schedulePlan
   const scheduledPublishRef=useRef(scheduledPublish)
   scheduledPublishRef.current=scheduledPublish
-  // 环节迁移：已上架（publishRef listing）不再列定时发布，也不到点重跑
-  const scheduledCandidates=localProducts.filter(product=>product.publishRef?.kind!=='listing'&&optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId))
+  const [publishDraftVerification,setPublishDraftVerification]=useState<{storeId:string;inputKey:string;status:'checking'|'ready'|'failed';rows:import('../shared/ebayDraftDedup').EbayVerifiedPublishDraft[];error:string}>({storeId:'',inputKey:'',status:'checking',rows:[],error:''})
+  const [publishDraftCheckVersion,setPublishDraftCheckVersion]=useState(0)
+  const publishDraftInputKey=JSON.stringify([localProducts.map(product=>[product.id,product.title,product.publishRef]),optimizationDrafts.map(draft=>[draft.id,draft.listing.listingId,draft.returnedAt])])
+  useEffect(()=>{
+    if(!active||!activeStore||(activeTab!=='publish'&&activeTab!=='premium'))return
+    const storeId=activeStore.id
+    let cancelled=false
+    let running=false
+    const check=async()=>{
+      if(running)return
+      running=true
+      setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'checking',rows:[],error:''})
+      try{
+        const rows=await window.desktop.ebay.verifyPublishDrafts(storeId)
+        if(!cancelled)setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'ready',rows,error:''})
+      }catch(reason){
+        if(!cancelled)setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'failed',rows:[],error:readableError(reason,'无法核实 eBay 后台草稿，本地内容已保留，未推进线上发布')})
+      }finally{running=false}
+    }
+    void check()
+    const timer=window.setInterval(()=>void check(),60000)
+    return()=>{cancelled=true;window.clearInterval(timer)}
+  },[active,activeTab,activeStore?.id,publishDraftInputKey,publishDraftCheckVersion])
+  const publishDraftsReady=publishDraftVerification.storeId===activeStore?.id&&publishDraftVerification.inputKey===publishDraftInputKey&&publishDraftVerification.status==='ready'
+  const scheduledCandidates=publishDraftsReady?localProducts.flatMap(product=>{
+    const verified=publishDraftVerification.rows.find(row=>row.localProductId===product.id)
+    return verified&&product.publishRef?.kind!=='listing'&&optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId)?[{...product,publishRef:verified.ref}]:[]
+  }):[]
   useEffect(()=>{if(!activeStore){setScheduledPublish({});setSchedulePlan(DEFAULT_SCHEDULE_PLAN);return}try{const loaded=normalizeScheduledPublish(JSON.parse(readScopedItem(localStorage,scopedStorageKey('ebay-scheduled-publish:v1',activeStore.id))||'null'));const migKey=scopedStorageKey('ebay-sched-status-v2',activeStore.id);if(!readScopedItem(localStorage,migKey)){const cleaned=Object.fromEntries(Object.entries(loaded).map(([k,v])=>{const c={...v};delete c.lastFailedAt;delete c.lastError;return [k,c]}));writeScopedItem(localStorage,scopedStorageKey('ebay-scheduled-publish:v1',activeStore.id),JSON.stringify(cleaned));writeScopedItem(localStorage,migKey,'1');setScheduledPublish(cleaned)}else setScheduledPublish(loaded)}catch{setScheduledPublish({})}try{setSchedulePlan(normalizeSchedulePlan(JSON.parse(readScopedItem(localStorage,scopedStorageKey('ebay-schedule-plan:v1',activeStore.id))||'null')))}catch{setSchedulePlan(DEFAULT_SCHEDULE_PLAN)}},[activeStore?.id])
   const writeScheduledPublish=(next:EbayScheduledPublishMap)=>{setScheduledPublish(next);if(activeStore){writeScopedItem(localStorage,scopedStorageKey('ebay-scheduled-publish:v1',activeStore.id),JSON.stringify(next));void window.desktop.ebay.schedulerPutConfig(activeStore.id,next,schedulePlanRef.current,readEbayFixedPreset()).catch(()=>undefined)}}
   const writeSchedulePlan=(next:EbaySchedulePlan)=>{setSchedulePlan(next);if(activeStore){writeScopedItem(localStorage,scopedStorageKey('ebay-schedule-plan:v1',activeStore.id),JSON.stringify(next));void window.desktop.ebay.schedulerPutConfig(activeStore.id,scheduledPublishRef.current,next,readEbayFixedPreset()).catch(()=>undefined)}}
@@ -4512,8 +4549,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
 
   // 环节互斥：离开线上发布环节（打回本地/打回优品/已上架）的产品清自动发布 enabled，
   // 防残留 enabled 参与批次分配或到点误触发（due 成员守卫为第二道）。
-  useEffect(()=>{const ids=new Set(scheduledCandidates.map(p=>p.id));const cur=scheduledPublishRef.current;const stale=Object.keys(cur).filter(id=>cur[id]?.enabled&&!ids.has(id));if(!stale.length)return;const next={...cur};for(const id of stale)next[id]={...next[id],enabled:false};writeScheduledPublish(next)},[scheduledCandidates])
-  const openPublishVersion=(product:EbayLocalProduct)=>{setPublishEditorDraftId(product.id);publishEditorSession.current=`local:${product.id}`;setPublishEditorProduct(product);setPublishEditorDraft({...ebayLocalProductFormSeed(product),title:product.title,descriptionText:product.snapshot.details.descriptionText||'',descriptionHtml:product.snapshot.details.descriptionHtml||'',price:product.snapshot.details.price||'0',currency:product.snapshot.details.currency||'USD',media:product.snapshot.media});setActiveTab('publish')}
+  useEffect(()=>{if(!publishDraftsReady)return;const ids=new Set(scheduledCandidates.map(p=>p.id));const cur=scheduledPublishRef.current;const stale=Object.keys(cur).filter(id=>cur[id]?.enabled&&!ids.has(id));if(!stale.length)return;const next={...cur};for(const id of stale)next[id]={...next[id],enabled:false};writeScheduledPublish(next)},[scheduledCandidates])
+  const openPublishVersion=(product:EbayLocalProduct)=>{setPublishEditorDraftId(product.id);publishEditorSession.current=`local:${product.id}`;setPublishEditorProduct(product);setPublishEditorDraft(readPublishEditorDraft(product));setActiveTab('publish')}
   const manualPublishLocal=async(product:EbayLocalProduct)=>{product=await ensurePlatformCategoryBeforePublish(product);setEbayFillLastProduct(product.id);setBusy(`sched-manual:${product.id}`);setEbayError('');setActiveTab('browser');try{await new Promise(resolve=>window.setTimeout(resolve,900));const res=await window.desktop.ebay.prepareLocalProductRevision(product.id);setLocalProducts(await window.desktop.ebay.localProducts(product.storeId));const autoRes=await runCurrentTabFill('auto',product.id);if(autoRes){const fixedRes=await runCurrentTabFill('fixed',product.id);setNotice(`${res.reusedRef?'已复用该商品现有 eBay 草稿/刊登（未重复新建）。':`已打开 Seller Hub 并统一预填（${product.title.slice(0,40)}）。`}串联完成：自动填写 写${autoRes.filledFields.length}项；固定填写 写${fixedRes?fixedRes.filledFields.length:0}项${fixedRes?'':'（固定填写失败，见错误提示）'}。系统没有点击最终提交按钮。`);const saved=await window.desktop.ebay.saveCurrentDraft(product.id);if(saved.status==='SAVED'){setNotice(n=>`${n}已保存草稿：草稿号 ${saved.draftId||'—'}，产品已存入 eBay 草稿栏；到点自动发布会续作这条草稿并直接刊登。`);setLocalProducts(await window.desktop.ebay.localProducts(product.storeId))}else setEbayError(saved.message)}writeScheduledPublish(clearScheduleFailure(scheduledPublishRef.current,product.id))}catch(reason){setEbayError(readableError(reason,'手动发布准备失败'))}finally{setBusy('')}}
   // 打回优品=退出本地定时发布、回到优品仓库：优品列表按现口径排除「已有本地产品」的草稿（premiumStageDrafts），
   // 所以先把当前本地内容写进优品草稿（保留合规快照、图用服务器原 URL），再移除本地产品行（其本地媒体目录随之清理，不可逆）。
@@ -4591,13 +4628,12 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
       }catch(reason){setEbayError(readableError(reason,'按优品草稿重建本地版本失败'))}
     }
     if(!lp){setPublishNoMatchDraft(premium);return}
-    const urls=(premium.imageUrls||[]).filter(Boolean)
-    const media=[...lp.snapshot.media].sort((left,right)=>left.sortOrder-right.sortOrder)
+    const urls=lp.snapshot.media.filter(item=>item.downloadStatus!=='DOWNLOADED'||!item.localPath).map(item=>item.remoteUrl).filter(Boolean)
     setPublishEditorDraftId(premium.id)
     publishEditorSession.current=`${premium.id}:${lp.id}`
     const session=publishEditorSession.current
     setPublishEditorProduct(lp)
-    setPublishEditorDraft({...ebayLocalProductFormSeed(lp),title:premium.selectedTitle,descriptionText:premium.description||'',descriptionHtml:'',price:premium.salePrice||premium.listing.price||'0',currency:premium.saleCurrency||premium.listing.currency||'USD',media})
+    setPublishEditorDraft(readPublishEditorDraft(lp))
     setActiveTab('publish')
     if(urls.length){
       setEbayError('')
@@ -5167,8 +5203,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const draftPublishAdvisories=(draft:EbayOptimizationDraft)=>[
     (()=>{const product=localProducts.find(item=>item.listingId===draft.listing.listingId);if(!product)return '';const gaps=requiredFormGaps([],product.snapshot.details,ebayHardRequiredFieldsForRoute(resolveEbayListingTargetForProduct(product).kind));return gaps.length?`eBay 必填待补齐：${formatFormGaps(gaps)}`:''})()
   ].filter(Boolean)
-  // 环节互斥：已进入线上发布（存在同 listingId 的本地产品）的优品不再留在优品仓库，逐级推进
-  const premiumStageDrafts=optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!localProducts.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId))
+  const premiumStageDrafts=optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!scheduledCandidates.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId))
   const publishReadyDrafts=premiumStageDrafts.filter(draft=>draftPublishIssues(draft).length===0)
   const premiumListings=premiumStageDrafts.map(draft=>draft.listing)
   const premiumSelectedCategoryIds=(()=>{
@@ -5587,7 +5622,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
               {(()=>{const st=scheduleStatus(sch);const row=allocateBatches(scheduledCandidates.filter(p=>scheduledPublish[p.id]?.enabled).map(p=>p.id),schedulePlan,new Date().toISOString().slice(0,10))[product.id];return sch.lastFailedAt&&st==='failed'?<span className="ebay-scheduled-fail" title={sch.lastError||''}>发布失败</span>:st==='skipped'?<span className="ebay-scheduled-skip" title="已在 eBay 草稿栏，本次到点跳过重复发布">已在草稿·跳过</span>:st==='waiting'?<span className="ebay-scheduled-wait" title="下一次自动发布（北京时间）">{nextRunBeijingText({...sch,tz:row?.tz||sch.tz,start:row?.start||sch.start,end:row?.end||sch.end,productId:product.id},new Date().toISOString())}</span>:null})()}
               </div>
               {sch.lastFailedAt&&scheduleStatus(sch)==='failed'?<div className="ebay-scheduled-fail-detail"><b>发布失败</b><em>{sch.lastError||'自动发布失败但未取得原因，请到 eBay 页面人工核对'}</em><button type="button" onClick={()=>void viewPublishDraft(product)}>打开 eBay 核对</button></div>:null}
-            </article>) }):<p className="ebay-scheduled-empty">暂无本地产品；先在「我的货盘」送 eBay 或在本地产品库保存。</p>}
+            </article>) }):<p className="ebay-scheduled-empty">{publishDraftVerification.storeId!==activeStore?.id||publishDraftVerification.status==='checking'?'正在核实 eBay 后台草稿，核实完成后显示可发布商品。':publishDraftVerification.status==='failed'?publishDraftVerification.error:'暂无已核实存在 eBay 后台草稿的商品；本地编辑内容仍保留在优品仓库。'} <button type="button" onClick={()=>setPublishDraftCheckVersion(value=>value+1)}>重新核实草稿</button> <button type="button" onClick={()=>setActiveTab('premium')}>返回优品仓库</button></p>}
         </section></>}
       </div>}
     </div>

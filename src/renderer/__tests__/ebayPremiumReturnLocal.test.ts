@@ -21,7 +21,7 @@ describe('优品打回本地 · 阶段互斥与历史标记', () => {
     expect(app).toContain('const localStageProducts=localProducts.filter(product=>!optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId))')
   })
   it('优品视图过滤忽略已打回草稿（让位）', () => {
-    expect(app).toContain('const premiumStageDrafts=optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!==\'listing\'&&!localProducts.some(')
+    expect(app).toContain('const premiumStageDrafts=optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!==\'listing\'&&!scheduledCandidates.some(')
   })
   it('定时行重新优化不找回已打回草稿（回落新优化）', () => {
     expect(app).toContain('optimizationDrafts.find(item=>!item.returnedAt&&item.listing.listingId===product.listingId)')
