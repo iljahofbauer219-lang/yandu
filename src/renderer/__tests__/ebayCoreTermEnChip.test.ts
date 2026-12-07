@@ -10,7 +10,7 @@ const app = readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8')
 const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
 
 describe('发布行英文核心词 chip', () => {
-  it('coreline 中文 chip 后紧跟英文 chip，读 coreTermEn 空值—', () => {
+  it('coreline 中文 chip 后紧跟英文 chip，货盘核心词优先、本地 coreTermEn 回落、空值—', () => {
     const start = app.indexOf('className="ebay-scheduled-coreline"')
     expect(start).toBeGreaterThan(-1)
     const body = app.slice(start, start + 400)
@@ -18,7 +18,7 @@ describe('发布行英文核心词 chip', () => {
     const enAt = body.indexOf('<span className="ebay-scheduled-coreterm-en">')
     expect(zhAt).toBeGreaterThan(-1)
     expect(enAt).toBeGreaterThan(zhAt)
-    expect(body).toContain("{product.coreTermEn||'—'}")
+    expect(body).toContain("{palletCore?.en||product.coreTermEn||'—'}")
   })
   it('CSS 异色类：蓝系边框/底/字，规格对齐中文 chip', () => {
     const start = css.indexOf('.ebay-scheduled-coreterm-en{')

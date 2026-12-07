@@ -11,6 +11,24 @@ export function palletWarehouseIdFromListingId(listingId: string): string {
   return listingId.startsWith('PALLET-') ? listingId.slice('PALLET-'.length) : ''
 }
 
+type PalletCoreTermsSource = Record<string, { coreTermZh?: string; coreTermEn?: string } | undefined>
+
+/** 货盘「中文产品/英文产品」是核心产品词唯一真值源；非货盘来源或货盘缺词返回 null */
+export function palletCoreTermsForListing(listingId: string, palletByWp: PalletCoreTermsSource): { zh: string; en: string } | null {
+  const wp = palletWarehouseIdFromListingId(listingId)
+  const item = wp ? palletByWp[wp] : undefined
+  const zh = (item?.coreTermZh || '').trim()
+  const en = (item?.coreTermEn || '').trim()
+  return zh || en ? { zh, en } : null
+}
+
+/** 展示/平台类目读取用：货盘有核心词时覆盖本地行旧词，货盘缺词保留本地原值 */
+export function withPalletCoreTerms<T extends { listingId: string; coreTermZh?: string; coreTermEn?: string }>(product: T, palletByWp: PalletCoreTermsSource): T {
+  const core = palletCoreTermsForListing(product.listingId, palletByWp)
+  if (!core) return product
+  return { ...product, coreTermZh: core.zh || product.coreTermZh || '', coreTermEn: core.en || product.coreTermEn || '' }
+}
+
 /** 下载图文页可打开口径：档案已下载且有服务器详情页地址（本地产品卡与「02 选择原图」的「查看页面」共用） */
 export function isSupplyDownloadOpenable(record?: Pick<SupplyProductDownload, 'status' | 'pageUrl'> | null): boolean {
   return Boolean(record && record.status === 'DOWNLOADED' && record.pageUrl)

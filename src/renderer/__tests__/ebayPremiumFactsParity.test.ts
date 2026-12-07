@@ -35,8 +35,8 @@ describe('优品卡参数对齐本地卡 · 字段与口径', () => {
     expect(premiumSeg).toContain('localDownloadsByWp[wpId]')
     expect(premiumSeg).toContain("if(!palletItem)return null")
   })
-  it('反查表加载门含 premium 页签（否则优品卡参数块落空分支）', () => {
-    expect(app).toContain("if(activeTab!=='local'&&activeTab!=='optimize'&&activeTab!=='premium')return")
+  it('反查表加载门含 premium/publish 页签（否则优品卡与发布行核心词落空分支）', () => {
+    expect(app).toContain("if(activeTab!=='local'&&activeTab!=='optimize'&&activeTab!=='premium'&&activeTab!=='publish')return")
   })
   it('占位与文本口径同本地卡：待补采/—/含物流费/库存正则/类目路径', () => {
     for (const token of ["'待补采'", "||'—'", '(含物流费)']) {
