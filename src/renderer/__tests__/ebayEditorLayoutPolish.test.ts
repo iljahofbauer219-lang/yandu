@@ -22,6 +22,14 @@ describe('本地编辑器四区排版美化', () => {
     expect(css).toMatch(/#ebay-revise-pricing \.ebay-band-main>label:last-child\{[^}]*grid-column:1\/-1/)
   })
 
+  it('类目段上下两行：平台下拉占满整行可完整展示，店铺类别下移', () => {
+    expect(css).toContain('#ebay-revise-category .ebay-revise-cols{grid-template-columns:minmax(0,1fr)')
+    expect(css).toContain('#ebay-revise-category .ebay-revise-custom-dropdown{flex:1 1 420px}')
+    expect(css).toMatch(/#ebay-revise-category \.ebay-revise-custom-dropdown-trigger\{[^}]*height:auto/)
+    expect(css).toMatch(/#ebay-revise-category \.ebay-revise-custom-dropdown-trigger span\{[^}]*white-space:normal/)
+    expect(editor.indexOf('ebay-category-coreterms')).toBeLessThan(editor.indexOf('data-ebay-col="right"'))
+  })
+
   it('底部操作栏吸顶、左提示右按钮，滚动条自绘', () => {
     expect(css).toMatch(/\.ebay-revise-footer\{[^}]*position:sticky/)
     expect(css).toMatch(/\.ebay-revise-footer\{[^}]*justify-content:space-between/)
