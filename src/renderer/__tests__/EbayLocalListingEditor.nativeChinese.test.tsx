@@ -125,11 +125,11 @@ describe('内联编辑器 · 中国态红框区排版照现网（F1 量测）', 
   })
 
   it('说明与拍摄专业图片提示同行在段头内，附加说明移出段头', () => {
-    const bandHead = scope(html, 'class="ebay-revise-band-head"', 'class="ebay-media-counter"')
+    const bandHead = scope(html, 'class="ebay-revise-band-head"', 'class="ebay-media-head-actions"')
     expect(bandHead).toContain('您最多可添加 40 张图片和一段 1 分钟的视频。买家想要看到所有细节和角度。')
     expect(bandHead).toContain('拍摄专业图片提示')
     expect(bandHead).not.toContain('本地保存商品媒体')
-    expect(media.indexOf('本地保存商品媒体')).toBeGreaterThan(media.indexOf('ebay-media-counter'))
+    expect(media.indexOf('本地保存商品媒体')).toBeGreaterThan(media.indexOf('ebay-media-head-actions'))
   })
 
   it('美国态结构不变：对照层与段头内附加说明保留', () => {
@@ -244,12 +244,12 @@ describe('内联编辑器 · 中国态三段样式守卫（L1 量测值）', () 
     return css.slice(start, css.indexOf('}', start))
   }
 
-  it('三段去卡片化：透明底、无边框圆角、padding 32px 24px 0', () => {
+  it('三段统一卡片化：白底、细边框圆角 16、padding 20px 22px', () => {
     const b = block('.ebay-revise-native-cn #ebay-revise-title,.ebay-revise-native-cn #ebay-revise-category,.ebay-revise-native-cn #ebay-revise-variations')
-    expect(b).toContain('background:transparent')
-    expect(b).toContain('border:0')
-    expect(b).toContain('border-radius:0')
-    expect(b).toContain('padding:32px 24px 0')
+    expect(b).toContain('background:#fff')
+    expect(b).toContain('border:1px solid #e8ecec')
+    expect(b).toContain('border-radius:16px')
+    expect(b).toContain('padding:20px 22px')
   })
 
   it('款式信息带照现网：bg #f7f7f7、pad 16、radius 8、图标 #0968f6', () => {

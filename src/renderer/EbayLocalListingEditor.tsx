@@ -383,15 +383,15 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
                 <p><Bi en="You can add up to 40 photos and a 1-minute video. Buyers want to see all details and angles." zh="最多可上传 40 张照片和 1 段 1 分钟视频；买家想看到全部细节与角度。" zhNative="您最多可添加 40 张图片和一段 1 分钟的视频。买家想要看到所有细节和角度。"/></p>
                 {nativeChinese&&mediaTips}
                 {!nativeChinese&&<p className="ebay-band-local-note">本地保存商品媒体；拖动可排序，第一张图片为主图。</p>}
+                {/* 现网这一处是菜单（Upload photos from mobile / from web）；APP 没有这两条通道，只画文字并如实说明，不做假按钮。 */}
+                <span className="ebay-band-action-pill" data-ebay-slot="section-action" title="现网这一处是菜单：从手机上传 / 从网页上传。APP 没有这两条通道，请用右侧选择文件或下方添加从本机选文件。">{nativeChinese&&<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h7M13 4h1M2 8h1M7 8h7M2 12h7M13 12h1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none"/><circle cx="11" cy="4" r="1.7" fill="currentColor"/><circle cx="5" cy="8" r="1.7" fill="currentColor"/><circle cx="11" cy="12" r="1.7" fill="currentColor"/></svg>}<Bi en="See photo options" zh="查看照片选项" zhNative="查看图片选项"/></span>
               </div>
-              {/* 现网这一处是菜单（Upload photos from mobile / from web）；APP 没有这两条通道，只画文字并如实说明，不做假按钮。 */}
-              <span className="ebay-band-action-pill" data-ebay-slot="section-action" title="现网这一处是菜单：从手机上传 / 从网页上传。APP 没有这两条通道，请用下方 Select 或 Add 从本机选文件。">{nativeChinese&&<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h7M13 4h1M2 8h1M7 8h7M2 12h7M13 12h1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none"/><circle cx="11" cy="4" r="1.7" fill="currentColor"/><circle cx="5" cy="8" r="1.7" fill="currentColor"/><circle cx="11" cy="12" r="1.7" fill="currentColor"/></svg>}<Bi en="See photo options" zh="查看照片选项" zhNative="查看图片选项"/></span>
+              <div className="ebay-media-head-actions">
+                <span className="ebay-media-count" data-ebay-counter="photos"><Bi en={`${draft.media.length}/${EBAY_IMAGE_LIMIT}`} zh={`已上传 ${EBAY_IMAGE_LIMIT} 张照片或视频中的 ${draft.media.length} 张`} zhNative={`${draft.media.length}/${EBAY_IMAGE_LIMIT}`}/></span>
+                <button type="button" className="ebay-media-select" disabled={uploading} onClick={()=>fileInput.current?.click()}><Bi en="Select" zh="选择文件" zhNative="选择文件"/></button>
+              </div>
             </header>
             {!nativeChinese&&mediaTips}
-            <div className="ebay-media-counter">
-              <span className="ebay-media-count" data-ebay-counter="photos"><Bi en={`${draft.media.length}/${EBAY_IMAGE_LIMIT}`} zh={`已上传 ${EBAY_IMAGE_LIMIT} 张照片或视频中的 ${draft.media.length} 张`} zhNative={`${draft.media.length}/${EBAY_IMAGE_LIMIT}`}/></span>
-              <button type="button" className="ebay-media-select" disabled={uploading} onClick={()=>fileInput.current?.click()}><Bi en="Select" zh="选择文件" zhNative="选择文件"/></button>
-            </div>
             {nativeChinese&&<p className="ebay-band-local-note ebay-media-local-note">本地保存商品媒体；拖动可排序，第一张图片为主图。</p>}
             <div className="ebay-photo-strip">
               {draft.media.map((media,index)=><figure key={media.id} draggable onDragStart={()=>setDraggedId(media.id)} onDragEnd={()=>setDraggedId('')} onDragOver={event=>event.preventDefault()} onDrop={()=>moveMedia(draggedId,media.id)} data-dragging={draggedId===media.id?'true':undefined} className={index===0?'ebay-photo-tile main':'ebay-photo-tile'} aria-label={media.mediaType==='VIDEO'?`Video ${index+1} 视频 ${index+1}`:`Photo ${index+1} 照片 ${index+1}`}>

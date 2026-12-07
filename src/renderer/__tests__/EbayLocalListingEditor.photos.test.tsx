@@ -73,16 +73,16 @@ const source = readFileSync(path.join(__dirname, '..', 'EbayLocalListingEditor.t
 const sourceBand = source.slice(source.indexOf('id="ebay-revise-media"'), source.indexOf('id="ebay-revise-title"'))
 
 describe('EbayLocalListingEditor · 图片与视频段照现网 PHOTOS & VIDEO 复刻（英上中下）', () => {
-  it('现网原文逐字出现在段内，且按现网顺序（段头 → 说明 → 照片选项 → 拍照技巧 → 计数 → Select → Main → Add）', () => {
+  it('现网原文逐字出现在段内，且按美化后顺序（段头 → 说明 → 照片选项 → 计数 → Select → 拍照技巧 → Main → Add）', () => {
     expect(enLines(band)).toEqual([
       'Photos & Video',
       'You can add up to 40 photos and a 1-minute video. Buyers want to see all details and angles.',
       'See photo options',
+      `3/${EBAY_IMAGE_LIMIT}`,
+      'Select',
       'Tips for taking pro photos',
       'Photo tips',
       'Learn how to take photos that attract buyers and help avoid returns.',
-      `3/${EBAY_IMAGE_LIMIT}`,
-      'Select',
       'Main',
       'Add'
     ])
@@ -93,11 +93,11 @@ describe('EbayLocalListingEditor · 图片与视频段照现网 PHOTOS & VIDEO �
       '图片与视频',
       '最多可上传 40 张照片和 1 段 1 分钟视频；买家想看到全部细节与角度。',
       '查看照片选项',
+      `已上传 ${EBAY_IMAGE_LIMIT} 张照片或视频中的 3 张`,
+      '选择文件',
       '专业拍照技巧',
       '拍照技巧',
       '了解如何拍出能吸引买家、并有助于减少退货的照片。',
-      `已上传 ${EBAY_IMAGE_LIMIT} 张照片或视频中的 3 张`,
-      '选择文件',
       '主图',
       '添加'
     ])
@@ -151,16 +151,16 @@ describe('EbayLocalListingEditor · 图片与视频段照现网 PHOTOS & VIDEO �
     expect(sourceBand).not.toContain('<button type="button" className="ebay-band-action-pill"')
   })
 
-  it('CSS 按现网量测值落地：瓦片 115/间距 8/圆角 16、Main 胶囊居中靠底、Add 瓦片灰底、段头胶囊与 uppercase', () => {
-    expect(css).toContain('.ebay-photo-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:8px')
-    expect(css).toContain('.ebay-photo-tile{position:relative;aspect-ratio:1;margin:0;overflow:hidden;background:#fff;border:1.2px solid #fff;border-radius:16px}')
+  it('CSS 美化落地：等宽瓦片 120/间距 10/圆角 14、Main 胶囊居中靠底、Add 瓦片灰底、段头胶囊与 uppercase', () => {
+    expect(css).toContain('.ebay-photo-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px')
+    expect(css).toContain('.ebay-photo-tile{position:relative;aspect-ratio:1;margin:0;overflow:hidden;background:#fff;border:1px solid #e3e8e8;border-radius:14px')
     expect(css).toContain('#ebay-revise-media .ebay-revise-band-head h2{text-transform:uppercase}')
     expect(css).toContain('.ebay-band-action-pill{')
     expect(css).toMatch(/\.ebay-band-action-pill\{[^}]*font-size:12px[^}]*font-weight:700[^}]*background:#f7f7f7[^}]*border-radius:50px/)
     expect(css).toMatch(/\.ebay-photo-pill\{[^}]*bottom:10px[^}]*background:#707070[^}]*color:#fff[^}]*border-radius:30px/)
     expect(css).toMatch(/\.ebay-photo-add\{[^}]*background:#f7f7f7[^}]*border-radius:16px/)
     expect(css).toMatch(/\.ebay-media-count\{[^}]*color:#707070/)
-    expect(css).toMatch(/\.ebay-media-select\{[^}]*text-decoration:underline/)
+    expect(css).toMatch(/\.ebay-media-select\{[^}]*border-radius:10px/)
     expect(css).toMatch(/\.ebay-bilingual\{[^}]*grid/)
     expect(css).toMatch(/\.ebay-zh\{[^}]*color:#707070/)
   })

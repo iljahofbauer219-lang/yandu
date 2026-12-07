@@ -15,10 +15,14 @@
 .ebay-wordmark i:nth-child(2){color:#0064d2}
 .ebay-wordmark i:nth-child(3){color:#f5af02}
 .ebay-wordmark i:nth-child(4){color:#86b817}
-.ebay-revise-body{flex:1;overflow:auto;padding:26px 28px 120px}
+.ebay-revise-body{flex:1;overflow:auto;padding:26px 28px 24px}
+.ebay-revise-body::-webkit-scrollbar{width:10px}
+.ebay-revise-body::-webkit-scrollbar-track{background:transparent}
+.ebay-revise-body::-webkit-scrollbar-thumb{background:#c9d4d3;border-radius:5px;border:2px solid transparent;background-clip:content-box}
+.ebay-revise-body::-webkit-scrollbar-thumb:hover{background:#10aaa3;background-clip:content-box}
 /* 单列 minmax(0,1fr)：不写 min 0 时，段头里不换行的长读数（平台类目面包屑）会把整列轨道撑到 1045px，
    十段一起超出 1024px 内容列，长行只横向滚动的 textarea 同理。 */
-.ebay-revise-column{max-width:1024px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+.ebay-revise-column{max-width:1024px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 
 /* 段（card）：白底圆角，段头单独成行并带全幅分隔线。
    内缩用段本体 padding-inline 而不是子元素 margin-inline——带 width:100% 的控件（描述 textarea）
@@ -64,13 +68,15 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
 .ebay-media-tips-pop{margin:8px 0 0;padding:12px 16px;background:#f7f7f7;border-radius:16px;max-width:420px}
 .ebay-media-tips-pop strong{font-size:14px;font-weight:700;color:#191919}
 .ebay-media-tips-pop p{margin:4px 0 0;font-size:14px;line-height:20px;color:#191919}
-.ebay-media-counter{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:48px;margin:4px 0 0}
-.ebay-media-count{font-size:14px;line-height:20px;color:#707070;font-variant-numeric:tabular-nums}
-.ebay-media-select{padding:0;border:0;background:none;font:inherit;font-size:14px;color:#191919;text-decoration:underline;cursor:pointer}
+.ebay-media-head-actions{display:flex;align-items:center;gap:14px;flex:none;align-self:start}
+.ebay-media-count{font-size:13px;line-height:18px;color:#707070;font-variant-numeric:tabular-nums;background:#f4f6f6;padding:6px 12px;border-radius:50px}
+.ebay-media-select{padding:9px 18px;border:1px solid #d8dfe2;background:#fff;font:inherit;font-size:13px;font-weight:600;color:#1f2a2e;border-radius:10px;cursor:pointer}
+.ebay-media-select:hover:not(:disabled){border-color:#10aaa3;color:#0d8b85}
 .ebay-media-select:disabled{color:#767676;cursor:progress}
-.ebay-photo-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:8px;align-items:start}
-.ebay-photo-tile{position:relative;aspect-ratio:1;margin:0;overflow:hidden;background:#fff;border:1.2px solid #fff;border-radius:16px}
-.ebay-photo-tile.main{grid-column:span 3;grid-row:span 3}
+.ebay-photo-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;align-items:start}
+.ebay-photo-tile{position:relative;aspect-ratio:1;margin:0;overflow:hidden;background:#fff;border:1px solid #e3e8e8;border-radius:14px;transition:border-color .15s,box-shadow .15s}
+.ebay-photo-tile:hover{border-color:#10aaa3;box-shadow:0 2px 10px rgba(16,170,163,.12)}
+.ebay-photo-tile.main{grid-column:auto;grid-row:auto;border-color:#10aaa3}
 .ebay-photo-tile[data-dragging="true"]{opacity:.45}
 .ebay-photo-tile img{width:100%;height:100%;object-fit:contain;background:#fff}
 /* 现网视频瓦片是视频帧铺满整格（量到 .uploader-thumbnails-ux__video-icon 透明底白字叠在帧上），contain 会留白边 */
@@ -134,6 +140,8 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
    开关 40×24、输入 405×38 均取真页实测（bestOfferEnabled 40×24、customLabel 405×38）。
    min-height:24px 是必须的：ui-readability.css:53 给全局 button 定了 38px 下限，
    不写明会把开关拉成 40×38 的方块，跟真页的开关形状完全不符。 */
+.ebay-sku-row{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px}
+.ebay-sku-row>span{flex:none;font-size:13px;font-weight:600;color:#1f2a2e}
 .ebay-sku-control{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
 .ebay-sku-control [role="switch"]{position:relative;flex:none;width:40px;height:24px;min-height:24px;padding:0;border:0;border-radius:12px;background:#c7c7c7;cursor:pointer;transition:background .18s}
 .ebay-sku-control [role="switch"] i{position:absolute;top:3px;left:3px;display:block;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .18s}
@@ -155,6 +163,8 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
 .ebay-pricing-aside dt,.ebay-your-settings dt{flex:none;color:#707070}
 .ebay-pricing-aside dd,.ebay-your-settings dd{margin:0;text-align:right;font-weight:600;color:#191919}
 .ebay-pricing-aside .ebay-note-band,.ebay-your-settings .ebay-note-band{margin-top:2px}
+#ebay-revise-pricing .ebay-band-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;align-items:start}
+#ebay-revise-pricing .ebay-band-main>label:last-child{grid-column:1/-1}
 
 /* 真页有段而本地无字段支撑时，只给说明带，不臆造控件 */
 .ebay-note-band{padding:12px 14px;border-left:3px solid #10aaa3;border-radius:0 10px 10px 0;background:#f4fffd;color:#1f2a2e;font-size:12.5px;line-height:1.6}
@@ -252,7 +262,7 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
 .ebay-revise-segment{justify-self:start;display:flex;background:#eee;border-radius:12px;padding:3px}
 .ebay-revise-segment button{border:0;background:transparent;padding:8px 18px;border-radius:9px;font:inherit;font-size:13px;font-weight:600;color:#555;cursor:pointer}
 .ebay-revise-segment button.active{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.15);color:#191919}
-.ebay-revise-description{width:100%;min-height:220px;padding:16px;border:1px solid #999;border-radius:12px;background:#fff;color:#191919;font:inherit;line-height:1.55;box-sizing:border-box;resize:vertical}
+.ebay-revise-description{width:100%;min-height:200px;padding:16px;border:1px solid #d8dfe2;border-radius:12px;background:#fff;color:#191919;font:inherit;line-height:1.55;box-sizing:border-box;resize:vertical}
 .ebay-revise-description:focus{border-color:#08766d;outline:2px solid rgba(8,118,109,.18)}
 .ebay-revise-description.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 
@@ -279,15 +289,16 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
 .ebay-revise-custom-dropdown-option span{flex:1;min-width:0;font-size:13px;color:#1f2a2e;line-height:1.5;word-break:break-word}
 .ebay-revise-custom-dropdown-option small{flex:none;font-size:11px;color:#08766d;background:#e8f8f6;padding:2px 6px;border-radius:4px;white-space:nowrap}
 
-.ebay-revise-footer{position:absolute;left:0;right:0;bottom:0;height:86px;display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:0 34px;background:rgba(255,255,255,.96);border-top:1px solid #ddd;box-shadow:0 -8px 20px rgba(0,0,0,.05)}
-.ebay-revise-footer button{min-width:130px;height:48px;border:1px solid #767676;border-radius:24px;background:#fff;font-size:16px;font-weight:700}
+.ebay-revise-footer{position:sticky;left:0;right:0;bottom:0;flex:none;min-height:76px;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 34px;background:rgba(255,255,255,.97);backdrop-filter:blur(8px);border-top:1px solid #e0e4e4;box-shadow:0 -8px 20px rgba(0,0,0,.05)}
+.ebay-revise-footer>span{flex:1;min-width:0;font-size:13px;line-height:1.5;color:#52615f;text-align:left}
+.ebay-revise-footer button{flex:none;min-width:130px;height:46px;border:1px solid #767676;border-radius:24px;background:#fff;font-size:15px;font-weight:700}
 .ebay-revise-footer button.primary{background:#3665f3;color:#fff;border-color:#3665f3}
 .ebay-revise-footer button:disabled{opacity:.5}
 
 /* 内嵌模式（发布 tab 两栏对照）：不铺满视口，字号与列宽随容器 */
 .ebay-revise-inline{background:#f7f7f7;color:#191919;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;border-radius:16px;overflow:hidden}
 .ebay-revise-inline .ebay-revise-shell{height:auto;min-height:600px;position:relative}
-.ebay-revise-inline .ebay-revise-body{padding:20px 22px 100px}
+.ebay-revise-inline .ebay-revise-body{padding:20px 22px 24px}
 .ebay-revise-inline .ebay-revise-column{max-width:1024px}
 .ebay-revise-inline .ebay-revise-footer{position:sticky}
 
@@ -333,7 +344,7 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
 .ebay-revise-native-cn .ebay-media-local-note{display:block;margin:8px 0 0;font-size:13px;line-height:18px;color:#707070}
 .ebay-revise-native-cn .ebay-band-action-pill{gap:8px}
 /* L1：标题/物品类别/款式三段照现网中国态（量测 padding 32px 24px 0、无边框圆角、段题不 uppercase）。 */
-.ebay-revise-native-cn #ebay-revise-title,.ebay-revise-native-cn #ebay-revise-category,.ebay-revise-native-cn #ebay-revise-variations{background:transparent;border:0;border-radius:0;box-shadow:none;padding:32px 24px 0;gap:0}
+.ebay-revise-native-cn #ebay-revise-title,.ebay-revise-native-cn #ebay-revise-category,.ebay-revise-native-cn #ebay-revise-variations{background:#fff;border:1px solid #e8ecec;border-radius:16px;box-shadow:0 1px 2px rgba(0,0,0,.03);padding:20px 22px;gap:12px}
 .ebay-revise-native-cn #ebay-revise-title .ebay-revise-band-head h2,.ebay-revise-native-cn #ebay-revise-category .ebay-revise-band-head h2,.ebay-revise-native-cn #ebay-revise-variations .ebay-revise-band-head h2{text-transform:none;margin:0 0 12px}
 .ebay-revise-native-cn #ebay-revise-title .ebay-revise-field,.ebay-revise-native-cn #ebay-revise-category .ebay-revise-cols{margin:0}
 .ebay-revise-native-cn #ebay-revise-variations .ebay-variations-notice{margin:0}
