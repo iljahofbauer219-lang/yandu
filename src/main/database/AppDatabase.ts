@@ -3465,7 +3465,7 @@ export class AppDatabase {
 
   /** 我的货盘入选关系（warehouse_product_id 去重）；列表内容始终取自货盘仓库现行数据，总货盘删除后自动消失 */
   listMyPalletWarehouseIds(): string[] {
-    const rows = this.database.prepare(`SELECT warehouse_product_id FROM my_pallet_items ORDER BY added_at DESC`).all() as unknown as Array<{ warehouse_product_id: string }>
+    const rows = this.database.prepare(`SELECT warehouse_product_id FROM my_pallet_items ORDER BY added_at DESC, rowid DESC`).all() as unknown as Array<{ warehouse_product_id: string }>
     return rows.map(row => String(row.warehouse_product_id))
   }
 
