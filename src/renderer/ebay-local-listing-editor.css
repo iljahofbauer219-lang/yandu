@@ -169,6 +169,12 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
 .ebay-revise-category-row button:disabled{opacity:.55;cursor:not-allowed}
 .ebay-revise-category-row .ebay-revise-category-error,.ebay-revise-category-row .ebay-band-empty{flex:0 0 100%;margin:0}
 .ebay-revise-category-error{margin:0;padding:8px 10px;border-radius:8px;background:#fdecec;color:#b3261e;font-size:12px;line-height:1.5}
+.ebay-category-chinese{flex:0 0 100%;margin:0;font-size:12px;line-height:1.5;color:var(--yd-text-secondary,#52615f);overflow-wrap:anywhere}
+.ebay-category-coreterms{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 0;padding:8px 10px;border:1px dashed var(--yd-border,#d8dfe2);border-radius:10px;background:var(--yd-surface-muted,#f7f8f8)}
+.ebay-category-coreterms span{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:8px;font-size:12px;line-height:16px;font-weight:600}
+.ebay-category-coreterms small{font-size:11px;font-weight:400;opacity:.75}
+.ebay-category-coreterm-zh{border:1.5px solid #d23f57;background:#fdf9fa;color:#a12639}
+.ebay-category-coreterm-en{border:1.5px solid #0369a1;background:#f0f9ff;color:#075985}
 
 /* 05 类目属性：逐行「属性名 358px / 控件列 405×38 / 来源」，超过 6 行折叠为「显示更多」。
    358 与 405 是真页实测：标签列 x=325 起、控件 x=683 起且 w=405。 */

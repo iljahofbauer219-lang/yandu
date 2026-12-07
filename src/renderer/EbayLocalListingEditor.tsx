@@ -7,6 +7,7 @@ import { checkEbayPolicyCarrierItemId } from '../shared/ebayPolicyCarrier'
 import { EBAY_IMAGE_LIMIT } from '../shared/ebayUploadMediaPlan'
 import type { EbayListingRouteKind } from '../shared/ebayListingTarget'
 import type { EbayItemSpecificSlot, EbayItemSpecificsSection, EbaySuggestedSpecificsCard } from '../shared/ebayItemSpecificsModel'
+import { ebayCategoryChinese, ebayCategoryPathChinese } from '../shared/ebayCategoryChinese'
 import type { PlatformCategoryController } from './useEbayPlatformCategory'
 import './ebay-local-listing-editor.css'
 import './ebay-local-listing-pricing.css'
@@ -25,6 +26,7 @@ type Props={
   onSetCategory:(categoryId:string,categoryName:string)=>void
   onAutoClassify:()=>void
   platformCategory?:PlatformCategoryController
+  palletCoreTerms?:{zh:string;en:string}|null
   gaps:EbayFormGap[]
   businessPolicies:EbayStoreBusinessPolicy[]
   readingPolicies:boolean
@@ -200,7 +202,7 @@ function CustomCategoryDropdown({options,value,onChange,disabled,placeholder,sav
   )
 }
 
-export default function EbayLocalListingEditor({product,draft,uploading,preparing,categories,onChange,onClose,onUpload,onPrepare,onSetCategory,onAutoClassify,platformCategory,gaps,businessPolicies,readingPolicies,onReadPolicies,policyCarrierItemId,onPolicyCarrierItemIdChange,routeKind='revise',attributeSection,attributeSlotsAt='',suggestedCard=null,onReadSpecifics,onFillSpecifics,readingSpecifics=false,fillingSpecifics=false,specificsFilledAt='',nativeChinese=false,inline,mode='full'}:Props) {
+export default function EbayLocalListingEditor({product,draft,uploading,preparing,categories,onChange,onClose,onUpload,onPrepare,onSetCategory,onAutoClassify,platformCategory,palletCoreTerms,gaps,businessPolicies,readingPolicies,onReadPolicies,policyCarrierItemId,onPolicyCarrierItemIdChange,routeKind='revise',attributeSection,attributeSlotsAt='',suggestedCard=null,onReadSpecifics,onFillSpecifics,readingSpecifics=false,fillingSpecifics=false,specificsFilledAt='',nativeChinese=false,inline,mode='full'}:Props) {
   const fileInput=useRef<HTMLInputElement>(null)
   const [draggedId,setDraggedId]=useState('')
   // 视频瓦片左上的时长徽章照现网画（现网原文「00:41」）：只画媒体元素真读到的秒数，读不到就不画，不编 00:00
@@ -447,7 +449,9 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
                 {/* 现网左栏没有小标题：类目值是一条下划线值链，下面一行面包屑（14px 灰）；中国态照现网「在“…”中」。值与路径是数据，照本地存的原样画。 */}
                 {platformCategory?.savedName?(<>
                   <span className="ebay-value-link">{platformCategory.savedName.split(' > ').pop()}</span>
+                  <span className="ebay-category-chinese">中文：{ebayCategoryChinese(platformCategory.savedName.split(' > ').pop()||'')}</span>
                   <span className="ebay-value-secondary"><Bi en={`in ${platformCategory.savedName}`} zh={`在“${platformCategory.savedName}”中`}/></span>
+                  <span className="ebay-category-chinese">中文路径：{ebayCategoryPathChinese(platformCategory.savedName)}</span>
                 </>):null}
                 <p className="ebay-band-local-note">平台类目选择（本地）</p>
                 {platformCategory?(<>
@@ -464,10 +468,12 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
                   <button type="button" disabled={platformCategory.busy||!platformCategory.pick||platformCategory.pick===platformCategory.savedId} onClick={platformCategory.confirm}>确定</button>
                 </>):<p className="ebay-band-empty">本次没有可核对的平台类目；准备到 eBay 页面时在 Item category 逐项选择。</p>}
                 {platformCategory?.error&&<p className="ebay-revise-category-error" role="alert">{platformCategory.error}</p>}
+                <div className="ebay-category-coreterms"><span className="ebay-category-coreterm-zh"><small>中文产品</small>{palletCoreTerms?.zh||product.coreTermZh||'—'}</span><span className="ebay-category-coreterm-en"><small>英文产品</small>{palletCoreTerms?.en||product.coreTermEn||'—'}</span></div>
               </div>
               <div className="ebay-revise-category-row" data-ebay-col="right">
                 <h3><Bi en="Store category" zh="店铺类别"/></h3>
                 {product.categoryName?<span className="ebay-value-link">{product.categoryName}</span>:null}
+                {product.categoryName?<span className="ebay-category-chinese">中文：{ebayCategoryChinese(product.categoryName)}</span>:null}
                 <p className="ebay-band-local-note">店铺类目选择（本地）</p>
                 <select aria-label="本地产品类目" value={product.categoryId} onChange={event=>{const found=categories.find(item=>item.categoryId===event.target.value);if(found)onSetCategory(found.categoryId,found.name)}}>
                   <option value="">未分类</option>
