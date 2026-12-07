@@ -322,6 +322,12 @@ form label{font-size:12px;line-height:17px}
 .ebay-title-workbench .ebay-market-term-tag i{font-size:11px;color:var(--yd-text-secondary);font-style:normal}
 .ebay-title-workbench .ebay-market-term-tag em{margin-left:auto;font-size:11px;color:var(--yd-text-secondary);font-style:normal;white-space:nowrap}
 .ebay-title-workbench .ebay-market-latest-terms small{font-size:12px;line-height:1.5}
+.ebay-title-workbench .ebay-market-term-principles{display:grid;gap:var(--yd-space-2);padding:var(--yd-space-3);border:1px solid var(--yd-border);border-radius:var(--yd-radius-control);background:var(--yd-surface-muted)}
+.ebay-title-workbench .ebay-market-term-principles>b{font-size:13px;line-height:1.5;color:var(--yd-text-primary)}
+.ebay-title-workbench .ebay-market-term-principles ol{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--yd-space-2);margin:0;padding-left:18px;font-size:12px;line-height:1.6;color:var(--yd-text-secondary)}
+.ebay-title-workbench .ebay-market-term-principles li{min-width:0;overflow-wrap:anywhere}
+.ebay-title-workbench .ebay-market-term-principles p{margin:0;font-size:12px;line-height:1.6;color:var(--yd-text-primary);overflow-wrap:anywhere}
+@media(max-width:1200px){.ebay-title-workbench .ebay-market-term-principles ol{grid-template-columns:1fr}}
 .ebay-title-workbench .ebay-market-keyword-review article{gap:var(--yd-space-2);flex-wrap:wrap}
 .ebay-title-workbench .ebay-market-keyword-review article>div{min-width:0;overflow-wrap:anywhere}
 .ebay-title-workbench .ebay-market-keyword-review article b{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
