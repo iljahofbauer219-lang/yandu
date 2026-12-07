@@ -340,7 +340,7 @@ button[data-ebay-slot="section-action"]:disabled{background:#ececec;border-color
    h1 24px/600 lh32；段头 h2 16px/700；说明 14px/400 lh20 #191919 且 tips 链接同行；
    计数行 h48、上距 24；胶囊 12px/700 bg#f7f7f7 pad8/16 radius50）。裸文本继承父级字号字重。 */
 .ebay-revise-native-cn .ebay-revise-pagehead{padding:0 24px;margin:0}
-.ebay-revise-native-cn #ebay-revise-media{background:transparent;border:0;border-radius:0;box-shadow:none;padding:32px 24px 0;gap:0}
+.ebay-revise-native-cn #ebay-revise-media{background:#fff;border:1px solid #e8ecec;border-radius:16px;box-shadow:0 1px 2px rgba(0,0,0,.03);padding:20px 22px;gap:12px}
 .ebay-revise-native-cn .ebay-revise-band-head{padding:0;margin:0;border-bottom:0;gap:24px}
 .ebay-revise-native-cn .ebay-revise-band-head>div{display:block}
 .ebay-revise-native-cn #ebay-revise-media .ebay-revise-band-head h2{text-transform:none;margin:0 0 12px}

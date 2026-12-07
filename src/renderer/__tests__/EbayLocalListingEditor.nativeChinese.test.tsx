@@ -149,12 +149,12 @@ describe('内联编辑器 · 中国态样式守卫（现网 F1 量测值）', ()
     return css.slice(start, css.indexOf('}', start))
   }
 
-  it('媒体段去卡片化：透明底、无边框圆角、padding 32px 24px 0', () => {
+  it('媒体段卡片化：与标题段同规格白底灰边圆角 16、padding 20px 22px', () => {
     const b = block('.ebay-revise-native-cn #ebay-revise-media')
-    expect(b).toContain('background:transparent')
-    expect(b).toContain('border:0')
-    expect(b).toContain('border-radius:0')
-    expect(b).toContain('padding:32px 24px 0')
+    expect(b).toContain('background:#fff')
+    expect(b).toContain('border:1px solid #e8ecec')
+    expect(b).toContain('border-radius:16px')
+    expect(b).toContain('padding:20px 22px')
   })
 
   it('段头去分隔线与非正 padding，说明与 tips 同行内联', () => {
