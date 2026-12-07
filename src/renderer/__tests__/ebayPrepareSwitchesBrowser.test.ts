@@ -27,6 +27,7 @@ describe('eBay保存发布切浏览器执行', () => {
     const prepareIdx = seg.indexOf('window.desktop.ebay.prepareLocalProductRevision(product.id)')
     expect(switchIdx).toBeGreaterThan(-1)
     expect(prepareIdx).toBeGreaterThan(switchIdx)
-    expect(seg).toContain("setLocalEditorProductId('');setLocalEditorDraft(null);const filled=")
+    expect(seg).toContain("setActiveTab('browser');setLocalEditorProductId('');setLocalEditorDraft(null);const result=")
+    expect(seg).toContain("catch(reason){setLocalEditorProductId(productId);setLocalEditorDraft(savedDraft??draftAtClick);setActiveTab('local')")
   })
 })
