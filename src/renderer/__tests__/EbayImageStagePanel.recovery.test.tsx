@@ -192,6 +192,33 @@ describe('AI asset recovery in the real panel', () => {
     expect(host.textContent).toContain('✓ 已采纳')
   })
 
+  it('confirm refills a category whose kept reference is missing using the usable generated image', async () => {
+    const fresh = 'https://assets.test/ai-assets/fresh/01.png'
+    seed({ keptByCategory: { HERO: [originals[0]], PRODUCT: [originals[1]], PAIN_POINT: [originals[0]], SCENE: [old] },
+      simpleGenerated: [{ ...image, category: 'SCENE', url: fresh }], generated: [], simpleRegen: {},
+      simpleOrder: [originals[0], originals[1], fresh], preConfirmKept: null, assetRecovery: { [old]: missing, [fresh]: { sourceUrl: fresh, url: fresh, status: 'STORED' } } })
+    recover.mockResolvedValue({ items: [{ sourceUrl: fresh, url: fresh, status: 'STORED' }] })
+    await mount()
+    await click('确认所有最终图片')
+    const emitted = emit.mock.calls.at(-1)?.[0] || {}
+    expect(emitted.SCENE).toEqual([fresh])
+    expect(Object.keys(emitted).sort()).toEqual(['HERO', 'PAIN_POINT', 'PRODUCT', 'SCENE'])
+  })
+
+  it('keeps confirmed four-category adoption across remount instead of downgrading to order merge', async () => {
+    const fresh = 'https://assets.test/ai-assets/fresh/01.png'
+    seed({ keptByCategory: { HERO: [originals[0]], PRODUCT: [originals[1]], PAIN_POINT: [originals[0]], SCENE: [old] },
+      simpleGenerated: [{ ...image, category: 'SCENE', url: fresh }], generated: [], simpleRegen: {},
+      simpleOrder: [originals[0], originals[1], fresh], preConfirmKept: null, assetRecovery: { [old]: missing, [fresh]: { sourceUrl: fresh, url: fresh, status: 'STORED' } } })
+    recover.mockResolvedValue({ items: [{ sourceUrl: fresh, url: fresh, status: 'STORED' }] })
+    await mount()
+    await click('确认所有最终图片')
+    await act(async () => root.unmount()); root = createRoot(host)
+    await mount()
+    const emitted = emit.mock.calls.at(-1)?.[0] || {}
+    expect(Object.keys(emitted).sort()).toEqual(['HERO', 'PAIN_POINT', 'PRODUCT', 'SCENE'])
+  })
+
   it('turns a stored image load failure into recoverable state and persists it', async () => {
     seed(); recover.mockResolvedValue({ items: [recovered] }); await mount()
     const img = host.querySelector(`img[src="${stored}"]`)!

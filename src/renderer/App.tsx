@@ -5272,6 +5272,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const pricingImageBlockers=[
     !imageVisualReport&&!premiumRestoreCarrier?'图片自动初步检查未完成':'',
     finalImageUrls.length===0?(acceptedImagePurposes.length?`四类图片仅确认 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类`:'四类最终图片尚未确认'):'',
+    !imageAdoptionComplete?`四类图片仅确认 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类（缺：${ebayImagePurposes.filter(purpose=>!acceptedImagePurposes.includes(purpose)).map(purpose=>ebayImagePurposeLabels[purpose]).join('、')}）`:'',
     finalImageChecking?'最终图集正在自动检查':'',
     !finalImageChecking&&!finalImageInspection?'最终图集检查尚未返回':'',
     finalImageInspection?.blocked?`最终图集有 ${finalImageInspection.blocked} 张未通过`:'',

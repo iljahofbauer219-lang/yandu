@@ -43,11 +43,24 @@ describe('确认键与补齐接线', () => {
   it('无排序图时确认键禁用', () => {
     expect(panel).toContain('disabled={!simpleOrderEffective.length} onClick={confirmAllFinalImages}')
   })
+
+  it('确认补齐先剔除不可用采纳引用，缺类优先可用生成图', () => {
+    expect(panel).toContain('const usableKept =')
+    expect(panel).toContain('kept: usableKept(),')
+  })
+
+  it('简版排序回传在已确认态以排序为底补确认缺类，不被排序合并降级', () => {
+    expect(panel).toContain('emit(preConfirmKept ? { ...usableKept(), ...merged } : merged)')
+  })
 })
 
 describe('门禁判据不放宽', () => {
   it('存优品仍须 imageAdoptionComplete（确认键通过补齐采纳态满足它）', () => {
     expect(app).toContain("if(!imageAdoptionComplete){setEbayError('请先完成图片自然化处理并确认所有最终图片。')")
     expect(app).toContain('const imageAdoptionComplete=Boolean(allImagePurposesAccepted&&confirmedGeneratedImageUrls.length)')
+  })
+
+  it('售价门禁清单与保存守卫同口径：四类未齐逐条点名缺类，绿按钮不弹回', () => {
+    expect(app).toContain("!imageAdoptionComplete?`四类图片仅确认 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类（缺：${ebayImagePurposes.filter(purpose=>!acceptedImagePurposes.includes(purpose)).map(purpose=>ebayImagePurposeLabels[purpose]).join('、')}）`")
   })
 })

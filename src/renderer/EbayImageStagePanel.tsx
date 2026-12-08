@@ -614,16 +614,25 @@ function EbayImageStageSession(props: Props) {
     })
   }
 
+  /** 已采纳且恢复判定可用的引用；确认与已确认态回传共用，破图/待转存不算已采纳 */
+  const usableKept = () => Object.fromEntries(Object.entries(keptByCategory).map(([category, urls]) => [category, (urls || []).filter(usable)]).filter(([, urls]) => (urls as string[]).length)) as Partial<Record<EbayImageCategory, string[]>>
+  /** 确认/排序回传共用的可用源与可用生成图，保证两条出口同一补齐口径 */
+  const confirmSources = () => props.sourceImages.map((url, index) => ({ url, role: props.sourceRoles[index] || 'DETAIL' })).filter(image => usable(image.url) && !isGeneratedSource(image.url))
+  const confirmGenerated = () => {
+    const byCategory: Partial<Record<EbayImageCategory, string[]>> = {}
+    for (const image of (lane === 'simple' ? simpleGenerated : generated).filter(image => usable(image.url))) {
+      byCategory[image.category] = [...(byCategory[image.category] || []), image.url]
+    }
+    return byCategory
+  }
+
   /** 「确认所有最终图片」：缺类沿用已选原图/该类生成图补齐为最终图，落采纳态供存优品门禁；preConfirmKept 留确认前快照供撤销 */
   const confirmAllFinalImages = () => {
-    const generatedByCategory: Partial<Record<EbayImageCategory, string[]>> = {}
-    for (const image of (lane === 'simple' ? simpleGenerated : generated).filter(image => usable(image.url))) {
-      generatedByCategory[image.category] = [...(generatedByCategory[image.category] || []), image.url]
-    }
+    // 已采纳但恢复判定不可用（破图/待转存）的引用不算已采纳，交给缺类补齐换可用图，避免确认态静默少一类
     const filled = fillMissingFinalCategories({
-      kept: keptByCategory,
-      sources: props.sourceImages.map((url, index) => ({ url, role: props.sourceRoles[index] || 'DETAIL' })).filter(image => usable(image.url) && !isGeneratedSource(image.url)),
-      generated: generatedByCategory
+      kept: usableKept(),
+      sources: confirmSources(),
+      generated: confirmGenerated()
     })
     setPreConfirmKept(keptByCategory)
     setKeptByCategory(filled)
@@ -792,7 +801,9 @@ function EbayImageStageSession(props: Props) {
     if (lane !== 'simple') return
     if (simpleOrder.join('|') !== simpleOrderKey) setSimpleOrder(simpleOrderEffective)
     persist({ simpleOrder: simpleOrderEffective })
-    emit(mergeSimpleGalleryOrder(simpleOrderEffective, simpleMembers))
+    // 已确认态以排序合并为底、用确认采纳态补缺类，避免重挂载/恢复刷新把确认补出的类覆盖丢（少一类）
+    const merged = mergeSimpleGalleryOrder(simpleOrderEffective, simpleMembers)
+    emit(preConfirmKept ? { ...usableKept(), ...merged } : merged)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [simpleOrderKey, simpleMembersKey, lane, assetRecovery])
 
