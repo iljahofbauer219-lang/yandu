@@ -493,6 +493,7 @@ contextBridge.exposeInMainWorld('desktop', {
     downloadLocalProductMedia: (localProductId:string,urls:string[]):Promise<{media:EbayLocalProductMedia[];failures:string[]}> => ipcRenderer.invoke('ebay:local-products:media-download',localProductId,urls),
     inspectLocalProductImages: (localProductId:string):Promise<EbayImageVisualInspectionReport> => ipcRenderer.invoke('ebay:local-products:inspect-visual',localProductId),
     inspectFinalImages: (imageUrls:string[]):Promise<EbayImageInspectionReport> => ipcRenderer.invoke('ebay:images:inspect-final',imageUrls),
+    removeUnrecoverableImages: (imageUrls:string[]):Promise<{drafts:number;products:number;removed:string[]}> => ipcRenderer.invoke('ebay:images:remove-unrecoverable',imageUrls),
     localProductImageVisualReport: (localProductId:string):Promise<EbayImageVisualInspectionReport|null> => ipcRenderer.invoke('ebay:local-products:visual-report',localProductId),
     reviewLocalProductImageRule: (input:EbayImageVisualReviewInput):Promise<EbayImageVisualInspectionReport> => ipcRenderer.invoke('ebay:local-products:visual-review',input),
     localProductRequirements: (storeId:string,listingId:string,title:string,categoryId='',productId=''):Promise<EbayLocalListingRequirements> => ipcRenderer.invoke('ebay:local-products:requirements',storeId,listingId,title,categoryId,productId),

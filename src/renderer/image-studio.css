@@ -507,3 +507,7 @@ button.ebay-market-card-media { width:100%; border:0; cursor:pointer; font:inher
 .ebay-browser-tabs button:focus-visible,.ebay-address-bar button:focus-visible,.ebay-address-bar input:focus-visible{outline:none;box-shadow:0 0 0 2px #fff,0 0 0 4px var(--yd-content-brand-bright,#08766d)}
 .browser-heading-actions .translation-trigger{height:32px;min-height:32px;font-size:12px}
 .browser-heading-actions .ebay-fill-actions button{height:32px;min-height:32px;font-size:12px}
+/* 失效图提醒：窄侧栏里文字与两个动作按钮同行会把文案挤成一字一行，改为文案整段在上、按钮换行在下 */
+.ebay-error-notice.dead-image-notice{flex-direction:column;align-items:stretch;gap:8px}
+.ebay-error-notice.dead-image-notice>div{display:flex;flex-wrap:wrap;gap:8px}
+.ebay-error-notice.dead-image-notice button[type="button"]{margin-left:0}

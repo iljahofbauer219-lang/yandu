@@ -423,6 +423,7 @@ declare global {
         downloadLocalProductMedia(localProductId:string,urls:string[]):Promise<{media:EbayLocalProductMedia[];failures:string[]}>
         inspectLocalProductImages(localProductId:string):Promise<EbayImageVisualInspectionReport>
         inspectFinalImages(imageUrls:string[]):Promise<EbayImageInspectionReport>
+        removeUnrecoverableImages(imageUrls:string[]):Promise<{drafts:number;products:number;removed:string[]}>
         localProductImageVisualReport(localProductId:string):Promise<EbayImageVisualInspectionReport|null>
         reviewLocalProductImageRule(input:EbayImageVisualReviewInput):Promise<EbayImageVisualInspectionReport>
         localProductRequirements(storeId:string,listingId:string,title:string,categoryId?:string,productId?:string):Promise<EbayLocalListingRequirements>

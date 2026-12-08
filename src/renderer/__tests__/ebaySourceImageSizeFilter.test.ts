@@ -7,7 +7,7 @@ import { declaredRemoteImageSize } from '../../shared/ebayImageSourceSize'
 // 尺寸过滤把 0×0 误判为「已知过小」剔光全部源图。0 值必须视为无尺寸信息保留。
 const source = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8')
 
-function extractFilter(): (url: string) => boolean {
+function extractFilter(deadUrls: string[] = []): (url: string) => boolean {
   const match = source.match(
     /const selectedSourceImages=selectedSourceImagesRaw\.filter\((url=>\{[\s\S]*?\n {2}\})\)/
   )
@@ -16,9 +16,10 @@ function extractFilter(): (url: string) => boolean {
   const factory = new Function(
     'remoteUrlToSizeMap',
     'declaredRemoteImageSize',
+    'deadSourceUrlSet',
     `return ${body}`
-  ) as (map: Map<string, { width: number; height: number }>, fn: typeof declaredRemoteImageSize) => (url: string) => boolean
-  return factory(sizeMap, declaredRemoteImageSize)
+  ) as (map: Map<string, { width: number; height: number }>, fn: typeof declaredRemoteImageSize, dead: Set<string>) => (url: string) => boolean
+  return factory(sizeMap, declaredRemoteImageSize, new Set(deadUrls))
 }
 
 const sizeMap = new Map<string, { width: number; height: number }>()
@@ -82,6 +83,15 @@ describe('selectedSourceImages 尺寸过滤：0 值尺寸不得误判小图', ()
     sizeMap.set('https://b2bfiles1.gigab2b.cn/image/a.png?x-oss-process=image%2Fresize%2Cw_368%2Ch_368%2Cm_pad', { width: 1188, height: 1188 })
     const filter = extractFilter()
     expect(filter('https://b2bfiles1.gigab2b.cn/image/a.png?x-oss-process=image%2Fresize%2Cw_368%2Ch_368%2Cm_pad')).toBe(false)
+  })
+
+  it('地址已失效且本机无字节的原图不进最终图集，其余原图不受影响', () => {
+    sizeMap.clear()
+    sizeMap.set('https://example.com/dead.jpg', { width: 0, height: 0 })
+    sizeMap.set('https://example.com/alive.jpg', { width: 800, height: 800 })
+    const filter = extractFilter(['https://example.com/dead.jpg'])
+    expect(filter('https://example.com/dead.jpg')).toBe(false)
+    expect(filter('https://example.com/alive.jpg')).toBe(true)
   })
 })
 

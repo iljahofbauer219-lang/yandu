@@ -41,11 +41,33 @@ describe('AI image persistence boundaries', () => {
     expect(save).not.toHaveBeenCalled()
     expect(draft.imageUrl).toBe(source)
   })
-  it('rejects a distinct unresolved embedded listing image without saving', async () => {
+  it('drops an unrecoverable gallery-only image with a full Chinese warning instead of blocking the save', async () => {
+    const save = vi.fn(input => input)
+    const original = `${serverUrl}/product-pages/page/assets/01.jpg`
+    recovery.run.mockResolvedValue({ items: [{ sourceUrl: source, url: '', status: 'MISSING', error: '原图片地址已失效（403），本机暂无可恢复字节' }] })
+    const result = await savePersistedOptimizationDraft({ ...draft, imageUrl: original, imageUrls: [original] }, { serverUrl, accessToken: 'token' }, save)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(result.imageUrl).toBe(original)
+    expect(result.imageUrls).toEqual([original])
+    expect(result.listing.imageUrls).toEqual([])
+    expect(result.listing.imageUrl).toBe(original)
+    expect(result.aiAssetRehostWarnings).toHaveLength(1)
+    expect(result.aiAssetRehostWarnings[0]).toContain('已从本次保存的图集中移除')
+    expect(result.aiAssetRehostWarnings[0]).toContain('原图片地址已失效（403），本机暂无可恢复字节')
+  })
+  it('keeps a surviving gallery image as the listing main image when the dead one was first', async () => {
+    const save = vi.fn(input => input)
+    const alive = `${serverUrl}/product-pages/page/assets/02.jpg`
+    recovery.run.mockResolvedValue({ items: [{ sourceUrl: source, url: '', status: 'MISSING', error: '原图片地址已失效（403）' }] })
+    const result = await savePersistedOptimizationDraft({ ...draft, imageUrl: alive, imageUrls: [alive], listing: { imageUrl: source, imageUrls: [source, alive] } as never }, { serverUrl, accessToken: 'token' }, save)
+    expect(result.listing.imageUrls).toEqual([alive])
+    expect(result.listing.imageUrl).toBe(alive)
+  })
+  it('still refuses to save when an image of the final set cannot be persisted', async () => {
     const save = vi.fn()
     const original = `${serverUrl}/product-pages/page/assets/01.jpg`
     recovery.run.mockResolvedValue({ items: [{ sourceUrl: source, url: '', status: 'MISSING', error: '原图待恢复' }] })
-    await expect(savePersistedOptimizationDraft({ ...draft, imageUrl: original, imageUrls: [original] }, { serverUrl, accessToken: 'token' }, save)).rejects.toThrow('原图待恢复')
+    await expect(savePersistedOptimizationDraft({ ...draft, imageUrl: original, imageUrls: [original, source] }, { serverUrl, accessToken: 'token' }, save)).rejects.toThrow('原图待恢复')
     expect(save).not.toHaveBeenCalled()
   })
   it('replaces final and embedded listing references together, retaining other data', async () => {

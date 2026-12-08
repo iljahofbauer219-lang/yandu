@@ -48,6 +48,7 @@ import { PUBLIC_IP_PROBE_TIMEOUT_MS, PUBLIC_IP_PROBE_URL, PUBLIC_IP_TRANSPORTS, 
 import { UPDATE_POLL_INTERVAL_MS, UPDATE_RETRY_DELAY_MS } from '../shared/appUpdatePolicy'
 import { imageHashService, confinedLocalMediaPath, imageContentTypeForPath } from './services/ImageHashService'
 import { mapWithConcurrency } from '../shared/mapWithConcurrency'
+import { isDefinitelyDeadImage } from '../shared/ebayDeadImage'
 import { parseEbayListingsReport } from './services/EbayReportService'
 import { ServerProcessManager } from './services/ServerProcessManager'
 import { MaxkbKnowledgeService } from './services/MaxkbKnowledgeService'
@@ -3609,6 +3610,16 @@ ipcMain.handle('ebay:local-products:inspect-visual', async (_event, localProduct
   return database.saveEbayImageVisualInspection(localProductId,hydrated.snapshot,report)
 })
 ipcMain.handle('ebay:images:inspect-final', (_event, imageUrls:string[]):Promise<EbayImageInspectionReport> => inspectEbayImages(imageUrls))
+// 剔除失效图引用：先逐张复检，只有上游明确答复地址失效（403/404/410）才允许删，避免网络抖动误删健康图
+ipcMain.handle('ebay:images:remove-unrecoverable', async (_event, imageUrls:string[]) => {
+  if(!database)throw new Error('eBay 本地产品库尚未初始化')
+  const unique=[...new Set((imageUrls||[]).filter(Boolean))]
+  if(!unique.length)return {drafts:0,products:0,removed:[]}
+  const inspected=await Promise.all(unique.map(async url=>({url,image:(await inspectEbayImages([url])).images[0]})))
+  const unconfirmed=inspected.filter(item=>!isDefinitelyDeadImage(item.image)).map(item=>item.url)
+  if(unconfirmed.length)throw new Error(`以下图片未确认失效（仍可读取或只是网络异常），本次没有移除任何图片：${unconfirmed.join('、')}`)
+  return {...database.removeEbayImageReferences(unique),removed:unique}
+})
 ipcMain.handle('ebay:local-products:specifics-section', (_event, productId:string) => database?.getEbaySpecificsSection(productId) ?? null)
 ipcMain.handle('ebay:category-specifics:get', (_event, storeId:string, categoryKey:string) => database?.getEbayCategorySpecificsSection(storeId,categoryKey) ?? null)
 ipcMain.handle('ebay:local-products:visual-report', (_event, localProductId:string):EbayImageVisualInspectionReport|null => database?.getEbayImageVisualInspection(localProductId) ?? null)

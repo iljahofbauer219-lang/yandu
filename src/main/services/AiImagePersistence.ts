@@ -27,18 +27,33 @@ export async function savePersistedOptimizationDraft<T>(input: EbayOptimizationD
       return url.origin === root.origin && (url.pathname.startsWith('/ai-assets/') || url.pathname.startsWith('/product-pages/'))
     } catch { return false }
   }
-  const urls = [...new Set([input.imageUrl, ...(input.imageUrls || []), input.listing.imageUrl, ...(input.listing.imageUrls || [])].filter(Boolean))]
-  const targets = urls.filter(url => !(ownAsset(url) && new URL(url).pathname.startsWith('/product-pages/')))
+  const ownOriginal = (value: string) => {
+    try {
+      const url = new URL(value)
+      return url.origin === root.origin && url.pathname.startsWith('/product-pages/')
+    } catch { return false }
+  }
+  const finalUrls = [...new Set([input.imageUrl, ...(input.imageUrls || [])].filter(Boolean))]
+  const galleryUrls = [...new Set([input.listing.imageUrl, ...(input.listing.imageUrls || [])].filter(Boolean))]
+  const targets = [...new Set([...finalUrls, ...galleryUrls])].filter(url => !ownOriginal(url))
   const { items } = targets.length ? await recoverGeneratedMediaUrls({ ...session, urls: targets, verifyStored: true }) : { items: [] }
-  const failures = targets.filter(url => !items.some(item => item.sourceUrl === url && item.status === 'STORED' && ownAsset(item.url)))
-  if (failures.length) throw new Error(`图片尚未全部保存到服务器，原草稿未修改：${failures.map((url, index) => `第 ${index + 1} 项：${items.find(item => item.sourceUrl === url)?.error || '待转存，请在图片优化中重试转存'}`).join('；')}`)
+  const persisted = (url: string) => ownOriginal(url) || items.some(item => item.sourceUrl === url && item.status === 'STORED' && ownAsset(item.url))
+  const reason = (url: string) => items.find(item => item.sourceUrl === url)?.error || '待转存，请在图片优化中重试转存'
+  const describe = (urls: string[]) => urls.map((url, index) => `第 ${index + 1} 项：${reason(url)}`).join('；')
+  // 最终图集必须全部转存成功；仅出现在原图图集里的失效图不再阻断整单保存
+  const finalFailures = finalUrls.filter(url => !persisted(url))
+  if (finalFailures.length) throw new Error(`图片尚未全部保存到服务器，原草稿未修改：${describe(finalFailures)}`)
+  const dropped = galleryUrls.filter(url => !finalUrls.includes(url) && !persisted(url))
   const map = new Map(items.map(item => [item.sourceUrl, item.url]))
   const replace = (url: string) => map.get(url) || url
+  const keep = (url: string) => (dropped.includes(url) ? '' : replace(url))
+  const listingImageUrls = (input.listing.imageUrls || []).map(keep).filter(Boolean)
+  const listingImageUrl = keep(input.listing.imageUrl) || listingImageUrls[0] || replace(input.imageUrl) || ''
   return save({
     ...input,
     imageUrl: replace(input.imageUrl),
     imageUrls: input.imageUrls?.map(replace),
-    listing: { ...input.listing, imageUrl: replace(input.listing.imageUrl), imageUrls: input.listing.imageUrls?.map(replace) },
-    aiAssetRehostWarnings: []
+    listing: { ...input.listing, imageUrl: listingImageUrl, imageUrls: listingImageUrls },
+    aiAssetRehostWarnings: dropped.length ? [`图集中有 ${dropped.length} 张原图地址已失效且本机无法恢复，已从本次保存的图集中移除：${describe(dropped)}`] : []
   })
 }

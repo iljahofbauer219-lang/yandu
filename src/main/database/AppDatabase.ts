@@ -1987,6 +1987,61 @@ export class AppDatabase {
     }
   }
 
+  /** 剔除已确认失效且本机无法恢复的图片引用：草稿与最新快照各留备份，历史快照保留为回滚证据。 */
+  removeEbayImageReferences(urls:string[]):{drafts:number;products:number} {
+    const dead=new Set(urls.filter(Boolean))
+    if(!dead.size)return {drafts:0,products:0}
+    const strip=<T extends {imageUrl?:string;imageUrls?:string[]}>(value:T):T=>{
+      const imageUrls=Array.isArray(value.imageUrls)?value.imageUrls.filter(url=>!dead.has(url)):value.imageUrls
+      const imageUrl=typeof value.imageUrl==='string'&&dead.has(value.imageUrl)?(imageUrls?.[0]||''):value.imageUrl
+      return {...value,...(typeof value.imageUrl==='string'?{imageUrl}:{}),...(Array.isArray(value.imageUrls)?{imageUrls}:{})}
+    }
+    let drafts=0
+    let products=0
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      this.database.exec(`CREATE TABLE IF NOT EXISTS ebay_ai_asset_recovery_backups (
+        id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, payload TEXT NOT NULL,
+        status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, backed_up_at TEXT NOT NULL
+      )`)
+      const now=new Date().toISOString()
+      const draftRows=this.database.prepare('SELECT id,payload,status,created_at,updated_at FROM ebay_optimization_drafts').all() as Array<{id:string;payload:string;status:string;created_at:string;updated_at:string}>
+      for(const row of draftRows) {
+        const draft=JSON.parse(row.payload) as EbayOptimizationDraft
+        const updated={...strip(draft),listing:strip(draft.listing)}
+        if(JSON.stringify(updated)===JSON.stringify(draft))continue
+        this.database.prepare('INSERT INTO ebay_ai_asset_recovery_backups (id,draft_id,payload,status,created_at,updated_at,backed_up_at) VALUES (?,?,?,?,?,?,?)').run(crypto.randomUUID(),row.id,row.payload,row.status,row.created_at,row.updated_at,now)
+        this.database.prepare('UPDATE ebay_optimization_drafts SET payload=? WHERE id=?').run(JSON.stringify(updated),row.id)
+        drafts++
+      }
+      const rows=this.database.prepare(`SELECT p.id,p.version_count,s.payload FROM ebay_local_products p JOIN ebay_local_product_snapshots s ON s.id=p.latest_snapshot_id`).all() as Array<{id:string;version_count:number;payload:string}>
+      const insertMedia=this.database.prepare(`INSERT INTO ebay_local_product_media (id,media_key,snapshot_id,media_type,sort_order,remote_url,local_path,mime_type,width,height,file_size,sha256,download_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      for(const row of rows) {
+        const previous=JSON.parse(row.payload) as EbayLocalProductSnapshot
+        const kept=previous.media.filter(item=>!dead.has(item.remoteUrl))
+        // 只有真的删了图才重排 sortOrder，避免为无关商品生成新版本
+        const media=kept.length===previous.media.length?previous.media:kept.map((item,index)=>({...item,sortOrder:index}))
+        const listing=strip(previous.sourceListing)
+        const details=strip(previous.details)
+        if(media===previous.media&&JSON.stringify(listing)===JSON.stringify(previous.sourceListing)&&JSON.stringify(details)===JSON.stringify(previous.details))continue
+        const contentHash=createHash('sha256').update(JSON.stringify({
+          listing,details,
+          media:media.map(item=>({remoteUrl:item.remoteUrl,localPath:item.localPath,fileSize:item.fileSize,sha256:item.sha256,downloadStatus:item.downloadStatus}))
+        })).digest('hex')
+        const snapshot:EbayLocalProductSnapshot={...previous,id:crypto.randomUUID(),version:row.version_count+1,sourceListing:listing,details,media,contentHash,capturedAt:now}
+        this.database.prepare('INSERT INTO ebay_local_product_snapshots (id,local_product_id,version,payload,content_hash,captured_at) VALUES (?,?,?,?,?,?)').run(snapshot.id,row.id,snapshot.version,JSON.stringify(snapshot),contentHash,now)
+        for(const item of media)insertMedia.run(crypto.randomUUID(),item.id,snapshot.id,item.mediaType,item.sortOrder,item.remoteUrl,item.localPath,item.mimeType,item.width,item.height,item.fileSize||0,item.sha256,item.downloadStatus)
+        this.database.prepare('UPDATE ebay_local_products SET latest_snapshot_id=?,version_count=?,updated_at=? WHERE id=?').run(snapshot.id,snapshot.version,now,row.id)
+        products++
+      }
+      this.database.exec('COMMIT')
+    } catch(error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+    return {drafts,products}
+  }
+
   validateEbayOptimizationDraft(draftId:string):EbayPublishComplianceValidation {
     const row=this.database.prepare(`SELECT payload FROM ebay_optimization_drafts WHERE id=?`).get(draftId) as {payload:string}|undefined
     if(!row)throw new Error('优品草稿不存在，请刷新后重试')

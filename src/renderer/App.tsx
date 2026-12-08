@@ -27,6 +27,7 @@ import { auditEbayTitle } from '../shared/ebayTitleAudit'
 import { topMarketingSearchTerms } from '../shared/ebayImageCategoryPlan'
 import { buildSourceComplianceChecks } from '../shared/ebayImageSimpleLane'
 import { declaredRemoteImageSize } from '../shared/ebayImageSourceSize'
+import { isDefinitelyDeadImage } from '../shared/ebayDeadImage'
 import type { EbayTitleDecision } from '../shared/contracts'
 import { badgeFallbackScore } from '../shared/badgeScore'
 import { shouldAutoEnterGigaLogin } from '../shared/supplyAutoEnter'
@@ -3779,6 +3780,9 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [manuallyAcceptedShots,setManuallyAcceptedShots]=useState<Record<string,string>>({})
   const [finalImageInspection,setFinalImageInspection]=useState<EbayImageInspectionReport|null>(null)
   const [finalImageChecking,setFinalImageChecking]=useState(false)
+  // 最终图集检查确认「地址已失效且本机无字节」的原图：整单保存不再被它卡死，但必须从最终图集里剔除并点名
+  const [deadSourceUrls,setDeadSourceUrls]=useState<string[]>([])
+  const probedSourceUrls=useRef(new Set<string>())
   const [imageDefaultModel,setImageDefaultModel]=useState(()=>readEbayImageDefaultModel())
   const [contentResult,setContentResult]=useState<EbayContentOptimizationResult|null>(null)
   const [contentResultTitle,setContentResultTitle]=useState('')
@@ -4243,13 +4247,16 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     (selectedLocalProduct?.snapshot.media||[]).map(media=>[media.remoteUrl,{width:media.width,height:media.height}])
   )
   const selectedSourceImagesRaw=selectedListing?[...(selectedListing.imageUrls||[]),selectedListing.imageUrl].filter((value,index,array)=>value&&array.indexOf(value)===index):[]
+  const deadSourceUrlSet=new Set(deadSourceUrls)
   // 过滤掉尺寸过小的图片（最长边<500px）：URL 声明尺寸优先（尺寸表记的是原图尺寸），保持与「查看页面」口径一致
   const selectedSourceImages=selectedSourceImagesRaw.filter(url=>{
+    if(deadSourceUrlSet.has(url))return false // 地址已失效且本机无字节的原图不进最终图集
     const size=declaredRemoteImageSize(url)||remoteUrlToSizeMap.get(url)
     if(!size||Math.max(size.width,size.height)<=0)return true // 无尺寸信息或 FAILED 媒体的 0 值尺寸视为未知，保留（0×0 不是「已知过小」）
     return Math.max(size.width,size.height)>=500
   })
   const selectedSourceImagesKey=selectedSourceImages.join('|')
+  const selectedSourceImagesRawKey=selectedSourceImagesRaw.join('|')
   const ebayImageTouchedUrls=selectedListing?readEbayImageSourceTouched(selectedListing.listingId):new Set<string>()
   const curatedImageSourceEntries=selectedSourceImages.map((url,index)=>{
     const defaultEnabled=true
@@ -4679,7 +4686,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(premium.storeId))
             setNotice(`已后台找回在线商品 ${found.itemId}；下次进入发布将打开 eBay 修改页，不重复新建。`)
           }
-        }catch{/* 找回失败不阻断已打开的编辑器 */}
+        }catch(reason){setEbayError(readableError(reason,'后台找回在线商品失败；编辑器已正常打开，可稍后重试。'))}
       })()
     }
   }
@@ -5114,7 +5121,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const imageAdoptionComplete=Boolean(allImagePurposesAccepted&&confirmedGeneratedImageUrls.length)
   const finalImageUrls=(()=>{
     const images=[...selectedSourceImages]
-    if(!images.length&&selectedListing?.imageUrl)images.push(selectedListing.imageUrl)
+    if(!images.length&&selectedListing?.imageUrl&&!deadSourceUrlSet.has(selectedListing.imageUrl))images.push(selectedListing.imageUrl)
     // 主图替换原图列表第 1 张
     const heroUrl=(confirmedGeneratedImages.HERO||[])[0]
     if(heroUrl){if(images.length)images[0]=heroUrl;else images.push(heroUrl)}
@@ -5126,7 +5133,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     return [...new Set(images.filter(Boolean))]
   })()
   const finalImageFingerprint=finalImageUrls.map(url=>url.startsWith('data:image/')?`${url.slice(0,32)}:${url.length}:${url.slice(-48)}`:url).join('|')
-  const optimizedImage=finalImageUrls[0]||selectedSourceImage||selectedListing?.imageUrl||''
+  const optimizedImage=finalImageUrls[0]||selectedSourceImage||(selectedListing?.imageUrl&&!deadSourceUrlSet.has(selectedListing.imageUrl)?selectedListing.imageUrl:'')||''
   const complianceRequest:ComplianceCheckRequest|null=selectedListing?{productId:selectedListing.id,platform:'EBAY',marketplaceSite:selectedListing.marketplaceId||'EBAY_US',country:ebayCountryForMarketplace(selectedListing.marketplaceId||'EBAY_US'),categoryId:selectedListing.categoryId,categoryName:selectedListing.categoryName,title:selectedTitle||selectedOriginalTitle||selectedListing.title,description:titleResult?.description||selectedLocalProduct?.snapshot.details.descriptionText||selectedLocalProduct?.snapshot.details.descriptionHtml||'',imageUrl:optimizedImage,itemSpecifics:(titleResult?.itemSpecifics||selectedListing.itemSpecifics||[]).map(item=>({name:item.name,value:item.value}))}:null
   const complianceInputFingerprint=complianceRequest?complianceCheckFingerprint(complianceRequest):''
   const complianceIsCurrent=Boolean(complianceCheck&&complianceCheck.inputFingerprint===complianceInputFingerprint&&complianceCheck.gateStatus!=='RECHECK_REQUIRED')
@@ -5166,6 +5173,46 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     },400)
     return()=>{cancelled=true;window.clearTimeout(timer);setFinalImageChecking(false)}
   },[finalImageFingerprint])
+  useEffect(()=>{setDeadSourceUrls([]);probedSourceUrls.current=new Set()},[selectedListing?.listingId])
+  useEffect(()=>{
+    if(!finalImageInspection)return
+    const deadKeys=new Set(finalImageInspection.images.filter(image=>isDefinitelyDeadImage(image)).map(image=>ebayDisplayImage(image.url)))
+    if(!deadKeys.size)return
+    const matched=selectedSourceImagesRaw.filter(url=>deadKeys.has(ebayDisplayImage(url)))
+    if(!matched.length)return
+    setDeadSourceUrls(current=>{const next=[...new Set([...current,...matched])];return next.length===current.length?current:next})
+  },[finalImageInspection,selectedSourceImagesRawKey])
+  // 最终图集看不到的图集原图（例如被主图替换掉的那张）单独探测一次，否则藏在图集里的死链永远不会浮出来
+  useEffect(()=>{
+    if(activeTab!=='optimize'||!selectedListing)return
+    const finalKeys=new Set(finalImageUrls.map(ebayDisplayImage))
+    const pending=selectedSourceImagesRaw.filter(url=>!finalKeys.has(ebayDisplayImage(url))&&!probedSourceUrls.current.has(url))
+    if(!pending.length)return
+    pending.forEach(url=>probedSourceUrls.current.add(url))
+    let cancelled=false
+    const timer=window.setTimeout(()=>{
+      void window.desktop.ebay.inspectFinalImages(pending).then(report=>{
+        if(cancelled)return
+        const deadKeys=new Set(report.images.filter(image=>isDefinitelyDeadImage(image)).map(image=>ebayDisplayImage(image.url)))
+        const matched=pending.filter(url=>deadKeys.has(ebayDisplayImage(url)))
+        if(!matched.length)return
+        setDeadSourceUrls(current=>{const next=[...new Set([...current,...matched])];return next.length===current.length?current:next})
+      }).catch(()=>undefined)
+    },800)
+    return()=>{cancelled=true;window.clearTimeout(timer)}
+  },[activeTab,selectedListing?.listingId,selectedSourceImagesRawKey,finalImageFingerprint])
+  const deadSourceUrlsInListing=deadSourceUrls.filter(url=>selectedSourceImagesRaw.includes(url))
+  const removeDeadSourceImages=async()=>{
+    if(!activeStore||!deadSourceUrlsInListing.length)return
+    setBusy('remove-dead-images');setEbayError('')
+    try{
+      const result=await window.desktop.ebay.removeUnrecoverableImages(deadSourceUrlsInListing)
+      setDeadSourceUrls(current=>current.filter(url=>!result.removed.includes(url)))
+      setLocalProducts(await window.desktop.ebay.localProducts(activeStore.id))
+      setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(activeStore.id))
+      setNotice(`已从图集中移除 ${result.removed.length} 张失效图；同步更新优品草稿 ${result.drafts} 条、本地产品 ${result.products} 个，被改动的原始数据已备份可回滚。`)
+    }catch(reason){setEbayError(readableError(reason,'移除失效图失败'))}finally{setBusy('')}
+  }
   const submitComplianceReview=async()=>{if(!complianceCheck||!complianceIsCurrent||complianceCheck.gateStatus!=='REVIEW_REQUIRED')return;const note=window.prompt('请输入本次人工复核结论，该内容将作为发布门禁留痕保存。','已核对商品事实、安全资料与适用规则。');if(note===null)return;setBusy('compliance-review');setEbayError('');try{const result=await window.desktop.compliance.reviewCheck(complianceCheck.id,'本机用户',note);setComplianceCheck(result);setComplianceReviewed(Boolean(result.reviewedAt));setNotice(`人工复核已留痕：${new Date(result.reviewedAt!).toLocaleString('zh-CN')}`)}catch(reason){setEbayError(readableError(reason,'人工复核保存失败'))}finally{setBusy('')}}
   useEffect(()=>{
     let cancelled=false
@@ -5269,6 +5316,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             :'最终图集已确认并通过自动检查，可进入视频生成'
           :'视频分镜可继续调整，下一步进行售价核算'
   // 售价设定页的入库前置清单：灰按钮必须说清差哪一步，并给出可点的补救入口，而不是只把按钮禁用
+  const deadFinalPositions=finalImageUrls.map((url,index)=>deadSourceUrlSet.has(url)?index+1:0).filter(Boolean)
   const pricingImageBlockers=[
     !imageVisualReport&&!premiumRestoreCarrier?'图片自动初步检查未完成':'',
     finalImageUrls.length===0?(acceptedImagePurposes.length?`四类图片仅确认 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类`:'四类最终图片尚未确认'):'',
@@ -5276,7 +5324,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     finalImageChecking?'最终图集正在自动检查':'',
     !finalImageChecking&&!finalImageInspection?'最终图集检查尚未返回':'',
     finalImageInspection?.blocked?`最终图集有 ${finalImageInspection.blocked} 张未通过`:'',
-    finalImageInspection?.review?`最终图集有 ${finalImageInspection.review} 张待人工确认`:''
+    finalImageInspection?.review?`最终图集有 ${finalImageInspection.review} 张待人工确认`:'',
+    deadFinalPositions.length?`最终图集第 ${deadFinalPositions.join('、')} 张地址已失效且本机无法恢复，请先在图片优化里取消采纳或重新生成`:''
   ].filter(Boolean)
   const pricingSaveBlockers=[
     !selectedTitle?'缺少已确认标题':'',
@@ -5311,6 +5360,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const loginBanner=activeTab==='browser'&&activeStore?<div className={`ebay-auto-login-banner status-${(ebayLogin?.status||'CHECKING').toLowerCase()}`}><i/><div><b>{activeStore.name} · {ebayLoginLabel}</b><small>{ebayLogin?.message||'正在检查登录状态'}</small></div><button type="button" disabled={ebayLogin?.status==='AUTO_LOGIN_RUNNING'||ebayLogin?.status==='CHECKING'} onClick={()=>void ensureEbayLogin()}>一键登录</button></div>:null
   const ebayInfoBoxes=<>
       {loginBanner}
+  {deadSourceUrlsInListing.length>0&&!ebayFixedPresetOpen&&<div className="ebay-error-notice dead-image-notice" role="alert"><span>{`原图图集中有 ${deadSourceUrlsInListing.length} 张图片地址已失效且本机无法恢复，已自动从最终图集剔除，保存不会再被它卡住。`}</span><div><button type="button" disabled={busy==='remove-dead-images'} onClick={()=>void removeDeadSourceImages()}>{busy==='remove-dead-images'?'移除中…':`从图集中移除这 ${deadSourceUrlsInListing.length} 张失效图`}</button><button type="button" onClick={()=>{setOptimizeMode('image');window.requestAnimationFrame(()=>document.querySelector<HTMLElement>('.ebay-workspace')?.scrollTo({top:0,behavior:'smooth'}))}}>去图片优化重新生成</button></div></div>}
   {notice&&!ebayFixedPresetOpen&&<div className="ebay-success-notice">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
   {ebayError&&!ebayFixedPresetOpen&&<div ref={ebayErrorRef} className="ebay-error-notice" title={ebayErrorDetail?.text===ebayError?ebayErrorDetail.detail:undefined}>{ebayError}{ebayErrorAction&&ebayErrorActionFor===ebayError&&<button type="button" onClick={()=>{const action=ebayErrorAction;setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('');action.run()}}>{ebayErrorAction.label}</button>}<button onClick={()=>{setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('')}}>×</button></div>}
   {downloadToast&&!ebayFixedPresetOpen&&<div className={`ebay-download-toast ${downloadToast.kind}`} role={downloadToast.kind==='error'?'alert':'status'} aria-live={downloadToast.kind==='error'?'assertive':'polite'}><span aria-hidden="true">{downloadToast.kind==='progress'?'↻':downloadToast.kind==='success'?'✓':downloadToast.kind==='warning'?'!':'×'}</span><div><b>{downloadToast.kind==='progress'?'正在下载':downloadToast.kind==='success'?'下载成功':downloadToast.kind==='warning'?'下载部分完成':'下载失败'}</b><p>{downloadToast.message}</p></div>{downloadToast.kind!=='progress'&&<button type="button" aria-label="关闭下载通知" onClick={()=>setDownloadToast(null)}>×</button>}</div>}
