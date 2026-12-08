@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ComponentProps } from 'react'
@@ -263,9 +264,45 @@ describe('EbayLocalListingEditor · 图片必须真在本地（D1）', () => {
     expect(html).toContain('src="cross-media://local/%2Ftmp%2Fa.jpg"')
   })
 
-  it('源码守卫：「进入发布」不再伪造 DOWNLOADED，内联编辑器接到真下载与真上传', () => {
+  it('「进入发布」只回填下载成功行，失败行和未重试的好图保留原样', () => {
     const appSource=readFileSync(path.resolve(process.cwd(),'src/renderer/App.tsx'),'utf8')
-    expect(appSource).not.toContain("downloadStatus:'DOWNLOADED' as const")
+    const source=ts.createSourceFile('App.tsx',appSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX)
+    const declarations=(root:ts.Node,name:string):ts.VariableDeclaration[]=>{
+      const found:ts.VariableDeclaration[]=[]
+      const visit=(node:ts.Node)=>{
+        if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.name.text===name)found.push(node)
+        ts.forEachChild(node,visit)
+      }
+      visit(root)
+      return found
+    }
+    const editors=declarations(source,'openPublishEditorFromDraft')
+    expect(editors).toHaveLength(1)
+    const updates=declarations(editors[0],'updated')
+    expect(updates).toHaveLength(1)
+    expect(updates[0].initializer).toBeDefined()
+    // 执行实际回填表达式，不在测试里复制一份合并算法。
+    const code=ts.transpile(`return (${updates[0].initializer!.getText(source)});`,{target:ts.ScriptTarget.ES2022})
+    type Media=EbayLocalProductUpdateInput['media'][number]
+    const update=new Function('lp','result',code) as (lp:{snapshot:{media:Media[]}},result:{media:Media[]})=>Media[]
+    const good=draftOf().media[0]
+    const pending:Media={...good,id:'pending',sortOrder:1,remoteUrl:'https://img/pending.jpg',localPath:'',downloadStatus:'FAILED'}
+    const stillFailed:Media={...pending,id:'failed',sortOrder:2,remoteUrl:'https://img/failed.jpg'}
+    const snapshot=[good,pending,stillFailed]
+    const downloaded:Media={...pending,id:'ipc-id',sortOrder:0,localPath:'/tmp/pending.jpg',width:1600,height:1600,fileSize:512,sha256:'downloaded-hash',downloadStatus:'DOWNLOADED'}
+    const failed:Media={...stillFailed,id:'ipc-failed',mimeType:'',fileSize:0}
+    const result=update({snapshot:{media:snapshot}},{media:[downloaded,failed]})
+    expect(result).toHaveLength(3)
+    expect(result[0]).toBe(good)
+    expect(result[1]).toEqual({...downloaded,id:pending.id,sortOrder:pending.sortOrder})
+    expect(result[2]).toBe(stillFailed)
+    expect(update({snapshot:{media:snapshot}},{media:[]})).toEqual(snapshot)
+    expect(pending.localPath).toBe('')
+    expect(pending.downloadStatus).toBe('FAILED')
+  })
+
+  it('源码守卫：内联编辑器接到真下载与真上传', () => {
+    const appSource=readFileSync(path.resolve(process.cwd(),'src/renderer/App.tsx'),'utf8')
     expect(appSource).not.toContain("/^https?:\\/\\//.test(url)?'':url")
     expect(appSource).toContain('downloadLocalProductMedia(')
     const inline=appSource.split('\n').find(item=>item.includes('<EbayLocalListingEditor inline'))??''
