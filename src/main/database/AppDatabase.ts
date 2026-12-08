@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import type { CandidateCollectionRecord, CandidateCollectionRun, CandidateUpdateRequest, CandidateWorkspace, CollectedOzonProduct, CollectedSupplyProduct, CollectorDuplicateProduct, CollectorDuplicateStage, CollectorPluginImportResult, ComparisonCostSettings, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonPromotionResult, ComparisonRecordView, ComparisonSupplierMatch, ComparisonUpdateRequest, ComplianceAlert, ComplianceAlertStatus, ComplianceAuditEvent, ComplianceBatchRecheckResult, ComplianceCategoryTemplate, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementAction, ComplianceEnforcementCase, ComplianceEnforcementStatus, ComplianceFinding, ComplianceKnowledgeWorkspace, ComplianceProductProfile, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReleasePermit, ComplianceReviewStatus, ComplianceRule, ComplianceRuleDraft, ComplianceRuleVersion, ComplianceSource, ComplianceSourceChange, ComplianceSourceChangeDecision, ComplianceSourceChangeReviewResult, ComplianceTaskRecord, ComplianceTaskStatus, DelistedPalletItem, EbayAcceptanceBatch, EbayBusinessPolicyKind, EbayCategoryChange, EbayCategorySyncSummary, EbayCategoryWorkspace, EbayCollectedProduct, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayDirectoryProductScanCategory, EbayDirectoryProductSyncCheckpoint, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductSnapshot, EbayLocalProductSnapshotInput, EbayMarketResearchDecisionRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayProductDetails, EbayProductSyncChange, EbayProductSyncRun, EbayPublishComplianceValidation, EbayPublishTask, EbayScrapedPolicyOption, EbayStore, EbayStoreBusinessPolicy, EbayStoreCategory, EbayTitleDecision, EbayTitleDecisionInput, EbayTitleHandoff, EliminatedOrigin, EliminatedProductRecord, EliminatedRecordStatus, EliminateRequest, InboundErpIntakeInput, InboundOrigin, InboundProcessingItem, InboundSnapshot, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishDraftUpdate, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, SelectionCatalogItem, SelectionDecision, SelectionImportRequest, SelectionTask, SupplyProductDownload, SupplyWarehouseCode, SupplyWarehouseProduct } from '../../shared/contracts'
 import type { EbayItemSpecificsSection } from '../../shared/ebayItemSpecificsModel'
 import type { EbayShortlistItem, ResearchCollectedItem } from '../../shared/ebayResearch'
@@ -1933,6 +1934,57 @@ export class AppDatabase {
     const draft:EbayOptimizationDraft={...input,id:existing?.id||crypto.randomUUID(),status:'PREMIUM',createdAt:existing?.created_at||now,updatedAt:now}
     this.database.prepare(`INSERT INTO ebay_optimization_drafts (id,store_id,listing_id,status,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(store_id,listing_id) DO UPDATE SET status=excluded.status,payload=excluded.payload,updated_at=excluded.updated_at`).run(draft.id,draft.storeId,draft.listingId,draft.status,JSON.stringify(draft),draft.createdAt,draft.updatedAt)
     return draft
+  }
+
+  /** Recovery patches current persisted references only; historical snapshots remain rollback evidence. */
+  replaceRecoveredAiAssetReferences(map:Record<string,string>):void {
+    const replacements=new Map(Object.entries(map).filter(([source,url])=>source&&url&&source!==url))
+    if(!replacements.size)return
+    const replace=(url:string)=>replacements.get(url)||url
+    const replaceImages=<T extends {imageUrl?:string;imageUrls?:string[]}>(value:T):T=>({
+      ...value,
+      ...(typeof value.imageUrl==='string'?{imageUrl:replace(value.imageUrl)}:{}),
+      ...(Array.isArray(value.imageUrls)?{imageUrls:value.imageUrls.map(replace)}:{})
+    })
+    // 单事务保护最新值与备份，避免快照保存入口重置无关商品字段。
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      this.database.exec(`CREATE TABLE IF NOT EXISTS ebay_ai_asset_recovery_backups (
+        id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, payload TEXT NOT NULL,
+        status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, backed_up_at TEXT NOT NULL
+      )`)
+      const now=new Date().toISOString()
+      const drafts=this.database.prepare('SELECT id,payload,status,created_at,updated_at FROM ebay_optimization_drafts').all() as Array<{id:string;payload:string;status:string;created_at:string;updated_at:string}>
+      for(const row of drafts) {
+        const draft=JSON.parse(row.payload) as EbayOptimizationDraft
+        const updated={...replaceImages(draft),listing:replaceImages(draft.listing)}
+        if(JSON.stringify(updated)===JSON.stringify(draft))continue
+        // 旧警告没有完整失败地址清单，恢复单图不足以证明全部历史失败已解决。
+        this.database.prepare('INSERT INTO ebay_ai_asset_recovery_backups (id,draft_id,payload,status,created_at,updated_at,backed_up_at) VALUES (?,?,?,?,?,?,?)').run(crypto.randomUUID(),row.id,row.payload,row.status,row.created_at,row.updated_at,now)
+        this.database.prepare('UPDATE ebay_optimization_drafts SET payload=? WHERE id=?').run(JSON.stringify(updated),row.id)
+      }
+      const rows=this.database.prepare(`SELECT p.id,p.version_count,s.payload FROM ebay_local_products p JOIN ebay_local_product_snapshots s ON s.id=p.latest_snapshot_id`).all() as Array<{id:string;version_count:number;payload:string}>
+      const insertMedia=this.database.prepare(`INSERT INTO ebay_local_product_media (id,media_key,snapshot_id,media_type,sort_order,remote_url,local_path,mime_type,width,height,file_size,sha256,download_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      for(const row of rows) {
+        const previous=JSON.parse(row.payload) as EbayLocalProductSnapshot
+        const listing=replaceImages(previous.sourceListing)
+        const details={...previous.details,...(Array.isArray(previous.details.imageUrls)?{imageUrls:previous.details.imageUrls.map(replace)}:{})}
+        const media=previous.media.map(item=>({...item,remoteUrl:replace(item.remoteUrl)}))
+        if(JSON.stringify(listing)===JSON.stringify(previous.sourceListing)&&JSON.stringify(details)===JSON.stringify(previous.details)&&JSON.stringify(media)===JSON.stringify(previous.media))continue
+        const contentHash=createHash('sha256').update(JSON.stringify({
+          listing,details,
+          media:media.map(item=>({remoteUrl:item.remoteUrl,localPath:item.localPath,fileSize:item.fileSize,sha256:item.sha256,downloadStatus:item.downloadStatus}))
+        })).digest('hex')
+        const snapshot:EbayLocalProductSnapshot={...previous,id:crypto.randomUUID(),version:row.version_count+1,sourceListing:listing,details,media,contentHash,capturedAt:now}
+        this.database.prepare('INSERT INTO ebay_local_product_snapshots (id,local_product_id,version,payload,content_hash,captured_at) VALUES (?,?,?,?,?,?)').run(snapshot.id,row.id,snapshot.version,JSON.stringify(snapshot),contentHash,now)
+        for(const item of media)insertMedia.run(crypto.randomUUID(),item.id,snapshot.id,item.mediaType,item.sortOrder,item.remoteUrl,item.localPath,item.mimeType,item.width,item.height,item.fileSize||0,item.sha256,item.downloadStatus)
+        this.database.prepare('UPDATE ebay_local_products SET latest_snapshot_id=?,version_count=?,updated_at=? WHERE id=?').run(snapshot.id,snapshot.version,now,row.id)
+      }
+      this.database.exec('COMMIT')
+    } catch(error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
   }
 
   validateEbayOptimizationDraft(draftId:string):EbayPublishComplianceValidation {

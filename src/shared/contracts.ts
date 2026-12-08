@@ -1545,7 +1545,15 @@ export interface ImageGenerationRequest {
   count: number
 }
 
+export interface ImageAssetRecoveryItem {
+  sourceUrl: string
+  url: string
+  status: 'STORED' | 'PENDING' | 'MISSING'
+  error?: string
+}
+
 export interface ImageGenerationResult {
+  assetRecovery?: ImageAssetRecoveryItem[]
   taskId: string
   imageUrls: string[]
   /** 实际完成生成的模型 id（发生同厂商降级时与请求模型不同） */

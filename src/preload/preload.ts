@@ -557,7 +557,8 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   image: {
     models: (): Promise<ImageModelConnection> => ipcRenderer.invoke('image:models'),
-    generate: (request: ImageGenerationRequest, accessToken?: string): Promise<ImageGenerationResult> => ipcRenderer.invoke('image:generate', request, accessToken),
+    generate: (request: ImageGenerationRequest, accessToken?: string, recoverable?: boolean): Promise<ImageGenerationResult> => ipcRenderer.invoke('image:generate', request, accessToken, recoverable),
+    recoverAssets: (urls: string[], accessToken?: string): Promise<{ items: import('../shared/contracts').ImageAssetRecoveryItem[] }> => ipcRenderer.invoke('image:recover-assets', urls, accessToken),
     ground: (request:EbayImageGroundingRequest):Promise<EbayImageGroundingPlan> => ipcRenderer.invoke('image:ground',request),
     extractPackageText: (request:ImagePackageTextExtractionRequest):Promise<ImagePackageTextExtractionResult> => ipcRenderer.invoke('image:extract-package-text',request),
     reviewCandidate: (request:EbayImageCandidateReviewRequest):Promise<EbayImageCandidateReview> => ipcRenderer.invoke('image:review-candidate',request),

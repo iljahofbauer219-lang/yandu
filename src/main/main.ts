@@ -21,7 +21,8 @@ import { LinduoLoginService } from './services/LinduoLoginService'
 import { LinduoChatModelService } from './services/LinduoChatModelService'
 import { BailianTranslationService } from './services/BailianTranslationService'
 import { SupplyProductDownloadService } from './services/SupplyProductDownloadService'
-import { AiAssetAuthError, permanentizeGeneratedMediaUrls, rehostAiAssetUrls, rehostVideoFileToServer } from './services/AiAssetRehostService'
+import { AiAssetAuthError, recoverGeneratedMediaUrls, rehostVideoFileToServer } from './services/AiAssetRehostService'
+import { generatePersistedImage, savePersistedOptimizationDraft } from './services/AiImagePersistence'
 import { requireInboundEditPermission } from './services/InboundPermissionGuard'
 import { resolveMacUpdaterZipPath } from './macUpdaterCache'
 import { hasFreeSpaceForUpdate, UPDATE_REQUIRED_FREE_BYTES } from './updateFreeSpace'
@@ -4232,18 +4233,7 @@ ipcMain.handle('ebay:optimization-drafts:list', (_event, storeId?:string) => dat
 ipcMain.handle('ebay:optimization-drafts:save', async (_event, input:EbayOptimizationDraftInput, accessToken?:string) => {
   if(!database)throw new Error('数据库尚未初始化')
   try {
-    // 最终保存时刻把 AI 生成图转存自有服务器换永久 URL；失败不阻断保存，警告随草稿落库
-    if(!accessToken)return database.saveEbayOptimizationDraft(input)
-    const urls=[...new Set([input.imageUrl,...(input.imageUrls||[])].filter(Boolean))]
-    if(!urls.length)return database.saveEbayOptimizationDraft(input)
-    const {map,warnings}=await rehostAiAssetUrls({serverUrl:readServerUrl(),accessToken,urls})
-    const replace=(url:string)=>map[url]||url
-    return database.saveEbayOptimizationDraft({
-      ...input,
-      imageUrl:replace(input.imageUrl),
-      imageUrls:input.imageUrls?.map(replace),
-      ...(warnings.length?{aiAssetRehostWarnings:warnings}:{})
-    })
+    return await savePersistedOptimizationDraft(input, { serverUrl: readServerUrl(), accessToken: accessToken || '' }, saved => database!.saveEbayOptimizationDraft(saved))
   } catch(error) {
     // IPC 不保留自定义 error.code：会话过期以消息码透传，渲染端刷新后重试一次
     if(error instanceof AiAssetAuthError)throw new Error('SERVER_SESSION_EXPIRED')
@@ -4441,13 +4431,15 @@ ipcMain.handle('image:models', async () => {
   const connected = models.length > 0
   return { connected, models, message: connected ? `已聚合 ${models.length} 个生图模型` : '暂无可用生图模型' }
 })
-ipcMain.handle('image:generate', async (_event, request: ImageGenerationRequest, accessToken?: string) => {
-  const result = await dispatchImageGeneration(request)
-  // 出图当刻换永久地址：厂商签名地址数小时后过期，直接持久化就会在下次打开时变成破图
-  if (process.env.CODEX_UI_TEST === '1') return result
-  const { urls, warnings } = await permanentizeGeneratedMediaUrls({ serverUrl: readServerUrl(), accessToken: typeof accessToken === 'string' ? accessToken : '', urls: result.imageUrls || [] })
-  if (!warnings.length && urls.join('|') === (result.imageUrls || []).join('|')) return result
-  return { ...result, imageUrls: urls, notice: [result.notice, ...warnings].filter(Boolean).join('；') }
+ipcMain.handle('image:generate', async (_event, request: ImageGenerationRequest, accessToken?: string, recoverable?: boolean) => {
+  if (process.env.CODEX_UI_TEST === '1') return dispatchImageGeneration(request)
+  return generatePersistedImage(request, { serverUrl: readServerUrl(), accessToken: typeof accessToken === 'string' ? accessToken : '' }, dispatchImageGeneration, recoverable === true)
+})
+ipcMain.handle('image:recover-assets', async (_event, urls: string[], accessToken?: string) => {
+  if (!Array.isArray(urls) || urls.length > 40 || urls.some(url => typeof url !== 'string')) throw new Error('图片恢复参数无效')
+  const result = await recoverGeneratedMediaUrls({ serverUrl: readServerUrl(), accessToken: typeof accessToken === 'string' ? accessToken : '', urls, verifyStored: true })
+  database?.replaceRecoveredAiAssetReferences(Object.fromEntries(result.items.filter(item => item.status === 'STORED' && item.sourceUrl !== item.url).map(item => [item.sourceUrl, item.url])))
+  return result
 })
 async function dispatchImageGeneration(request: ImageGenerationRequest): Promise<ImageGenerationResult> {
   if(process.env.CODEX_UI_TEST==='1'&&request.model==='phase7-mock'){

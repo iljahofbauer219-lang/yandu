@@ -35,8 +35,9 @@ describe('确认键与补齐接线', () => {
     expect(panel).toContain('emit(restore)')
   })
 
-  it('手动改采纳即作废确认（persist 默认清 preConfirmKept）', () => {
-    expect(panel).toContain('preConfirmKept: next.preConfirmKept ?? null,')
+  it('只有手动改采纳清确认快照，转存和其他持久化保留撤销历史', () => {
+    expect(panel).toContain('persist({ keptByCategory: next, preConfirmKept: null })')
+    expect(panel).toContain('const state = { ...latest.current, ...next }')
   })
 
   it('无排序图时确认键禁用', () => {

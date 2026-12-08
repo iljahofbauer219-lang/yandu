@@ -25,9 +25,12 @@ describe('AI生成图必须落自有服务器', () => {
     expect(app).toContain('生成图临时链已过期或未转存自有服务器，请重新生成')
     expect(app).toContain("outputUrl:'',finalOutputUrl:''")
   })
-  it('主进程出图当刻 permanentize 接线保留', () => {
+  it('主进程生成与仅转存恢复分别接入持久化服务', () => {
     const main = readFileSync(path.resolve(process.cwd(), 'src/main/main.ts'), 'utf8')
-    expect(main).toContain("ipcMain.handle('image:generate', async (_event, request: ImageGenerationRequest, accessToken?: string) => {")
-    expect(main).toContain('permanentizeGeneratedMediaUrls({ serverUrl: readServerUrl(), accessToken: typeof accessToken === \'string\' ? accessToken : \'\', urls: result.imageUrls || [] })')
+    expect(main).toContain("ipcMain.handle('image:generate'")
+    expect(main).toContain("return generatePersistedImage(request, { serverUrl: readServerUrl(), accessToken: typeof accessToken === 'string' ? accessToken : '' }, dispatchImageGeneration, recoverable === true)")
+    expect(main).toContain("ipcMain.handle('image:recover-assets'")
+    expect(main).toContain('return await savePersistedOptimizationDraft(input,')
+    expect(main).not.toContain('if(!accessToken)return database.saveEbayOptimizationDraft(input)')
   })
 })

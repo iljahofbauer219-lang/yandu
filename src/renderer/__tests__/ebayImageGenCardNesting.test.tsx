@@ -17,7 +17,8 @@ function renderCard(kept: boolean): string {
   const state = {
     lane: 'model',
     generated: [{ cardId: 'C1', category: 'HERO', title: '主图', url: IMAGE_URL, model: 'm1' }],
-    keptByCategory: kept ? { HERO: [IMAGE_URL] } : {}
+    keptByCategory: kept ? { HERO: [IMAGE_URL] } : {},
+    assetRecovery: { [IMAGE_URL]: { sourceUrl: IMAGE_URL, url: IMAGE_URL, status: 'STORED' } }
   }
   const store = new Map<string, string>([[`ebay-image-simplified:v1:${LISTING}`, JSON.stringify(state)]])
   vi.stubGlobal('localStorage', {

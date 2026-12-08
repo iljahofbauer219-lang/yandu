@@ -63,6 +63,13 @@ const CATEGORY_COLORS: Record<EbayImageCategory, string> = {
   HERO: '#e74c3c', PRODUCT: '#27ae60', PAIN_POINT: '#1abc9c', SCENE: '#3498db'
 }
 
+interface AssetRecovery {
+  sourceUrl: string
+  url: string
+  status: 'STORED' | 'PENDING' | 'MISSING'
+  error?: string
+}
+
 interface GeneratedImage {
   cardId: string
   category: EbayImageCategory
@@ -70,6 +77,8 @@ interface GeneratedImage {
   url: string
   /** 实际出图模型（零度降级时与所选模型不同） */
   model?: string
+  taskId?: string
+  notice?: string
   /** 主进程算出的 64 位感知指纹（同类雷同检测用；取不到为空串，不参与判定） */
   hash?: string
   /** 与同类哪张雷同（每组保留第一张，其余标记出来供自动换参照重出/人工处理） */
@@ -94,6 +103,7 @@ interface PersistedState {
   simpleGenerated?: GeneratedImage[]
   simpleOrder?: string[]
   simpleDeleted?: string[]
+  assetRecovery?: Record<string, AssetRecovery>
 }
 
 interface Props {
@@ -148,13 +158,20 @@ function readPersisted(listingId: string): PersistedState | null {
     if (laneDecision.migrated) {
       try { localStorage.setItem(`ebay-image-simplified:v1:${listingId}`, JSON.stringify({ ...parsed, lane: 'simple' })) } catch { /* 忽略写回失败 */ }
     }
-    return { mode: parsed.mode === 'TEXT_COMBO' ? 'TEXT_COMBO' : 'PURE', counts, rules: normalizeEbayImageRules(parsed.rules), presence: normalizeEbayImageModelPresence(parsed.presence), facts: parsed.facts || null, generated: Array.isArray(parsed.generated) ? parsed.generated : [], keptByCategory: parsed.keptByCategory || {}, preConfirmKept: parsed.preConfirmKept && typeof parsed.preConfirmKept === 'object' ? parsed.preConfirmKept : null, lane: laneDecision.lane, simpleCounts: parsed.simpleCounts && typeof parsed.simpleCounts === 'object' ? normalizeSimpleCategoryCounts(parsed.simpleCounts) : undefined, simpleTriage: parsed.simpleTriage || null, simpleRegen: parsed.simpleRegen && typeof parsed.simpleRegen === 'object' ? parsed.simpleRegen : {}, simpleGenerated: Array.isArray(parsed.simpleGenerated) ? parsed.simpleGenerated : [], simpleOrder: Array.isArray(parsed.simpleOrder) ? parsed.simpleOrder : [], simpleDeleted: Array.isArray(parsed.simpleDeleted) ? parsed.simpleDeleted : [] }
+    return { assetRecovery: parsed.assetRecovery || {}, mode: parsed.mode === 'TEXT_COMBO' ? 'TEXT_COMBO' : 'PURE', counts, rules: normalizeEbayImageRules(parsed.rules), presence: normalizeEbayImageModelPresence(parsed.presence), facts: parsed.facts || null, generated: Array.isArray(parsed.generated) ? parsed.generated : [], keptByCategory: parsed.keptByCategory || {}, preConfirmKept: parsed.preConfirmKept && typeof parsed.preConfirmKept === 'object' ? parsed.preConfirmKept : null, lane: laneDecision.lane, simpleCounts: parsed.simpleCounts && typeof parsed.simpleCounts === 'object' ? normalizeSimpleCategoryCounts(parsed.simpleCounts) : undefined, simpleTriage: parsed.simpleTriage || null, simpleRegen: parsed.simpleRegen && typeof parsed.simpleRegen === 'object' ? parsed.simpleRegen : {}, simpleGenerated: Array.isArray(parsed.simpleGenerated) ? parsed.simpleGenerated : [], simpleOrder: Array.isArray(parsed.simpleOrder) ? parsed.simpleOrder : [], simpleDeleted: Array.isArray(parsed.simpleDeleted) ? parsed.simpleDeleted : [] }
   } catch {
     return null
   }
 }
 
 export default function EbayImageStagePanel(props: Props) {
+  // A listing is a separate draft/session; late IPC responses must never cross this boundary.
+  return <EbayImageStageSession key={props.listingId} {...props} />
+}
+
+function EbayImageStageSession(props: Props) {
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const persisted = useRef<PersistedState | null | undefined>(undefined)
   if (persisted.current === undefined) persisted.current = readPersisted(props.listingId)
   const [mode, setMode] = useState<EbayImageOutputMode>(persisted.current?.mode || 'PURE')
@@ -214,43 +231,108 @@ export default function EbayImageStagePanel(props: Props) {
       setSimpleDeleted(nextDeleted)
       changed = true
     }
-    const nextRegenKeys = Object.keys(simpleRegen).filter(url => sourceSet.has(url))
-    if (nextRegenKeys.length !== Object.keys(simpleRegen).length) {
-      setSimpleRegen(Object.fromEntries(nextRegenKeys.map(url => [url, simpleRegen[url]])))
-      changed = true
-    }
+    const nextRegenKeys = Object.keys(simpleRegen)
     if (changed) persist({ simpleTriage: simpleTriage ? { ...simpleTriage, keep: simpleTriage.keep.filter(url => sourceSet.has(url)), regen: simpleTriage.regen.filter(item => sourceSet.has(item.url)) } : simpleTriage, simpleOrder: nextOrder, simpleDeleted: nextDeleted, simpleRegen: Object.fromEntries(nextRegenKeys.map(url => [url, simpleRegen[url]])) })
   }, [lane, props.listingId, props.sourceImages])
 
-  const keptUrls = new Set(Object.values(keptByCategory).flat())
+  const [assetRecovery, setAssetRecovery] = useState<Record<string, AssetRecovery>>(persisted.current?.assetRecovery || {})
+  const [recovering, setRecovering] = useState<string[]>([])
+  const latest = useRef<PersistedState>(null!)
+  latest.current = { mode, counts, rules, presence, facts, generated, keptByCategory, preConfirmKept, lane, simpleCounts, simpleTriage, simpleRegen, simpleGenerated, simpleOrder, simpleDeleted, assetRecovery }
+  const generatedUrlsOf = (state: PersistedState) => [...new Set([
+    ...state.generated.map(image => image.url), ...(state.simpleGenerated || []).map(image => image.url),
+    ...Object.values(state.simpleRegen || {}).map(image => image.url)
+  ])]
+  const usable = (url: string) => {
+    const state = latest.current
+    const asset = state.assetRecovery?.[url]
+    if (asset) return asset.status === 'STORED' && asset.url === url
+    return !generatedUrlsOf(state).includes(url)
+  }
+  const isGeneratedSource = (url: string) => {
+    const generatedUrls = generatedUrlsOf(latest.current)
+    return generatedUrls.includes(url) || generatedUrls.includes(latest.current.assetRecovery?.[url]?.url || '')
+  }
+  const keptUrls = new Set(Object.values(keptByCategory).flat().filter(usable))
   const generatedRef = useRef(generated)
   useEffect(() => { generatedRef.current = generated }, [generated])
 
-  const persist = (next: { mode?: EbayImageOutputMode; counts?: EbayImageCategoryCounts; rules?: EbayImageRuleState; presence?: EbayImageModelPresence; facts?: EbayMarketingFacts | null; generated?: GeneratedImage[]; keptByCategory?: Partial<Record<EbayImageCategory, string[]>>; preConfirmKept?: Partial<Record<EbayImageCategory, string[]>> | null; lane?: 'simple' | 'model'; simpleCounts?: EbayImageCategoryCounts; simpleTriage?: EbaySimpleTriage | null; simpleRegen?: Record<string, { url: string; model?: string }>; simpleGenerated?: GeneratedImage[]; simpleOrder?: string[]; simpleDeleted?: string[] }) => {
-    const state: PersistedState = {
-      mode: next.mode ?? mode,
-      counts: next.counts ?? counts,
-      rules: next.rules ?? rules,
-      presence: next.presence ?? presence,
-      facts: next.facts !== undefined ? next.facts : facts,
-      generated: next.generated ?? generated,
-      keptByCategory: next.keptByCategory ?? keptByCategory,
-      preConfirmKept: next.preConfirmKept ?? null,
-      lane: next.lane ?? lane,
-      simpleCounts: next.simpleCounts ?? simpleCounts,
-      simpleTriage: next.simpleTriage !== undefined ? next.simpleTriage : simpleTriage,
-      simpleRegen: next.simpleRegen ?? simpleRegen,
-      simpleGenerated: next.simpleGenerated ?? simpleGenerated,
-      simpleOrder: next.simpleOrder ?? simpleOrder,
-      simpleDeleted: next.simpleDeleted ?? simpleDeleted
-    }
+  const persist = (next: Partial<PersistedState>) => {
+    if (!alive.current) return
+    const state = { ...latest.current, ...next }
+    latest.current = state
     try { localStorage.setItem(`ebay-image-simplified:v1:${props.listingId}`, JSON.stringify(state)) } catch { /* 忽略配额错误 */ }
   }
+
+  // One transaction replaces references in every collection, preserving user edits made while IPC was pending.
+  const applyRecovery = (items: AssetRecovery[]) => {
+    if (!alive.current) return
+    const current = latest.current
+    const recovery = { ...current.assetRecovery }
+    const replacements = new Map<string, string>()
+    for (const item of items) {
+      recovery[item.sourceUrl] = item
+      if (item.status === 'STORED') {
+        replacements.set(item.sourceUrl, item.url)
+        recovery[item.url] = { ...item, sourceUrl: item.url }
+      }
+    }
+    const replace = (url: string) => replacements.get(url) || url
+    const list = (urls: string[]) => [...new Set(urls.map(replace))]
+    const categories = (value: Partial<Record<EbayImageCategory, string[]>>) => Object.fromEntries(Object.entries(value).map(([category, urls]) => [category, list(urls)]))
+    const next = {
+      generated: current.generated.map(image => ({ ...image, url: replace(image.url) })),
+      simpleGenerated: (current.simpleGenerated || []).map(image => ({ ...image, url: replace(image.url) })),
+      simpleRegen: Object.fromEntries(Object.entries(current.simpleRegen || {}).map(([url, image]) => [replace(url), { ...image, url: replace(image.url) }])),
+      keptByCategory: categories(current.keptByCategory),
+      preConfirmKept: current.preConfirmKept ? categories(current.preConfirmKept) : null,
+      simpleOrder: list(current.simpleOrder || []), simpleDeleted: list(current.simpleDeleted || []), assetRecovery: recovery
+    }
+    persist(next)
+    generatedRef.current = next.generated
+    simpleGeneratedRef.current = next.simpleGenerated
+    setGenerated(next.generated); setSimpleGenerated(next.simpleGenerated); setSimpleRegen(next.simpleRegen)
+    setKeptByCategory(next.keptByCategory); setPreConfirmKept(next.preConfirmKept)
+    setSimpleOrder(next.simpleOrder); setSimpleDeleted(next.simpleDeleted); setAssetRecovery(recovery)
+  }
+  const inFlightRecovery = useRef(new Set<string>())
+  const recoverAssets = async (urls: string[]) => {
+    const requested = [...new Set(urls)].filter(url => !inFlightRecovery.current.has(url))
+    if (!requested.length || !alive.current) return
+    requested.forEach(url => inFlightRecovery.current.add(url))
+    setRecovering([...inFlightRecovery.current])
+    const unchecked = requested.filter(url => !latest.current.assetRecovery?.[url])
+    if (unchecked.length) applyRecovery(unchecked.map(url => ({ sourceUrl: url, url, status: 'PENDING' })))
+    try {
+      const result = await window.desktop.image.recoverAssets(requested, getTokens()?.accessToken ?? '')
+      if (!alive.current) return
+      result.items.filter(item => item.status === 'STORED').forEach(item => checkedAssets.current.add(item.url))
+      applyRecovery(requested.map(url => result.items.find(item => item.sourceUrl === url) || { sourceUrl: url, url, status: 'PENDING', error: '转存未完成，请重试转存。' }))
+    } catch {
+      applyRecovery(requested.map(url => ({ sourceUrl: url, url, status: latest.current.assetRecovery?.[url]?.status === 'MISSING' ? 'MISSING' : 'PENDING', error: '转存服务暂时不可用，请重试转存；不会重新生成图片。' })))
+    } finally {
+      requested.forEach(url => inFlightRecovery.current.delete(url))
+      if (alive.current) setRecovering([...inFlightRecovery.current])
+    }
+  }
+  const checkedAssets = useRef(new Set<string>())
+  const recoveryKey = generatedUrlsOf(latest.current).join('|')
+  useEffect(() => {
+    const urls = generatedUrlsOf(latest.current).filter(url => !checkedAssets.current.has(url))
+    urls.forEach(url => checkedAssets.current.add(url))
+    if (urls.length) void recoverAssets(urls)
+  }, [recoveryKey])
+  const imageFailed = (url: string) => applyRecovery([{ sourceUrl: url, url, status: 'MISSING', error: '图片暂时无法读取，请重试转存恢复原图。' }])
+  const recoveryLabel = (url: string) => assetRecovery[url]?.status === 'MISSING' ? '原图待恢复' : '待转存'
+  const renderRecovery = (url: string) => <>
+    <span className="ebay-stage-simple-chip warn" title={assetRecovery[url]?.error}>{recoveryLabel(url)}</span>
+    <button type="button" className="yd-button yd-button--secondary" disabled={recovering.includes(url)} onClick={() => void recoverAssets([url])}>{recovering.includes(url) ? '转存中…' : '重试转存'}</button>
+  </>
 
   const emit = (kept: Partial<Record<EbayImageCategory, string[]>>) => {
     const mapped: Record<string, string[]> = {}
     for (const category of CATEGORIES) {
-      const urls = (kept[category] || []).filter(Boolean)
+      const urls = (kept[category] || []).filter(url => Boolean(url) && usable(url))
       if (urls.length) mapped[category] = urls
     }
     props.onAllStagesConfirmed(mapped)
@@ -259,12 +341,12 @@ export default function EbayImageStagePanel(props: Props) {
   // 进入环节回显：已保留图片直接接入下游（视频/终检链）；简版档有排序存档时以排序为准，不重复回显模型档采纳
   const emittedOnMount = useRef(false)
   useEffect(() => {
-    if (emittedOnMount.current) return
+    if (lane !== 'model' && emittedOnMount.current) return
     emittedOnMount.current = true
-    if ((persisted.current?.simpleOrder || []).length) return
-    if (Object.values(keptByCategory).some(urls => urls.length)) emit(keptByCategory)
+    if (lane === 'simple') return
+    emit(keptByCategory)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [lane, keptByCategory, assetRecovery])
 
   // 红条在面板末尾：出错自动滚到可视区，避免用户只看到「生成中」结束而误以为静默失败
   useEffect(() => {
@@ -332,6 +414,7 @@ export default function EbayImageStagePanel(props: Props) {
     const modelsUsed: string[] = []
     try {
       const groups = await mapWithLimit(cards, 2, async card => {
+        if (!alive.current) return { failed: false, noChannel: false, cardId: card.id, images: [], message: '' }
         // 逐卡按角色挑参照：细节卡用细节/尺寸原图、场景卡用场景原图；同类第 N 张锚定第 N 个机位，不再全卡共用同一组参照
         // 简版档「原图整改」以被整改原图为唯一参照（至少 1 张，纯文生图模型也强制带上）
         const references = card.referenceUrls && card.referenceUrls.length
@@ -345,16 +428,21 @@ export default function EbayImageStagePanel(props: Props) {
             size: card.category === 'HERO' || card.category === 'PRODUCT' ? '2K' : '1K',
             count: card.variations,
             prompt: buildCategoryGenerationPrompt(card, facts as EbayMarketingFacts, mode, { rules, presence })
-          }, getTokens()?.accessToken ?? '')
+          }, getTokens()?.accessToken ?? '', true)
+          if (!alive.current) return { failed: false, noChannel: false, cardId: card.id, images: [], message: '' }
           if (result.notice) notices.push(result.notice)
           modelsUsed.push(result.model || activeModel)
-          return { failed: false, noChannel: false, cardId: card.id, images: result.imageUrls.map(url => ({ cardId: card.id, category: card.category, title: card.title, url, model: result.model || activeModel, instruction: card.instruction })), message: '' }
+          const assets: AssetRecovery[] = result.assetRecovery?.length ? result.assetRecovery : result.imageUrls.map(url => ({ sourceUrl: url, url, status: 'STORED' }))
+          const recovery = { ...latest.current.assetRecovery }
+          assets.forEach(asset => { recovery[asset.sourceUrl] = asset; recovery[asset.url] = asset })
+          persist({ assetRecovery: recovery }); setAssetRecovery(recovery)
+          return { failed: false, noChannel: false, cardId: card.id, images: assets.map(asset => ({ cardId: card.id, category: card.category, title: card.title, url: asset.url, model: result.model || activeModel, taskId: result.taskId, notice: result.notice, instruction: card.instruction })), message: '' }
         } catch (reason) {
           // 单个分镜失败不再销毁其余已出图的分类：缺的那张走卡上「↻ 重新生成」
           const raw = reason instanceof Error ? reason.message : '图片生成失败'
           return { failed: true, noChannel: isLinduoNoChannelError(raw), cardId: card.id, images: [], message: humanizeLinduoImageError(raw) }
         }
-      }, (done, total) => setProgress(`正在生成 ${done}/${total} 组分镜…`))
+      }, (done, total) => { if (alive.current) setProgress(`正在生成 ${done}/${total} 组分镜…`) })
       return {
         fresh: groups.flatMap(group => group.images),
         failed: groups.filter(group => group.failed).map(group => ({ cardId: group.cardId, message: group.message, noChannel: group.noChannel })),
@@ -374,14 +462,14 @@ export default function EbayImageStagePanel(props: Props) {
     if (images.length < 2 || !window.desktop?.image?.fingerprints) return { marked: images, dupes: [] }
     let hashByUrl: Map<string, string>
     try {
-      const result = await window.desktop.image.fingerprints(images.map(image => image.url))
+      const result = await window.desktop.image.fingerprints(images.filter(image => usable(image.url)).map(image => image.url))
       hashByUrl = new Map(result.map(item => [item.url, item.hash]))
     } catch {
       return { marked: images, dupes: [] }
     }
     const marked = images.map(image => ({ ...image, hash: hashByUrl.get(image.url) ?? image.hash ?? '' }))
     for (const category of CATEGORIES) {
-      const sameCategory = marked.filter(image => image.category === category && image.hash)
+      const sameCategory = marked.filter(image => image.category === category && image.hash && usable(image.url))
       if (sameCategory.length < 2) continue
       for (const group of findDuplicateGroups(sameCategory.map(image => ({ id: image.url, hash: image.hash })))) {
         const keeper = marked.find(image => image.url === group[0])
@@ -405,6 +493,7 @@ export default function EbayImageStagePanel(props: Props) {
   const simpleGeneratedRef = useRef(simpleGenerated)
   useEffect(() => { simpleGeneratedRef.current = simpleGenerated }, [simpleGenerated])
   const commitTo = (sink: GenerationSink, next: GeneratedImage[]) => {
+    if (!alive.current) return
     if (sink === 'simple') {
       simpleGeneratedRef.current = next
       setSimpleGenerated(next)
@@ -418,12 +507,14 @@ export default function EbayImageStagePanel(props: Props) {
   /** 一批分镜出图 + 同类雷同自动换参照重出（只兜一次，避免循环烧额度） */
   const runBatch = async (cards: EbayCategoryShotCard[], replace: boolean, activeModel: string, prelude: string, rotationOffset = 0, sink: GenerationSink = 'model'): Promise<{ ok: boolean; noChannel: boolean; message: string }> => {
     const outcome = await generateForCards(cards, activeModel, rotationOffset)
+    if (!alive.current) return { ok: false, noChannel: false, message: '' }
     const notices: string[] = prelude ? [prelude] : []
     if (outcome.aborted) return { ok: false, noChannel: outcome.aborted.noChannel, message: outcome.aborted.message }
     if (!outcome.fresh.length) {
       return { ok: false, noChannel: outcome.failed.length > 0 && outcome.failed.every(item => item.noChannel), message: outcome.failed[0]?.message || '模型未返回图片，请更换模型或重试' }
     }
     // 零度链内降级：把下拉框切到实际出图模型，避免用户停留在已无通道的模型上
+    if (outcome.fresh.some(image => !usable(image.url))) notices.push('部分图片已生成但尚未完成转存，暂不计入可用图片；请在图片卡片上重试转存，不会重新生成。')
     const actual = outcome.modelsUsed.find(id => id !== activeModel) || activeModel
     if (actual !== activeModel) setModelId(actual)
     notices.push(...outcome.notices)
@@ -431,6 +522,7 @@ export default function EbayImageStagePanel(props: Props) {
     const cardIds = new Set(cards.map(card => card.id))
     commitTo(sink, [...(replace ? [] : currentOf(sink).filter(image => !cardIds.has(image.cardId))), ...outcome.fresh])
     const checked = await markDuplicates(currentOf(sink))
+    if (!alive.current) return { ok: false, noChannel: false, message: '' }
     const retry = checked.dupes.filter(image => cardIds.has(image.cardId))
     if (retry.length) {
       const retryCardIds = new Set(retry.map(image => image.cardId))
@@ -442,7 +534,10 @@ export default function EbayImageStagePanel(props: Props) {
       commitTo(sink, final.marked)
       notices.push(`${retry.length} 张同类图片雷同，已按「同类不重复」规则自动换参照重出。` + (final.dupes.some(image => retryCardIds.has(image.cardId)) ? '重出后仍有雷同，可在该分镜卡上单独重新生成或换模型。' : ''))
     } else {
-      commitTo(sink, checked.marked)
+      commitTo(sink, currentOf(sink).map(image => {
+        const checkedImage = checked.marked.find(item => item.url === image.url)
+        return checkedImage ? { ...image, hash: checkedImage.hash, dupeOf: checkedImage.dupeOf } : image
+      }))
     }
     setGenNotice([...new Set(notices)].join(' '))
     return { ok: true, noChannel: false, message: '' }
@@ -457,6 +552,7 @@ export default function EbayImageStagePanel(props: Props) {
     setGenNotice('')
     setProgress('')
     let outcome = await runBatch(cards, replace, activeModel, '', rotationOffset, sink)
+    if (!alive.current) return
     if (!outcome.ok && outcome.noChannel && activeModel !== CROSS_VENDOR_MODEL) {
       // 零度整链无通道：自动改用万相重跑同一批分镜（本会话内只兜一次，避免循环）
       const notice = `零度API 当前无可用生图通道，已自动改用 ${modelLabel(CROSS_VENDOR_MODEL)} 完成本次生成。`
@@ -496,11 +592,13 @@ export default function EbayImageStagePanel(props: Props) {
   }
 
   const toggleKept = (image: GeneratedImage) => {
+    if (!usable(image.url)) return
     setKeptByCategory(current => {
       const list = current[image.category] || []
       const nextList = list.includes(image.url) ? list.filter(url => url !== image.url) : [...list, image.url]
       const next = { ...current, [image.category]: nextList }
-      persist({ keptByCategory: next })
+      setPreConfirmKept(null)
+      persist({ keptByCategory: next, preConfirmKept: null })
       emit(next)
       return next
     })
@@ -509,7 +607,8 @@ export default function EbayImageStagePanel(props: Props) {
   const unkeep = (category: EbayImageCategory, url: string) => {
     setKeptByCategory(current => {
       const next = { ...current, [category]: (current[category] || []).filter(item => item !== url) }
-      persist({ keptByCategory: next })
+      setPreConfirmKept(null)
+      persist({ keptByCategory: next, preConfirmKept: null })
       emit(next)
       return next
     })
@@ -518,12 +617,12 @@ export default function EbayImageStagePanel(props: Props) {
   /** 「确认所有最终图片」：缺类沿用已选原图/该类生成图补齐为最终图，落采纳态供存优品门禁；preConfirmKept 留确认前快照供撤销 */
   const confirmAllFinalImages = () => {
     const generatedByCategory: Partial<Record<EbayImageCategory, string[]>> = {}
-    for (const image of (lane === 'simple' ? simpleGenerated : generated)) {
+    for (const image of (lane === 'simple' ? simpleGenerated : generated).filter(image => usable(image.url))) {
       generatedByCategory[image.category] = [...(generatedByCategory[image.category] || []), image.url]
     }
     const filled = fillMissingFinalCategories({
       kept: keptByCategory,
-      sources: props.sourceImages.map((url, index) => ({ url, role: props.sourceRoles[index] || 'DETAIL' })),
+      sources: props.sourceImages.map((url, index) => ({ url, role: props.sourceRoles[index] || 'DETAIL' })).filter(image => usable(image.url) && !isGeneratedSource(image.url)),
       generated: generatedByCategory
     })
     setPreConfirmKept(keptByCategory)
@@ -609,11 +708,12 @@ export default function EbayImageStagePanel(props: Props) {
     setRegenBusyUrl(url)
     setError('')
     void generateForCards([card], modelId, 0).then(outcome => {
+      if (!alive.current) return
       if (outcome.aborted) { setError(outcome.aborted.message); return }
       if (!outcome.fresh.length) { setError(outcome.failed[0]?.message || '重生成未完成，请重试或更换模型'); return }
       const image = outcome.fresh[0]
       setSimpleRegen(current => {
-        const next = { ...current, [url]: { url: image.url, model: image.model } }
+        const next = { ...current, [url]: { url: image.url, model: image.model, taskId: image.taskId, notice: image.notice } }
         persist({ simpleRegen: next })
         return next
       })
@@ -643,6 +743,7 @@ export default function EbayImageStagePanel(props: Props) {
     setRegenBusyUrl(image.url)
     setError('')
     void generateForCards([card], modelId, 0).then(outcome => {
+      if (!alive.current) return
       if (outcome.aborted) { setError(outcome.aborted.message); return }
       if (!outcome.fresh.length) { setError(outcome.failed[0]?.message || '重生成未完成，请重试或更换模型'); return }
       const next = outcome.fresh[0]
@@ -671,24 +772,29 @@ export default function EbayImageStagePanel(props: Props) {
   /** 排序池：沿用原图 + 已重生成替换图 + 多生图片；待整改未重生成的原图不进图集 */
   const simpleMembers: EbaySimpleGalleryMember[] = []
   props.sourceImages.forEach((url, index) => {
+    if (isGeneratedSource(url)) return
     const category = simpleSourceCategory(props.sourceRoles[index] || 'DETAIL')
     const flagged = (simpleTriage?.regen || []).some(item => item.url === url)
     const replaced = simpleRegen[url]
     if (replaced) simpleMembers.push({ url: replaced.url, category, kind: 'REGENERATED' })
     else if (!flagged) simpleMembers.push({ url, category, kind: 'ORIGINAL' })
   })
+  Object.entries(simpleRegen).forEach(([sourceUrl, image]) => {
+    if (!props.sourceImages.includes(sourceUrl)) simpleMembers.push({ url: image.url, category: 'PRODUCT', kind: 'REGENERATED' })
+  })
   simpleGenerated.forEach(image => simpleMembers.push({ url: image.url, category: image.category, kind: 'GENERATED' }))
-  const simpleOrderEffective = normalizeSimpleOrder(simpleOrder, simpleMembers, simpleDeleted)
+  const simpleOrderEffective = normalizeSimpleOrder(simpleOrder, simpleMembers, simpleDeleted).filter(url => !simpleDeleted.includes(url))
   const simpleOrderKey = simpleOrderEffective.join('|')
   const simpleMembersKey = simpleMembers.map(member => `${member.url}:${member.kind}`).join('|')
 
   // 排序即最终图集：同类内顺序=上传顺序，类间按主图→细节→痛点→场景回传下游
   useEffect(() => {
-    if (lane !== 'simple' || !simpleOrderKey) return
+    if (lane !== 'simple') return
+    if (simpleOrder.join('|') !== simpleOrderKey) setSimpleOrder(simpleOrderEffective)
     persist({ simpleOrder: simpleOrderEffective })
     emit(mergeSimpleGalleryOrder(simpleOrderEffective, simpleMembers))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [simpleOrderKey, simpleMembersKey, lane])
+  }, [simpleOrderKey, simpleMembersKey, lane, assetRecovery])
 
   const moveSimpleOrder = (url: string, delta: number) => {
     const list = [...simpleOrderEffective]
@@ -698,6 +804,7 @@ export default function EbayImageStagePanel(props: Props) {
     list.splice(from, 1)
     list.splice(to, 0, url)
     setSimpleOrder(list)
+    persist({ simpleOrder: list })
   }
 
   const removeSimpleOrder = (url: string) => {
@@ -811,6 +918,9 @@ export default function EbayImageStagePanel(props: Props) {
   )
 
   const [lightboxUrl,setLightboxUrl]=useState<string|null>(null)
+  const renderThumb = (url: string, alt: string) => usable(url)
+    ? <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 ${alt}`} onClick={event => { event.stopPropagation(); setLightboxUrl(url) }}><img src={url} alt={alt} onError={() => imageFailed(url)} /></button>
+    : <div className="ebay-stage-placeholder">{renderRecovery(url)}</div>
   useEffect(()=>{if(!lightboxUrl)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setLightboxUrl(null)};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey)},[lightboxUrl])
   return <div className="ebay-stage-panel" onClick={event=>{const target=event.target as HTMLElement;if(target.tagName==='IMG'){const img=target as HTMLImageElement;const src=img.currentSrc||img.src;if(src)setLightboxUrl(src)}}}>
     <div className="ebay-stage-header" style={{ borderLeftColor: '#1abc9c' }}>
@@ -822,8 +932,8 @@ export default function EbayImageStagePanel(props: Props) {
       <header><b>① 产品原图</b><small>来自『02 选择原图』，共 {props.sourceImages.length} 张（含服务器产品页图集）</small></header>
       <div className="ebay-stage-source-grid">
         {props.sourceImages.slice(0, 12).map((url, index) => (
-          <div className="ebay-stage-source-item selected" key={url}>
-            <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 原图 ${index + 1}`} onClick={event=>{event.stopPropagation();setLightboxUrl(url)}}><img src={url} alt={`原图 ${index + 1}`} /></button>
+          <div className={`ebay-stage-source-item${usable(url) ? ' selected' : ''}`} key={url}>
+            {renderThumb(url, `原图 ${index + 1}`)}
             <span>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
           </div>
         ))}
@@ -875,11 +985,11 @@ export default function EbayImageStagePanel(props: Props) {
                 const replaced = simpleRegen[url]
                 const check = props.sourceChecks.find(item => item.url === url)
                 return (
-                  <div className={`ebay-stage-source-item${replaced || !regenItem ? ' selected' : ''}`} key={url}>
-                    <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 原图 ${index + 1}`} onClick={event=>{event.stopPropagation();setLightboxUrl(replaced ? replaced.url : url)}}><img src={replaced ? replaced.url : url} alt={`原图 ${index + 1}`} /></button>
+                  <div className={`ebay-stage-source-item${usable(replaced ? replaced.url : url) && (replaced || !regenItem) ? ' selected' : ''}`} key={url}>
+                    {renderThumb(replaced ? replaced.url : url, `原图 ${index + 1}`)}
                     <span>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
                     {check?.extraToPage && <em className="ebay-stage-simple-chip warn" title="该图不在产品下载图文页图集中">非图文页图集</em>}
-                    {replaced ? <em className="ebay-stage-simple-chip regen">已重生成</em>
+                    {!usable(replaced ? replaced.url : url) ? null : replaced ? <em className="ebay-stage-simple-chip regen">已重生成</em>
                       : regenItem ? <em className="ebay-stage-simple-chip warn">待整改</em>
                         : <em className="ebay-stage-simple-chip ok">沿用</em>}
                     {regenItem && !replaced && <em className="ebay-stage-simple-reasons">{regenItem.reasons.join('；')}</em>}
@@ -911,13 +1021,13 @@ export default function EbayImageStagePanel(props: Props) {
         <button className={`yd-button ${simpleGenerated.length ? 'yd-button--secondary' : 'yd-button--primary'}`} disabled={!facts || !modelId || busy} onClick={runSimpleGenerate}>
           {busy ? progress || '生成中…' : simpleGenerated.length ? `重新生成多生图片（${describeEbayImageCategoryCounts(simpleCounts)}）` : `生成多生图片（${describeEbayImageCategoryCounts(simpleCounts)}）`}
         </button>
-        {simpleGenerated.length > 0 && <em className="ebay-stage-simple-chip ok">已出 {simpleGenerated.length} 张，到「③ 图片排序」调整顺序</em>}
+        {simpleGenerated.some(image => usable(image.url)) && <em className="ebay-stage-simple-chip ok">已出 {simpleGenerated.filter(image => usable(image.url)).length} 张，到「③ 图片排序」调整顺序</em>}
       </div>
       {simpleGenerated.length > 0 && (
         <div className="ebay-stage-simple-gen-grid">
           {simpleGenerated.map(image => (
             <div className="ebay-stage-simple-gen-cell" key={image.url}>
-              <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 ${marketingFactCategoryLabel(image.category)}生成图`} onClick={event=>{event.stopPropagation();setLightboxUrl(image.url)}}><img src={image.url} alt={`${marketingFactCategoryLabel(image.category)}生成图`} /></button>
+              {renderThumb(image.url, `${marketingFactCategoryLabel(image.category)}生成图`)}
               <em className="ebay-stage-simple-chip gen">{marketingFactCategoryLabel(image.category)}</em>
               {image.model && <span className="ebay-stage-simple-gen-model">{modelLabel(image.model)}</span>}
               <button type="button" className="ebay-stage-simple-regen-btn" disabled={busy || regenBusyUrl === image.url || !modelId} onClick={() => regenSimpleGenerated(image)} title={regenBusyUrl === image.url ? '生成中…' : '用原提示词重新生成这张'}>
@@ -951,11 +1061,11 @@ export default function EbayImageStagePanel(props: Props) {
             return (
               <div className="ebay-stage-order-row" key={url}>
                 <span className="ebay-stage-order-index">{position + 1}</span>
-                <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 排序第 ${position + 1} 张`} onClick={event=>{event.stopPropagation();setLightboxUrl(url)}}><img src={url} alt={`排序第 ${position + 1} 张`} /></button>
+                {usable(url) ? renderThumb(url, `排序第 ${position + 1} 张`) : <span aria-label="图片待恢复" />}
                 <span className="ebay-stage-order-tags">
-                  <em className={member.kind === 'GENERATED' ? 'gen' : member.kind === 'REGENERATED' ? 'regen' : 'keep'}>
+                  {!usable(url) ? renderRecovery(url) : <em className={member.kind === 'GENERATED' ? 'gen' : member.kind === 'REGENERATED' ? 'regen' : 'keep'}>
                     {member.kind === 'GENERATED' ? '多生图片' : member.kind === 'REGENERATED' ? '已重生成' : '沿用原图'}
-                  </em>
+                  </em>}
                   <em>{marketingFactCategoryLabel(member.category)}</em>
                 </span>
                 <span className="ebay-stage-order-actions">
@@ -1036,10 +1146,10 @@ export default function EbayImageStagePanel(props: Props) {
             {images.map((image, index) => (
               <div key={image.url} className="ebay-stage-gen-cell">
                 <div className={`ebay-stage-gen-item ${keptUrls.has(image.url) ? 'selected' : ''}`}>
-                  <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 ${image.title} ${index + 1}`} onClick={event=>{event.stopPropagation();setLightboxUrl(image.url)}}><img src={image.url} alt={`${image.title} ${index + 1}`} /></button>
+                  {renderThumb(image.url, `${image.title} ${index + 1}`)}
                   <em className="ebay-stage-gen-card-tag">{image.cardId} · {image.title}</em>
                   {image.dupeOf && <em className="ebay-stage-gen-dupe-tag">与「{image.dupeOf}」雷同，建议换参照重出</em>}
-                  <button type="button" className="ebay-stage-gen-adopt" onClick={() => toggleKept(image)}><span>{keptUrls.has(image.url) ? '✓ 已采纳' : '点击采纳'}</span></button>
+                  <button type="button" className="ebay-stage-gen-adopt" disabled={!usable(image.url)} onClick={() => toggleKept(image)}><span>{!usable(image.url) ? recoveryLabel(image.url) : keptUrls.has(image.url) ? '✓ 已采纳' : '点击采纳'}</span></button>
                 </div>
                 <button type="button" className="ebay-stage-gen-regen" disabled={busy || regeneratingCardId === image.cardId} onClick={() => regenerateCard(image.cardId)}>
                   {regeneratingCardId === image.cardId ? '生成中…' : '↻ 重新生成'}
@@ -1051,13 +1161,13 @@ export default function EbayImageStagePanel(props: Props) {
       </section>
     )}
 
-    {keptCount > 0 && (
+    {Object.values(keptByCategory).some(urls => urls.length > 0) && (
       <section className="ebay-stage-section">
         <header><b>⑦ 已保留图片</b><small>按商品持久化保存，下次进入本环节自动回显并接入视频与终检链</small></header>
         <div className="ebay-stage-confirmed-grid">
           {CATEGORIES.flatMap(category => (keptByCategory[category] || []).map(url => (
             <div className="ebay-stage-gen-cell" key={url}>
-              <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 已保留 ${marketingFactCategoryLabel(category)}`} onClick={event=>{event.stopPropagation();setLightboxUrl(url)}}><img src={url} alt={`已保留 ${marketingFactCategoryLabel(category)}`} /></button>
+              {renderThumb(url, `已保留 ${marketingFactCategoryLabel(category)}`)}
               <button type="button" onClick={() => unkeep(category, url)}>移除</button>
             </div>
           )))}
@@ -1065,8 +1175,8 @@ export default function EbayImageStagePanel(props: Props) {
       </section>
     )}
     </>}
-    {lightboxUrl&&<div className="ebay-image-lightbox" role="dialog" aria-label="原大图片查看" onClick={()=>setLightboxUrl(null)}>
-      <img src={lightboxUrl} alt="原大图片" onClick={event=>event.stopPropagation()}/>
+    {lightboxUrl&&usable(lightboxUrl)&&<div className="ebay-image-lightbox" role="dialog" aria-label="原大图片查看" onClick={()=>setLightboxUrl(null)}>
+      <img src={lightboxUrl} alt="原大图片" onError={() => imageFailed(lightboxUrl)} onClick={event=>event.stopPropagation()}/>
       <button type="button" className="ebay-image-lightbox-close" aria-label="关闭原大图片" onClick={()=>setLightboxUrl(null)}>×</button>
     </div>}
   </div>

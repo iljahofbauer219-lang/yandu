@@ -487,7 +487,8 @@ declare global {
       }
       image: {
         models(): Promise<ImageModelConnection>
-        generate(request: ImageGenerationRequest, accessToken?: string): Promise<ImageGenerationResult>
+        generate(request: ImageGenerationRequest, accessToken?: string, recoverable?: boolean): Promise<ImageGenerationResult>
+        recoverAssets(urls: string[], accessToken?: string): Promise<{ items: import('../shared/contracts').ImageAssetRecoveryItem[] }>
         ground(request:EbayImageGroundingRequest):Promise<EbayImageGroundingPlan>
         extractPackageText(request:ImagePackageTextExtractionRequest):Promise<ImagePackageTextExtractionResult>
         reviewCandidate(request:EbayImageCandidateReviewRequest):Promise<EbayImageCandidateReview>

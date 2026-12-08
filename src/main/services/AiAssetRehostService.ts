@@ -4,14 +4,14 @@
  * ①大模型出图 / 出视频当刻（permanentizeGeneratedMediaUrls，见 image:generate、视频工作室）；
  * ②最终保存时刻（存入优品仓库、发布视频生成）。中间环节的临时 URL / 本地路径不受影响。
  *
- * 失败语义：任何一步失败都不抛出（不阻断保存），改为在 warnings 里返回中文原因，
- * 对应 URL 保留原值。已指向服务器 /ai-assets/ 的 URL 幂等跳过。
+ * 生成资产先私有落盘并校验，再转存；恢复 API 逐项返回状态，严格包装器拒绝未转存结果。
+ * 旧保存入口仍以 warnings 返回非认证失败并保留原 URL；视频沿用旧分块上传。
  *
  * 安全边界：本地路径只接受本应用自己写出的资源——cross-media 协议的 local 主机
  * 限 userData/ebay-local-products 之内、project 主机限其自身工作区之内（与
  * protocol.handle('cross-media') 同一套越权口径）；data: 与 http(s): 直读字节。
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
@@ -214,29 +214,223 @@ export async function rehostAiAssetUrls(options: AiAssetRehostOptions): Promise<
   return { map, warnings }
 }
 
-// 转存失败不能把临时链接作为生成成功结果交给渲染器持久化。
-export async function permanentizeGeneratedMediaUrls(options: {
+export interface GeneratedMediaRecoveryOptions {
   serverUrl: string
   accessToken: string
   urls: string[]
-}): Promise<{ urls: string[]; warnings: string[] }> {
-  const urls = options.urls
-  if (!urls.length) return { urls, warnings: [] }
-  const permanentPrefix = `${options.serverUrl.replace(/\/+$/, '')}/ai-assets/`
-  if (urls.every(url => url.startsWith(permanentPrefix))) return { urls, warnings: [] }
-  if (!options.accessToken) throw new AiAssetAuthError('SERVER_SESSION_EXPIRED：未登录砚都服务器，无法转存生成图')
-  const { map, warnings } = await rehostAiAssetUrls({
-    serverUrl: options.serverUrl,
-    accessToken: options.accessToken,
-    urls,
-    failureHint: '未将厂商临时链接保存为最终图片'
-  })
-  const permanent = urls.map(url => map[url] || url)
-  if (permanent.some(url => !url.startsWith(permanentPrefix))) {
-    throw new Error(warnings.join('；') || 'AI 图片转存未完成，未保存厂商临时链接')
-  }
-  return { urls: permanent, warnings }
+  taskId?: string
+  /** 用户重试时核实永久资产是否仍可访问；生成流程默认不额外探测。 */
+  verifyStored?: boolean
+}
 
+export interface GeneratedMediaRecoveryItem {
+  sourceUrl: string
+  /** 未完成时为空，绝不将厂商临时地址冒充永久地址。 */
+  url: string
+  status: 'STORED' | 'PENDING' | 'MISSING'
+  error?: string
+}
+
+interface RecoveryManifest {
+  version: 1
+  sourceUrl: string
+  taskId?: string
+  contentType?: string
+  sha256?: string
+  destinations: Record<string, string>
+  /** 按服务器保留被替换的永久 URL，供尚未同步数据库的调用方反查。 */
+  aliases?: Record<string, string[]>
+}
+
+function serverDestination(value: string): string {
+  const url = new URL(value)
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('服务器地址无效')
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+}
+
+/** 只认可配置服务器的规范资产路径，不按厂商域名黑名单猜测所有权。 */
+export function isServerHostedAiAsset(value: string, serverUrl: string): boolean {
+  try {
+    const destination = serverDestination(serverUrl)
+    const url = new URL(value)
+    if (url.username || url.password || url.search || url.hash) return false
+    const prefix = `${destination}/ai-assets/`
+    return url.href.startsWith(prefix) && /^[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/.test(url.href.slice(prefix.length))
+  } catch { return false }
+}
+
+const recoveryLocks = new Map<string, Promise<unknown>>()
+const checksum = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
+const isAbsent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+
+/** 同目录 rename + fsync；私有文件不含登录令牌，不输出签名源地址。 */
+async function atomicRecoveryWrite(filePath: string, contents: string | Buffer): Promise<void> {
+  const temporary = `${filePath}.${randomUUID()}.tmp`
+  try {
+    const file = await fsp.open(temporary, 'wx', 0o600)
+    try { await file.writeFile(contents); await file.sync() } finally { await file.close() }
+    await fsp.rename(temporary, filePath)
+    // Windows 不支持对目录 fsync；文件内容仍已同步并原子替换。
+    if (process.platform !== 'win32') {
+      const directory = await fsp.open(path.dirname(filePath), 'r')
+      try { await directory.sync() } finally { await directory.close() }
+    }
+  } finally { await fsp.unlink(temporary).catch(() => undefined) }
+}
+
+/** 单次限时 HEAD，不携带登录令牌、不跟随跳转，不将错误页当作图片。 */
+async function verifyStoredAsset(url: string): Promise<{ status: 'STORED' | 'MISSING' | 'PENDING'; error?: string }> {
+  try {
+    const response = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+    if (response.status === 404 || response.status === 410) return { status: 'MISSING' }
+    const mime = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (response.status === 200 && /^(image|video)\/[a-z0-9.+-]+$/.test(mime)) return { status: 'STORED' }
+    return { status: 'PENDING', error: response.status === 401 || response.status === 403
+      ? `服务器图片访问被拒绝（${response.status}），已保留恢复记录，请检查登录与访问权限后重试`
+      : `暂时无法确认服务器图片可用（HTTP ${response.status}${response.status === 200 ? '，响应不是图片或视频' : ''}），已保留恢复记录，请稍后重试` }
+  } catch {
+    return { status: 'PENDING', error: '服务器图片检查超时或网络异常，已保留恢复记录，请检查网络后重试' }
+  }
+}
+
+/** 完整遍历合法 manifest，精确匹配当前服务器的 URL 或历史别名，不猜测来源。 */
+async function findRecoverySource(root: string, destination: string, stored: string): Promise<string | undefined> {
+  try {
+    const directory = await fsp.opendir(root)
+    for await (const entry of directory) {
+      if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue
+      const filePath = path.join(root, entry.name)
+      try {
+        const manifest = JSON.parse(await fsp.readFile(filePath, 'utf8')) as RecoveryManifest
+        if (manifest.version === 1 && typeof manifest.sourceUrl === 'string' &&
+            entry.name === `${checksum(manifest.sourceUrl)}.json` &&
+            !isServerHostedAiAsset(manifest.sourceUrl, destination) &&
+            (manifest.destinations?.[destination] === stored ||
+              (Array.isArray(manifest.aliases?.[destination]) && manifest.aliases[destination].includes(stored)))) return manifest.sourceUrl
+      } catch { /* 损坏记录不能充当来源，继续扫描。 */ }
+    }
+  } catch (error) { if (!isAbsent(error)) throw error }
+  return undefined
+}
+
+async function recoverOne(options: GeneratedMediaRecoveryOptions, sourceUrl: string, root: string, knownMissing?: string): Promise<GeneratedMediaRecoveryItem> {
+  const pending = (error: string): GeneratedMediaRecoveryItem => ({ sourceUrl, url: '', status: 'PENDING', error })
+  let stage: 'local' | 'download' | 'upload' = 'local'
+  try {
+    await fsp.mkdir(root, { recursive: true, mode: 0o700 })
+    await fsp.chmod(root, 0o700)
+    const key = checksum(sourceUrl)
+    const manifestPath = path.join(root, `${key}.json`)
+    const bytesPath = path.join(root, `${key}.bin`)
+    let manifest: RecoveryManifest
+    try {
+      manifest = JSON.parse(await fsp.readFile(manifestPath, 'utf8')) as RecoveryManifest
+      if (manifest.version !== 1 || manifest.sourceUrl !== sourceUrl || !manifest.destinations ||
+          typeof manifest.destinations !== 'object' || Array.isArray(manifest.destinations)) return pending('本地恢复记录校验失败，已停止上传')
+    } catch (error) {
+      if (!isAbsent(error)) return pending('本地恢复记录校验失败，已停止上传')
+      manifest = { version: 1, sourceUrl, taskId: options.taskId, destinations: {} }
+      await atomicRecoveryWrite(manifestPath, JSON.stringify(manifest))
+    }
+    let missingStored = Boolean(knownMissing)
+    // 核实缓存地址必须在下载之前；服务器丢失的资产只可用已校验的本机副本修复。
+    if (options.verifyStored) {
+      const destination = serverDestination(options.serverUrl)
+      const stored = manifest.destinations[destination]
+      if (typeof stored === 'string' && isServerHostedAiAsset(stored, destination)) {
+        const checked = stored === knownMissing ? { status: 'MISSING' as const } : await verifyStoredAsset(stored)
+        if (checked.status === 'STORED') return { sourceUrl, url: stored, status: 'STORED' }
+        if (checked.status === 'PENDING') return pending(checked.error!)
+        missingStored = true
+      }
+    }
+    let asset: LoadedAsset | undefined
+    try {
+      const buffer = await fsp.readFile(bytesPath)
+      if (!buffer.length || checksum(buffer) !== manifest.sha256 || !manifest.contentType ||
+          !Object.hasOwn(EXTENSION_BY_CONTENT_TYPE, manifest.contentType)) return pending('本地图片字节校验失败，已停止上传；请保留恢复目录')
+      asset = { buffer, contentType: manifest.contentType }
+    } catch (error) { if (!isAbsent(error)) throw error }
+
+    // 先救回字节，再检查服务器配置和令牌；登录失效不能丢失刚生成的图片。
+    if (!asset) {
+      if (missingStored) return { sourceUrl, url: '', status: 'MISSING', error: '服务器图片已丢失，本机暂无可恢复字节，请手动补充原图片' }
+      stage = 'download'
+      asset = await loadAsset(sourceUrl)
+      stage = 'local'
+      manifest.sha256 = checksum(asset.buffer)
+      manifest.contentType = asset.contentType
+      // 先落 checksum，再原子落字节，避免崩溃留下无法验证的孤立字节。
+      await atomicRecoveryWrite(manifestPath, JSON.stringify(manifest))
+      await atomicRecoveryWrite(bytesPath, asset.buffer)
+    }
+    const destination = serverDestination(options.serverUrl)
+    // 失败或未登录时仍保留旧映射供下次精确反查，但不能把已确认丢失的地址当作成功。
+    const stored = manifest.destinations[destination]
+    if (!missingStored && typeof stored === 'string' && isServerHostedAiAsset(stored, destination)) return { sourceUrl, url: stored, status: 'STORED' }
+    if (!options.accessToken) return pending('SERVER_SESSION_EXPIRED：未登录砚都服务器，图片已安全保存在本机，请登录后重试转存')
+    stage = 'upload'
+    const [url] = await uploadAssets(destination, options.accessToken, [asset])
+    if (!isServerHostedAiAsset(url, destination)) return pending('服务器返回的永久图片地址校验失败，图片已保存在本机')
+    if (typeof stored === 'string' && stored !== url && isServerHostedAiAsset(stored, destination)) {
+      const aliases = Array.isArray(manifest.aliases?.[destination]) ? manifest.aliases[destination] : []
+      manifest.aliases = { ...manifest.aliases, [destination]: [...new Set([...aliases, stored])] }
+    }
+    manifest.destinations[destination] = url
+    stage = 'local'
+    await atomicRecoveryWrite(manifestPath, JSON.stringify(manifest))
+    return { sourceUrl, url, status: 'STORED' }
+  } catch (error) {
+    // 不透传网络异常文本：其中可能带签名 URL、令牌或服务器响应内容。
+    const status = error instanceof Error ? /^HTTP (\d{3})\b/.exec(error.message)?.[1] : undefined
+    if (stage === 'download' && (status === '403' || status === '404')) return { sourceUrl, url: '', status: 'MISSING', error: `原图片地址已失效（${status}），本机暂无可恢复字节` }
+    if (error instanceof AiAssetAuthError) return pending('SERVER_SESSION_EXPIRED：登录会话已过期，图片已安全保存在本机，请登录后重试转存')
+    if (stage === 'download') return pending('暂时无法下载原图片，恢复记录已保存，请稍后重试')
+    if (stage === 'upload') return pending(`图片已安全保存在本机，服务器转存失败${status ? `（${status}）` : ''}，请稍后重试`)
+    return pending('本地恢复记录读写失败或服务器配置无效，未完成转存，请检查磁盘与配置后重试')
+  }
+}
+
+/** 仅下载、落盘与转存现有资产，绝不重新调用生成模型。 */
+export async function recoverGeneratedMediaUrls(options: GeneratedMediaRecoveryOptions): Promise<{ items: GeneratedMediaRecoveryItem[] }> {
+  const root = path.join(app.getPath('userData'), 'ebay-local-products', 'ai-recovery')
+  const items = await Promise.all(options.urls.map(async (sourceUrl): Promise<GeneratedMediaRecoveryItem> => {
+    let originalSource = sourceUrl
+    let knownMissing: string | undefined
+    if (isServerHostedAiAsset(sourceUrl, options.serverUrl)) {
+      if (!options.verifyStored) return { sourceUrl, url: sourceUrl, status: 'STORED' }
+      const checked = await verifyStoredAsset(sourceUrl)
+      if (checked.status !== 'MISSING') return { sourceUrl, url: checked.status === 'STORED' ? sourceUrl : '', ...checked }
+      try {
+        const found = await findRecoverySource(root, serverDestination(options.serverUrl), sourceUrl)
+        if (!found) return { sourceUrl, url: '', status: 'MISSING', error: '服务器图片已丢失，本机未找到对应的原始图片恢复记录，请手动补充原图片' }
+        originalSource = found
+        knownMissing = sourceUrl
+      } catch {
+        return { sourceUrl, url: '', status: 'PENDING', error: '本地图片恢复记录无法读取，请检查磁盘权限后重试' }
+      }
+    }
+    // 永久地址与原始来源共用同一把锁，避免同时改写恢复记录。
+    const key = path.join(root, checksum(originalSource))
+    const previous = recoveryLocks.get(key) ?? Promise.resolve()
+    const current = previous.catch(() => undefined).then(() => recoverOne(options, originalSource, root, knownMissing))
+    recoveryLocks.set(key, current)
+    const result = await current.finally(() => { if (recoveryLocks.get(key) === current) recoveryLocks.delete(key) })
+    return { ...result, sourceUrl }
+  }))
+  return { items }
+}
+
+// 转存失败不能把临时链接作为生成成功结果交给渲染器持久化。
+export async function permanentizeGeneratedMediaUrls(options: GeneratedMediaRecoveryOptions): Promise<{ urls: string[]; warnings: string[] }> {
+  const { items } = await recoverGeneratedMediaUrls(options)
+  const failed = items.filter(item => item.status !== 'STORED')
+  if (failed.length) {
+    const message = failed.map(item => item.error).join('；')
+    if (message.includes('SERVER_SESSION_EXPIRED')) throw new AiAssetAuthError(message)
+    throw new Error(message || 'AI 图片转存未完成，未保存厂商临时链接')
+  }
+  return { urls: items.map(item => item.url), warnings: [] }
 }
 
 /** 15 秒视频生成成功后的单文件转存：filePath 限 userData/ebay-videos 之内（与视频服务写出目录一致） */

@@ -1,8 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/yandu-ai-rehost-test' } }))
+const state = vi.hoisted(() => ({ userData: '' }))
+vi.mock('electron', () => ({ app: { getPath: () => state.userData } }))
+beforeEach(async () => { state.userData = await mkdtemp(path.join(os.tmpdir(), 'ai-rehost-')) })
+afterEach(async () => { await rm(state.userData, { recursive: true, force: true }) })
 import { permanentizeGeneratedMediaUrls } from '../AiAssetRehostService'
 
 const SERVER = 'http://114.55.149.192'
@@ -68,10 +74,10 @@ describe('permanentizeGeneratedMediaUrls', () => {
     expect(offsets).toEqual([0])
   })
   it('rejects missing authentication without returning temporary links', async () => {
-    const fetchMock = vi.fn()
+    const fetchMock = vi.fn(async () => new Response(bytes, { headers: { 'content-type': 'image/jpeg' } }))
     vi.stubGlobal('fetch', fetchMock)
     await expect(permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: '', urls: [PROVIDER] })).rejects.toThrow('登录')
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
   it('does not return temporary links after 401', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => input === PROVIDER ? new Response(bytes, { headers: { 'content-type': 'image/jpeg' } }) : json({}, 401)))
