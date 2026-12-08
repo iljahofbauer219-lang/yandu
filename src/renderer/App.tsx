@@ -4641,7 +4641,12 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
       void (async()=>{
         try{
           const result=await window.desktop.ebay.downloadLocalProductMedia(lp.id,urls)
-          const merged=mergeEbayPublishMedia(result.media,lp.snapshot.media)
+          // 部分重试只回失败行：以快照全量为底按 remoteUrl 回填成功行，杜绝 merge 以 seed 为全量图源丢好图（12-08 1/25 根因）
+          const updated=lp.snapshot.media.map(row=>{
+            const hit=(result.media||[]).find(r=>r.remoteUrl===row.remoteUrl)
+            return hit&&hit.downloadStatus==='DOWNLOADED'?{...row,localPath:hit.localPath,mimeType:hit.mimeType,width:hit.width,height:hit.height,fileSize:hit.fileSize,sha256:hit.sha256,downloadStatus:'DOWNLOADED' as const}:row
+          })
+          const merged=mergeEbayPublishMedia(updated,lp.snapshot.media)
           if(publishEditorSession.current===session)setPublishEditorDraft(current=>current?{...current,media:merged}:current)
           if(result.failures.length)setNotice(`${result.failures.length} 张图片未能保存到本地（${result.failures.slice(0,3).join('；')}），编辑器已按现状打开，可在 01 图片与视频手工上传后保存。`)
         }catch(reason){

@@ -157,7 +157,12 @@ export async function downloadUrlsToLocalMedia(urls:string[],input:{storeId:stri
           try { protocol=new URL(remoteUrl).protocol } catch { throw new Error('图片地址格式无效') }
           if(protocol!=='https:'&&protocol!=='http:')throw new Error(`不支持的图片地址协议：${protocol}`)
           const response=await fetchImpl(remoteUrl,{signal:AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),headers:{'User-Agent':'Mozilla/5.0'}})
-          if(!response.ok)throw new Error(`HTTP ${response.status}`)
+          if(!response.ok){
+            // 自有服务器 product-pages 资产 403/404＝该资产从未落服务器（源图下载曾失败），点名引导而非裸 HTTP 码
+            const serverMissing=/\/product-pages\//.test(remoteUrl)&&(response.status===403||response.status===404)
+            const providerExpired=/^https?:\/\/[^/]*(dashscope|aliyuncs|bfl|blackforest|volces|ark)/i.test(remoteUrl)&&(response.status===403||response.status===404)
+            throw new Error(serverMissing?`HTTP ${response.status}（服务器缺该资产：源图曾下载失败，请回正式入库重下图文或在本环节手工上传）`:providerExpired?`HTTP ${response.status}（厂商临时链已过期：当初转存自有服务器失败，请回 AI优化重生成该图）`:`HTTP ${response.status}`)
+          }
           const declared=Number(response.headers.get('content-length')||'0')
           if(declared>MAX_IMAGE_BYTES)throw new Error('单张图片不能超过12MB')
           buffer=Buffer.from(await response.arrayBuffer())
