@@ -11,6 +11,8 @@
  * 限 userData/ebay-local-products 之内、project 主机限其自身工作区之内（与
  * protocol.handle('cross-media') 同一套越权口径）；data: 与 http(s): 直读字节。
  */
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
@@ -130,19 +132,52 @@ async function loadAsset(url: string): Promise<LoadedAsset> {
   return { contentType, buffer }
 }
 
+async function postAssetChunk(url: string, accessToken: string, payload: unknown, retryable: boolean): Promise<{ id?: string; url?: string }> {
+  const body = gzipSync(Buffer.from(JSON.stringify(payload)))
+  for (let attempt = 0; ; attempt += 1) {
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },
+        body,
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+      })
+    } catch (error) {
+      if (retryable && attempt < 2) continue
+      throw error
+    }
+    if (response.status === 401) throw new AiAssetAuthError('SERVER_SESSION_EXPIRED：登录会话已过期')
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null) as { message?: string } | null
+      if (retryable && attempt < 2 && [408, 502, 503, 504].includes(response.status)) continue
+      throw new Error(`HTTP ${response.status}${detail?.message ? `：${detail.message}` : ''}`)
+    }
+    return await response.json() as { id?: string; url?: string }
+  }
+}
+
 async function uploadAssets(serverUrl: string, accessToken: string, assets: LoadedAsset[]): Promise<string[]> {
-  const response = await fetch(`${serverUrl}/api/ai-assets`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ assets: assets.map(asset => ({ contentType: asset.contentType, dataBase64: asset.buffer.toString('base64') })) }),
-    signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
-  })
-  if (response.status === 401) throw new AiAssetAuthError('登录会话已过期')
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const payload = await response.json() as { items?: Array<{ url?: string }> }
-  const urls = (payload.items ?? []).map(item => item.url ?? '')
-  if (urls.length !== assets.length || urls.some(url => !url)) throw new Error('转存响应缺少资产地址')
-  return urls.map(url => new URL(url, `${serverUrl}/`).toString())
+  const urls: string[] = []
+  for (const asset of assets) {
+    if (asset.buffer.length > 48 * 1024 * 1024) throw new Error('单个 AI 资产超过 48MB 上限')
+    const root = `${serverUrl}/api/ai-assets/uploads`
+    const created = await postAssetChunk(root, accessToken, {
+      contentType: asset.contentType,
+      sizeBytes: asset.buffer.length,
+      sha256: createHash('sha256').update(asset.buffer).digest('hex')
+    }, false)
+    if (!created.id || !/^[A-Za-z0-9_-]+$/.test(created.id)) throw new Error('转存响应缺少有效上传标识')
+    for (let offset = 0; offset < asset.buffer.length; offset += 36_000) {
+      await postAssetChunk(`${root}/${created.id}/chunks`, accessToken, {
+        offset, chunk: asset.buffer.subarray(offset, offset + 36_000).toString('base64')
+      }, true)
+    }
+    const completed = await postAssetChunk(`${root}/${created.id}/complete`, accessToken, {}, true)
+    if (!completed.url || !completed.url.startsWith(`/ai-assets/${created.id}/`)) throw new Error('转存响应缺少有效永久地址')
+    urls.push(new URL(completed.url, `${serverUrl}/`).toString())
+  }
+  return urls
 }
 
 export async function rehostAiAssetUrls(options: AiAssetRehostOptions): Promise<AiAssetRehostResult> {
@@ -179,14 +214,7 @@ export async function rehostAiAssetUrls(options: AiAssetRehostOptions): Promise<
   return { map, warnings }
 }
 
-const TEMPORARY_URL_WARNING = '未登录砚都服务器，本次生成的图片与视频仍存放在厂商临时地址（数小时后失效）；请重新登录砚都账号后再生成，或尽快存入优品仓库转存。'
-const SESSION_EXPIRED_WARNING = '砚都登录会话已过期，本次生成的图片与视频仍存放在厂商临时地址（数小时后失效）；请重新登录砚都账号后再生成。'
-
-/**
- * 出图 / 出视频当刻换永久地址：渲染端持久化的必须是 {server}/ai-assets/… 地址，
- * 厂商签名地址（会过期）与本机路径都不再落库。
- * 未登录、会话过期、服务器故障一律不抛出——保留原地址并回中文原因，由调用方的提示条展示。
- */
+// 转存失败不能把临时链接作为生成成功结果交给渲染器持久化。
 export async function permanentizeGeneratedMediaUrls(options: {
   serverUrl: string
   accessToken: string
@@ -196,19 +224,19 @@ export async function permanentizeGeneratedMediaUrls(options: {
   if (!urls.length) return { urls, warnings: [] }
   const permanentPrefix = `${options.serverUrl.replace(/\/+$/, '')}/ai-assets/`
   if (urls.every(url => url.startsWith(permanentPrefix))) return { urls, warnings: [] }
-  if (!options.accessToken) return { urls, warnings: [TEMPORARY_URL_WARNING] }
-  try {
-    const { map, warnings } = await rehostAiAssetUrls({
-      serverUrl: options.serverUrl,
-      accessToken: options.accessToken,
-      urls,
-      failureHint: '本次生成的图片仍使用厂商临时地址（数小时后失效）'
-    })
-    return { urls: urls.map(url => map[url] || url), warnings }
-  } catch (error) {
-    if (error instanceof AiAssetAuthError) return { urls, warnings: [SESSION_EXPIRED_WARNING] }
-    throw error
+  if (!options.accessToken) throw new AiAssetAuthError('SERVER_SESSION_EXPIRED：未登录砚都服务器，无法转存生成图')
+  const { map, warnings } = await rehostAiAssetUrls({
+    serverUrl: options.serverUrl,
+    accessToken: options.accessToken,
+    urls,
+    failureHint: '未将厂商临时链接保存为最终图片'
+  })
+  const permanent = urls.map(url => map[url] || url)
+  if (permanent.some(url => !url.startsWith(permanentPrefix))) {
+    throw new Error(warnings.join('；') || 'AI 图片转存未完成，未保存厂商临时链接')
   }
+  return { urls: permanent, warnings }
+
 }
 
 /** 15 秒视频生成成功后的单文件转存：filePath 限 userData/ebay-videos 之内（与视频服务写出目录一致） */

@@ -1,82 +1,87 @@
-/**
- * 「生成即转存」：大模型出的图必须在出图当刻落自有服务器，渲染端只可能持有 /ai-assets/ 永久地址。
- * 语义与既有转存一致——任何失败都不抛出、保留原地址，但必须回中文原因，绝不静默留着会过期的厂商签名地址。
- */
+import { createHash, randomBytes } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp/yandu-ai-rehost-test' } }))
-
 import { permanentizeGeneratedMediaUrls } from '../AiAssetRehostService'
 
 const SERVER = 'http://114.55.149.192'
-const PROVIDER_URLS = [
-  'https://dashscope-result.oss-cn-beijing.aliyuncs.com/a.jpg?Expires=1700000000&OSSAccessKeyId=LTAI5tFake',
-  'https://dashscope-result.oss-cn-beijing.aliyuncs.com/b.jpg?Expires=1700000000&OSSAccessKeyId=LTAI5tFake'
-]
+const PROVIDER = 'https://provider.example/image.jpg'
+const bytes = randomBytes(100_003)
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-function stubFetch(stub: { status: number; json?: unknown }) {
-  const calls: Array<{ url: string; init?: RequestInit }> = []
-  const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+afterEach(() => vi.unstubAllGlobals())
+
+function transport(failChunk?: '502' | 'network' | '403') {
+  const chunks: Buffer[] = []
+  const offsets: number[] = []
+  let failed = false
+  const fetchMock = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
     const url = String(input)
-    calls.push({ url, init })
-    if (url.startsWith(SERVER)) {
-      return new Response(JSON.stringify(stub.json ?? { error: 'boom' }), {
-        status: stub.status,
-        headers: { 'content-type': 'application/json' }
-      })
+    if (url === PROVIDER) return new Response(bytes, { headers: { 'content-type': 'image/jpeg' } })
+    expect(init?.headers).toMatchObject({ 'content-encoding': 'gzip', authorization: 'Bearer token' })
+    const raw = gunzipSync(init?.body as Buffer)
+    expect(raw.length).toBeLessThan(49_000)
+    const body = JSON.parse(raw.toString())
+    if (url.endsWith('/uploads')) {
+      expect(body).toEqual({ contentType: 'image/jpeg', sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+      return json({ id: 'testupload' })
     }
-    return new Response(new Uint8Array([0xff, 0xd8, 0x01, 0x02]), { status: 200, headers: { 'content-type': 'image/jpeg' } })
+    if (url.endsWith('/chunks')) {
+      offsets.push(body.offset)
+      if (!failed && failChunk) {
+        failed = true
+        if (failChunk === 'network') throw new TypeError('fetch failed')
+        return json({ message: 'upload error' }, Number(failChunk))
+      }
+      expect(body.offset).toBe(Buffer.concat(chunks).length)
+      expect(body.chunk.length).toBeLessThanOrEqual(48_000)
+      chunks.push(Buffer.from(body.chunk, 'base64'))
+      return json({ ok: true })
+    }
+    if (url.endsWith('/complete')) {
+      expect(Buffer.concat(chunks)).toEqual(bytes)
+      return json({ url: '/ai-assets/testupload/01.jpg' })
+    }
+    throw new Error(`Unexpected endpoint ${url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { calls, fetchMock }
+  return { offsets, fetchMock }
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
 describe('permanentizeGeneratedMediaUrls', () => {
-  it('厂商临时地址逐张换成服务器 /ai-assets/ 永久地址，顺序一一对应', async () => {
-    const { calls } = stubFetch({ status: 200, json: { items: [{ url: '/ai-assets/id1/01.jpg' }, { url: '/ai-assets/id1/02.jpg' }] } })
-    const result = await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'token', urls: PROVIDER_URLS })
-    expect(result.urls).toEqual([`${SERVER}/ai-assets/id1/01.jpg`, `${SERVER}/ai-assets/id1/02.jpg`])
-    expect(result.warnings).toEqual([])
-    const upload = calls.find(call => call.url === `${SERVER}/api/ai-assets`)
-    expect(upload?.init?.method).toBe('POST')
-    expect(JSON.stringify(upload?.init?.headers)).toContain('Bearer token')
+  it('uploads bounded gzip chunks with byte offsets and SHA-256 then returns only permanent URL', async () => {
+    const { offsets } = transport()
+    const result = await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'token', urls: [PROVIDER] })
+    expect(result).toEqual({ urls: [`${SERVER}/ai-assets/testupload/01.jpg`], warnings: [] })
+    expect(offsets).toEqual([0, 36_000, 72_000])
   })
-
-  it('未登录服务器时不换址，并明确告知是临时地址', async () => {
-    const { fetchMock } = stubFetch({ status: 200, json: { items: [] } })
-    const result = await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: '', urls: PROVIDER_URLS })
-    expect(result.urls).toEqual(PROVIDER_URLS)
+  it.each(['502', 'network'] as const)('replays the same chunk after %s without regenerating', async failure => {
+    const { offsets } = transport(failure)
+    const result = await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'token', urls: [PROVIDER] })
+    expect(result.urls).toEqual([`${SERVER}/ai-assets/testupload/01.jpg`])
+    expect(offsets).toEqual([0, 0, 36_000, 72_000])
+  })
+  it('does not retry permission errors or return temporary URLs as successful output', async () => {
+    const { offsets } = transport('403')
+    await expect(permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'token', urls: [PROVIDER] })).rejects.toThrow('403')
+    expect(offsets).toEqual([0])
+  })
+  it('rejects missing authentication without returning temporary links', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: '', urls: [PROVIDER] })).rejects.toThrow('登录')
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(result.warnings).toHaveLength(1)
-    expect(result.warnings[0]).toContain('临时地址')
-    expect(result.warnings[0]).toContain('重新登录')
   })
-
-  it('会话过期（401）保留原地址并给中文原因，不抛出', async () => {
-    stubFetch({ status: 401, json: { error: 'UNAUTHORIZED' } })
-    const result = await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'expired', urls: PROVIDER_URLS })
-    expect(result.urls).toEqual(PROVIDER_URLS)
-    expect(result.warnings.join('')).toContain('临时地址')
-    expect(result.warnings.join('')).toContain('重新登录')
+  it('does not return temporary links after 401', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => input === PROVIDER ? new Response(bytes, { headers: { 'content-type': 'image/jpeg' } }) : json({}, 401)))
+    await expect(permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'token', urls: [PROVIDER] })).rejects.toThrow('SERVER_SESSION_EXPIRED')
   })
-
-  it('服务器报错时保留原地址并带出失败原因', async () => {
-    stubFetch({ status: 500, json: { error: 'boom' } })
-    const result = await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'token', urls: [PROVIDER_URLS[0]] })
-    expect(result.urls).toEqual([PROVIDER_URLS[0]])
-    expect(result.warnings.length).toBeGreaterThan(0)
-  })
-
-  it('已在服务器上的地址幂等跳过，不再占用上传', async () => {
-    const { fetchMock } = stubFetch({ status: 200, json: { items: [] } })
-    const permanent = `${SERVER}/ai-assets/id1/01.jpg`
-    const result = await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: 'token', urls: [permanent] })
-    expect(result.urls).toEqual([permanent])
-    expect(result.warnings).toEqual([])
+  it('skips already permanent URLs', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const url = `${SERVER}/ai-assets/existing/01.jpg`
+    expect(await permanentizeGeneratedMediaUrls({ serverUrl: SERVER, accessToken: '', urls: [url] })).toEqual({ urls: [url], warnings: [] })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
