@@ -373,6 +373,8 @@ export interface EbayMarketKeywordStat {
   coverage:number
   factStatus:'CONFIRMED'|'REVIEW'|'EXCLUDED'
   factSource:string
+  /** 翻译模型给出的中文释义；缺失表示未翻译，界面标待核对 */
+  zh?:string
 }
 
 export interface EbayMarketResearchMetric {
@@ -422,6 +424,8 @@ export interface EbayMarketResearchSnapshot {
   combinations:EbayMarketKeywordStat[]
   coreVariants?:EbayMarketKeywordStat[]
   coreVariantsFallback?:boolean
+  /** 核心商品词的中文释义；缺失表示未翻译，界面标待核对 */
+  queryZh?:string
 }
 
 export interface EbayMarketResearchRequest {

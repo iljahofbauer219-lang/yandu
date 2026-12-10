@@ -31,7 +31,7 @@ export class BailianTranslationService {
     const unique = [...new Set(texts.map(text => text.trim()).filter(Boolean))]
     const result = new Map<string, string>()
     const pending = unique.filter(text => {
-      const cached = this.cache.get(`${targetLanguage}:${text}`)
+      const cached = this.cache.get(`${targetLanguage}:${domain}:${text}`)
       if (cached) result.set(text, cached)
       return !cached
     })
@@ -41,7 +41,7 @@ export class BailianTranslationService {
       const translated = await this.translateBatch(batch,targetLanguage,domain)
       batch.forEach((source, index) => {
         const target = translated[index] || source
-        this.cache.set(`${targetLanguage}:${source}`, target)
+        this.cache.set(`${targetLanguage}:${domain}:${source}`, target)
         result.set(source, target)
       })
     }

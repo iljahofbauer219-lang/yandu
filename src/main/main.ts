@@ -66,6 +66,7 @@ import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayPr
 import { ebayImageRuleRows } from '../shared/ebayLocalMedia'
 import { matchPalletCategory } from '../shared/palletCategoryMatch'
 import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '../shared/ebayMarketResearchParse'
+import { applyEbayMarketTermTranslations, isReliableChineseTranslation } from '../shared/ebayMarketTermTranslation'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
 import { buildCategoryPromptTree, parseInboundCategorySuggestionReply, type CatalogBranch, type InboundCategorySuggestion } from '../shared/inboundCategorySuggestion'
@@ -1550,6 +1551,24 @@ function marketResearchLog(line: string) {
     fs.mkdirSync(dir, { recursive: true })
     fs.appendFileSync(path.join(dir, 'market-research.log'), `${new Date().toISOString()} ${line}\n`)
   } catch { /* 日志失败不影响主流程 */ }
+}
+
+/** 市场词中文释义：走既有 qwen-mt-flash 通道，带商品语境避免孤立单词按通用义直译；失败或回退英文一律丢弃，界面继续标待核对 */
+async function translateEbayMarketTerms(terms:string[],context:{query:string;categoryName:string}):Promise<Record<string,string>>{
+  const unique=[...new Set(terms.map(term=>term.trim()).filter(Boolean))]
+  if(!unique.length)return {}
+  const started=Date.now()
+  const domain=`跨境电商 eBay 美国站商品搜索词的中文释义。当前商品核心词：${context.query}；平台类目：${context.categoryName}。请按该商品的实际用途理解每个词，只输出简短中文词义，不要解释、不要加引号；品牌名与型号保留原文。`
+  try{
+    const translated=await translationService.translateTexts(unique,'Chinese',domain)
+    const result:Record<string,string>={}
+    for(const term of unique){const zh=(translated.get(term)||'').trim();if(isReliableChineseTranslation(term,zh))result[term]=zh}
+    marketResearchLog(`translate terms=${unique.length} translated=${Object.keys(result).length} ms=${Date.now()-started}`)
+    return result
+  }catch(error){
+    marketResearchLog(`translate failed terms=${unique.length} ms=${Date.now()-started} error=${String(error instanceof Error?error.message:error).slice(0,160)}`)
+    return {}
+  }
 }
 
 /** Omkar 失败原因中文化：额度/鉴权类给出可行动指引，其余保留原文 */
@@ -4023,6 +4042,19 @@ ipcMain.handle('ebay:market-research:run', async (_event, request:EbayMarketRese
   }
 })
 ipcMain.handle('ebay:market-research:decide', (_event, request:EbayMarketResearchDecisionRequest) => database?.decideEbayMarketResearchTerm(request))
+// 补齐市场词中文释义并落进当前快照（不写历史记录）；翻译失败不抛错，界面继续标待核对
+ipcMain.handle('ebay:market-research:translate', async (_event, storeId:string, listingId:string, terms:string[]) => {
+  if(!database)throw new Error('数据库尚未初始化')
+  const snapshot=database.getEbayMarketResearch(storeId,listingId)
+  if(!snapshot)return {translations:{}}
+  const translations=await translateEbayMarketTerms(terms||[],{query:snapshot.query,categoryName:String(snapshot.categoryName||'').trim()||'未提供'})
+  if(!Object.keys(translations).length)return {translations}
+  // 翻译期间可能重新检索过市场数据，写回必须基于最新快照，避免把旧快照覆盖回去
+  const latest=database.getEbayMarketResearch(storeId,listingId)||snapshot
+  const updated=applyEbayMarketTermTranslations(latest,translations)
+  if(updated!==latest)database.saveEbayMarketResearch(updated)
+  return {translations,snapshot:updated}
+})
 ipcMain.handle('ebay:title-decision:get', (_event, storeId:string, listingId:string) => database?.getEbayTitleDecision(storeId,listingId))
 ipcMain.handle('ebay:title-decision:confirm', (_event, input:EbayTitleDecisionInput) => {
   if(!database)throw new Error('数据库尚未初始化')

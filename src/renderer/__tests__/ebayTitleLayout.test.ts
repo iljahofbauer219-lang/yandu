@@ -19,8 +19,8 @@ describe('标题优化市场研究布局', () => {
     expect(css).toContain('.ebay-optimization-workbench:has(>.ebay-title-workbench)>.ebay-selected-product')
   })
   it('核心商品词、已确认词和候选词同步显示中文释义', () => {
-    expect(source).toContain('中文：{ebayMarketTermTranslation(researchQuery)}')
-    expect(source.match(/中文：\{ebayMarketTermTranslation\(item\.term\)\}/g)).toHaveLength(2)
+    expect(source).toContain('中文：{researchQueryZh||ebayMarketTermTranslation(researchQuery)}')
+    expect(source.match(/中文：\{item\.zh\|\|ebayMarketTermTranslation\(item\.term\)\}/g)).toHaveLength(2)
     expect(css).toContain('.ebay-market-term-translation')
     expect(css).toContain('.ebay-market-term-tag')
   })

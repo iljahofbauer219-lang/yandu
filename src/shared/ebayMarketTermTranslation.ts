@@ -1,3 +1,5 @@
+import type { EbayMarketKeywordStat, EbayMarketResearchSnapshot } from './contracts'
+
 const phraseTranslations:Record<string,string>={
   'tailgate lift assist system':'尾门升降辅助系统',
   'utility trailer':'多功能拖车',
@@ -30,4 +32,33 @@ export function ebayMarketTermTranslation(term:string):string{
     if(/^\d+$/.test(word))return `${index?' ':''}${word} `
     return `${index&&separatelyTranslatedWords.has(word)?' ':''}${wordTranslations[word]}`
   }).join('').replace(/\s+/g,' ').trim()
+}
+
+/** 翻译服务失败时会原样回退英文，必须判定为不可信，避免把英文当中文释义写库或显示 */
+export function isReliableChineseTranslation(source:string,translated:string):boolean{
+  const from=(source||'').trim()
+  const to=(translated||'').trim()
+  if(!from||!to)return false
+  if(to.toLowerCase()===from.toLowerCase())return false
+  return /[\u4e00-\u9fff]/.test(to)
+}
+
+/** 把翻译结果写回市场研究快照；新译文覆盖旧值，无任何变化时返回同一个快照引用 */
+export function applyEbayMarketTermTranslations(snapshot:EbayMarketResearchSnapshot,translations:Record<string,string>):EbayMarketResearchSnapshot{
+  const lookup=new Map<string,string>()
+  for(const [term,zh] of Object.entries(translations||{})){
+    if(isReliableChineseTranslation(term,zh))lookup.set(term.trim().toLowerCase(),zh.trim())
+  }
+  if(!lookup.size)return snapshot
+  const key=(term:string)=>term.trim().toLowerCase()
+  const fill=(list:EbayMarketKeywordStat[])=>{
+    const next=list.map(item=>{const zh=lookup.get(key(item.term));return zh&&zh!==item.zh?{...item,zh}:item})
+    return next.some((item,index)=>item!==list[index])?next:list
+  }
+  const keywords=fill(snapshot.keywords)
+  const combinations=fill(snapshot.combinations)
+  const coreVariants=snapshot.coreVariants?fill(snapshot.coreVariants):snapshot.coreVariants
+  const queryZh=lookup.get(key(snapshot.query))||snapshot.queryZh
+  if(keywords===snapshot.keywords&&combinations===snapshot.combinations&&coreVariants===snapshot.coreVariants&&queryZh===snapshot.queryZh)return snapshot
+  return {...snapshot,keywords,combinations,coreVariants,queryZh}
 }

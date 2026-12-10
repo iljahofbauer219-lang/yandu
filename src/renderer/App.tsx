@@ -4370,6 +4370,23 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   ]:[]
   const reviewMarketTerms=reviewMarketTermItems.length
   const marketDecision=marketResearch?buildEbayMarketDecisionReport(marketResearch,marketResearchHistory):null
+  // 市场词中文释义：优先用已落库的翻译，缺失才回落本地词典（无映射标待核对）；输入框与快照核心词一致时才用快照释义
+  const researchQueryZh=marketResearch&&marketResearch.query.trim().toLowerCase()===researchQuery.trim().toLowerCase()?marketResearch.queryZh||'':''
+  const marketTermTranslationTried=useRef(new Set<string>())
+  useEffect(()=>{
+    if(!activeStore||!selectedListing||!marketResearch)return
+    const stats=[...marketResearch.keywords,...marketResearch.combinations,...(marketResearch.coreVariants||[])]
+    const missing=[...new Set([marketResearch.query,...stats.filter(item=>!item.zh).map(item=>item.term)].map(term=>term.trim()).filter(Boolean))]
+    const pending=missing.filter(term=>!marketTermTranslationTried.current.has(`${marketResearch.id}:${term}`))
+    if(!pending.length)return
+    pending.forEach(term=>marketTermTranslationTried.current.add(`${marketResearch.id}:${term}`))
+    let cancelled=false
+    void window.desktop.ebay.translateMarketResearchTerms(activeStore.id,selectedListing.listingId,pending).then(result=>{
+      if(cancelled||!result.snapshot)return
+      setMarketResearch(result.snapshot)
+    }).catch(()=>undefined)
+    return()=>{cancelled=true}
+  },[activeStore?.id,selectedListing?.listingId,marketResearch])
   const healthRows=listings.map(item=>({item,issues:[item.title.length<50?'标题少于 50 字符':'',item.title.length>80?'标题超过 80 字符':'',!item.imageUrl?'缺少主图':'',!item.categoryName?'缺少类目':'',!item.sku?'缺少 SKU':''].filter(Boolean)}))
   useEffect(()=>{
     setMarketResearch(null)
@@ -5469,7 +5486,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         {optimizeMode==='title'&&<div className="ebay-title-workbench">
           {!selectedOriginalTitleVerified&&<div className="ebay-ai-placeholder">原标题尚未取得。请返回“店铺采集”从商品列表重新采集。</div>}
           <section className="ebay-market-research">
-            <div className="ebay-market-controls"><label>核心商品词<input value={researchQuery} onChange={event=>updateResearchQuery(event.target.value)} placeholder="例如 Jersey Display Frame"/></label><label>时间范围<select value={researchPeriod} onChange={event=>setResearchPeriod(Number(event.target.value) as 30|90|365)}><option value={30}>近30天</option><option value={90}>近90天</option><option value={365}>近365天</option></select></label><label className="ebay-market-channel"><input type="checkbox" checked={omkarFallbackAllowed} onChange={event=>setOmkarFallbackAllowed(event.target.checked)}/><span>研究页无结果时允许改用 Omkar API</span></label><div className="ebay-market-actions"><button className="primary" disabled={busy==='market-research'||!researchQuery.trim()} onClick={()=>void runMarketResearch()}>{busy==='market-research'?'正在读取已成交数据…':'检索已成交市场数据'}</button></div><small className="ebay-market-term-translation ebay-market-query-translation">中文：{ebayMarketTermTranslation(researchQuery)}</small></div>
+            <div className="ebay-market-controls"><label>核心商品词<input value={researchQuery} onChange={event=>updateResearchQuery(event.target.value)} placeholder="例如 Jersey Display Frame"/></label><label>时间范围<select value={researchPeriod} onChange={event=>setResearchPeriod(Number(event.target.value) as 30|90|365)}><option value={30}>近30天</option><option value={90}>近90天</option><option value={365}>近365天</option></select></label><label className="ebay-market-channel"><input type="checkbox" checked={omkarFallbackAllowed} onChange={event=>setOmkarFallbackAllowed(event.target.checked)}/><span>研究页无结果时允许改用 Omkar API</span></label><div className="ebay-market-actions"><button className="primary" disabled={busy==='market-research'||!researchQuery.trim()} onClick={()=>void runMarketResearch()}>{busy==='market-research'?'正在读取已成交数据…':'检索已成交市场数据'}</button></div><small className="ebay-market-term-translation ebay-market-query-translation">中文：{researchQueryZh||ebayMarketTermTranslation(researchQuery)}</small></div>
             {marketResearch?<>
               {!marketResearchCurrent&&<div className="ebay-market-stale">检索条件已变化，这份结果不能用于生成标题，请重新检索。</div>}
               <div className="ebay-market-latest">
@@ -5477,8 +5494,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
                 {marketResearchNotice&&<div className="ebay-market-notice"><span>{marketResearchNotice}</span><button type="button" aria-label="关闭提示" onClick={()=>setMarketResearchNotice('')}>×</button></div>}
                 <div className="ebay-market-summary"><span><b>{marketResearch.sampleCount}</b><small>有效市场样本</small></span><span><b>{ebayMarketResearchChannelShortLabel(marketResearch.source)}</b><small>数据来源</small></span><span><b>{confirmedMarketTerms}</b><small>已确认市场词</small></span><span><b>{reviewMarketTerms}</b><small>待核对市场词</small></span></div>
                 <div className="ebay-market-latest-conclusion"><b>{marketDecision?.summary||'已读取最新已成交市场数据。'}</b><p>{marketDecision?.titleReadiness==='READY'?'当前证据可用于生成六套标题方案。':marketDecision?.titleReadiness==='BLOCKED'?'当前样本或市场词不足，请重新检索或确认关键词。':'可继续生成标题，但建议先核对待确认市场词。'}</p></div>
-                <div className="ebay-market-latest-terms"><b>建议用于标题的已确认市场词</b><div>{confirmedMarketTermStats.length?confirmedMarketTermStats.slice(0,8).map(item=><span className="ebay-market-term-tag" key={`${item.term}:${item.count}`}><b>{item.term}</b><i>中文：{ebayMarketTermTranslation(item.term)}</i><em>{item.count}次 / {item.coverage}%</em></span>):<small>尚无已确认市场词，请在下方核对候选词。</small>}</div></div>
-                {reviewMarketTermItems.length?<><div className="ebay-market-term-principles"><b>候选市场词核对原则</b><ol><li>根据核心商品词扩展：只保留同义、近义或明确相关的词。</li><li>根据原产品标题优化：优先保留原标题已证实的卖点与规格。</li><li>根据原产品页内容补充：仅采用详情页明确写出的材质、尺寸、颜色、适配等事实。</li><li>根据检索已成交市场数据补充：市场词只作需求参考，必须与商品事实一致。</li></ol><p>市场热度不代表商品具备该属性；无证据的规格、颜色、材质、适配词应排除或保持待核对，不得进入标题。</p></div><details className="ebay-market-keyword-review"><summary>核对 {reviewMarketTerms} 个候选市场词</summary>{reviewMarketTermItems.map(item=><article key={`${item.kind}:${item.term}`}><div><b>{item.term}<i className="ebay-market-term-translation">中文：{ebayMarketTermTranslation(item.term)}</i></b><small>{item.count}次 · 覆盖 {item.coverage}% · {item.factSource}</small></div><span className="ebay-market-term-actions"><button disabled={busy===`market-decision:${item.kind}:${item.term}`} onClick={()=>void decideMarketTerm(item.kind,item.term,'CONFIRMED')}>确认使用</button><button className="excluded" disabled={busy===`market-decision:${item.kind}:${item.term}`} onClick={()=>void decideMarketTerm(item.kind,item.term,'EXCLUDED')}>排除</button></span></article>)}</details></>:null}
+                <div className="ebay-market-latest-terms"><b>建议用于标题的已确认市场词</b><div>{confirmedMarketTermStats.length?confirmedMarketTermStats.slice(0,8).map(item=><span className="ebay-market-term-tag" key={`${item.term}:${item.count}`}><b>{item.term}</b><i>中文：{item.zh||ebayMarketTermTranslation(item.term)}</i><em>{item.count}次 / {item.coverage}%</em></span>):<small>尚无已确认市场词，请在下方核对候选词。</small>}</div></div>
+                {reviewMarketTermItems.length?<><div className="ebay-market-term-principles"><b>候选市场词核对原则</b><ol><li>根据核心商品词扩展：只保留同义、近义或明确相关的词。</li><li>根据原产品标题优化：优先保留原标题已证实的卖点与规格。</li><li>根据原产品页内容补充：仅采用详情页明确写出的材质、尺寸、颜色、适配等事实。</li><li>根据检索已成交市场数据补充：市场词只作需求参考，必须与商品事实一致。</li></ol><p>市场热度不代表商品具备该属性；无证据的规格、颜色、材质、适配词应排除或保持待核对，不得进入标题。</p></div><details className="ebay-market-keyword-review"><summary>核对 {reviewMarketTerms} 个候选市场词</summary>{reviewMarketTermItems.map(item=><article key={`${item.kind}:${item.term}`}><div><b>{item.term}<i className="ebay-market-term-translation">中文：{item.zh||ebayMarketTermTranslation(item.term)}</i></b><small>{item.count}次 · 覆盖 {item.coverage}% · {item.factSource}</small></div><span className="ebay-market-term-actions"><button disabled={busy===`market-decision:${item.kind}:${item.term}`} onClick={()=>void decideMarketTerm(item.kind,item.term,'CONFIRMED')}>确认使用</button><button className="excluded" disabled={busy===`market-decision:${item.kind}:${item.term}`} onClick={()=>void decideMarketTerm(item.kind,item.term,'EXCLUDED')}>排除</button></span></article>)}</details></>:null}
               </div>
             </>:<div className="ebay-ai-placeholder">输入核心商品词后检索 eBay 已成交市场数据。系统会在应用内新建研究页，并在这里保留最新结论。</div>}
           </section>
