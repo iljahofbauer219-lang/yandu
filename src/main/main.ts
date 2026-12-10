@@ -66,7 +66,7 @@ import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayPr
 import { ebayImageRuleRows } from '../shared/ebayLocalMedia'
 import { matchPalletCategory } from '../shared/palletCategoryMatch'
 import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '../shared/ebayMarketResearchParse'
-import { applyEbayMarketTermTranslations, isReliableChineseTranslation } from '../shared/ebayMarketTermTranslation'
+import { applyEbayMarketTermTranslations, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
 import { buildCategoryPromptTree, parseInboundCategorySuggestionReply, type CatalogBranch, type InboundCategorySuggestion } from '../shared/inboundCategorySuggestion'
@@ -1553,8 +1553,8 @@ function marketResearchLog(line: string) {
   } catch { /* 日志失败不影响主流程 */ }
 }
 
-/** 市场词中文释义：走既有 qwen-mt-flash 通道，带商品语境避免孤立单词按通用义直译；失败或回退英文一律丢弃，界面继续标待核对 */
-async function translateEbayMarketTerms(terms:string[],context:{query:string;categoryName:string}):Promise<Record<string,string>>{
+/** 市场词中文释义：走既有 qwen-mt-flash 通道，带商品语境避免孤立单词按通用义直译；回退英文一律丢弃，请求失败返回 null 以便下次重试 */
+async function translateEbayMarketTerms(terms:string[],context:{query:string;categoryName:string}):Promise<Record<string,string>|null>{
   const unique=[...new Set(terms.map(term=>term.trim()).filter(Boolean))]
   if(!unique.length)return {}
   const started=Date.now()
@@ -1567,7 +1567,41 @@ async function translateEbayMarketTerms(terms:string[],context:{query:string;cat
     return result
   }catch(error){
     marketResearchLog(`translate failed terms=${unique.length} ms=${Date.now()-started} error=${String(error instanceof Error?error.message:error).slice(0,160)}`)
-    return {}
+    return null
+  }
+}
+
+/** 翻译缺释义的市场词并落库：模型不肯译的词记入 zhUnavailable 不再重试，请求失败不记、下次再试 */
+async function fillEbayMarketTermTranslations(snapshot:EbayMarketResearchSnapshot,terms:string[]):Promise<{translations:Record<string,string>;snapshot:EbayMarketResearchSnapshot}>{
+  if(!database)return {translations:{},snapshot}
+  const translations=await translateEbayMarketTerms(terms,{query:snapshot.query,categoryName:String(snapshot.categoryName||'').trim()||'未提供'})
+  if(!translations)return {translations:{},snapshot}
+  // 翻译期间该商品可能重新检索过市场数据，写回必须基于最新快照
+  const latest=database.getEbayMarketResearch(snapshot.storeId,snapshot.listingId)||snapshot
+  let updated=applyEbayMarketTermTranslations(latest,translations)
+  updated=markEbayMarketTermsUnavailable(updated,terms.filter(term=>!translations[term.trim()]))
+  if(updated!==latest)database.saveEbayMarketResearch(updated)
+  return {translations,snapshot:updated}
+}
+
+/** 启动补齐：把库里还缺中文释义的市场研究快照一次性翻完并落库，用户不必逐个打开 AI优化 才出释义 */
+async function backfillEbayMarketTermTranslations():Promise<void>{
+  if(!database)return
+  const started=Date.now()
+  try{
+    const snapshots=database.listEbayMarketResearch()
+    let filled=0
+    for(const snapshot of snapshots){
+      const stats=[...snapshot.keywords,...snapshot.combinations,...(snapshot.coreVariants||[])]
+      const unavailable=new Set((snapshot.zhUnavailable||[]).map(term=>term.toLowerCase()))
+      const missing=[...new Set([...(snapshot.queryZh?[]:[snapshot.query]),...stats.filter(item=>!item.zh).map(item=>item.term)].map(term=>term.trim()).filter(Boolean))].filter(term=>!unavailable.has(term.toLowerCase()))
+      if(!missing.length)continue
+      const result=await fillEbayMarketTermTranslations(snapshot,missing)
+      if(result.snapshot!==snapshot)filled+=1
+    }
+    marketResearchLog(`backfill snapshots=${snapshots.length} filled=${filled} ms=${Date.now()-started}`)
+  }catch(error){
+    marketResearchLog(`backfill failed ms=${Date.now()-started} error=${String(error instanceof Error?error.message:error).slice(0,160)}`)
   }
 }
 
@@ -2138,6 +2172,7 @@ function createWindow() {
   database ??= new AppDatabase()
   scheduleComplianceSourceSync()
   void backfillDownloadEstimatedTotals()
+  void backfillEbayMarketTermTranslations()
   mainWindow = new BaseWindow({
     show: false,
     width: 1440,
@@ -4047,13 +4082,7 @@ ipcMain.handle('ebay:market-research:translate', async (_event, storeId:string, 
   if(!database)throw new Error('数据库尚未初始化')
   const snapshot=database.getEbayMarketResearch(storeId,listingId)
   if(!snapshot)return {translations:{}}
-  const translations=await translateEbayMarketTerms(terms||[],{query:snapshot.query,categoryName:String(snapshot.categoryName||'').trim()||'未提供'})
-  if(!Object.keys(translations).length)return {translations}
-  // 翻译期间可能重新检索过市场数据，写回必须基于最新快照，避免把旧快照覆盖回去
-  const latest=database.getEbayMarketResearch(storeId,listingId)||snapshot
-  const updated=applyEbayMarketTermTranslations(latest,translations)
-  if(updated!==latest)database.saveEbayMarketResearch(updated)
-  return {translations,snapshot:updated}
+  return fillEbayMarketTermTranslations(snapshot,terms||[])
 })
 ipcMain.handle('ebay:title-decision:get', (_event, storeId:string, listingId:string) => database?.getEbayTitleDecision(storeId,listingId))
 ipcMain.handle('ebay:title-decision:confirm', (_event, input:EbayTitleDecisionInput) => {

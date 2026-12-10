@@ -43,6 +43,15 @@ export function isReliableChineseTranslation(source:string,translated:string):bo
   return /[\u4e00-\u9fff]/.test(to)
 }
 
+/** 记录模型不肯给出中文的词（品牌/型号/纯数字等），避免每次启动或开页重复付费重译 */
+export function markEbayMarketTermsUnavailable(snapshot:EbayMarketResearchSnapshot,terms:string[]):EbayMarketResearchSnapshot{
+  const existing=snapshot.zhUnavailable||[]
+  const seen=new Set(existing.map(term=>term.trim().toLowerCase()))
+  const added=[...new Set(terms.map(term=>term.trim()).filter(Boolean))].filter(term=>!seen.has(term.toLowerCase()))
+  if(!added.length)return snapshot
+  return {...snapshot,zhUnavailable:[...existing,...added]}
+}
+
 /** 把翻译结果写回市场研究快照；新译文覆盖旧值，无任何变化时返回同一个快照引用 */
 export function applyEbayMarketTermTranslations(snapshot:EbayMarketResearchSnapshot,translations:Record<string,string>):EbayMarketResearchSnapshot{
   const lookup=new Map<string,string>()

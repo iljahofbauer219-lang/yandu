@@ -4376,7 +4376,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   useEffect(()=>{
     if(!activeStore||!selectedListing||!marketResearch)return
     const stats=[...marketResearch.keywords,...marketResearch.combinations,...(marketResearch.coreVariants||[])]
-    const missing=[...new Set([marketResearch.query,...stats.filter(item=>!item.zh).map(item=>item.term)].map(term=>term.trim()).filter(Boolean))]
+    const unavailable=new Set((marketResearch.zhUnavailable||[]).map(term=>term.toLowerCase()))
+    const missing=[...new Set([...(marketResearch.queryZh?[]:[marketResearch.query]),...stats.filter(item=>!item.zh).map(item=>item.term)].map(term=>term.trim()).filter(Boolean))].filter(term=>!unavailable.has(term.toLowerCase()))
     const pending=missing.filter(term=>!marketTermTranslationTried.current.has(`${marketResearch.id}:${term}`))
     if(!pending.length)return
     pending.forEach(term=>marketTermTranslationTried.current.add(`${marketResearch.id}:${term}`))

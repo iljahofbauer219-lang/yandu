@@ -426,6 +426,8 @@ export interface EbayMarketResearchSnapshot {
   coreVariantsFallback?:boolean
   /** 核心商品词的中文释义；缺失表示未翻译，界面标待核对 */
   queryZh?:string
+  /** 翻译模型不肯给出中文的词（品牌/型号/纯数字等）；记录后不再重复付费重译 */
+  zhUnavailable?:string[]
 }
 
 export interface EbayMarketResearchRequest {

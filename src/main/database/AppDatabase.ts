@@ -2092,6 +2092,11 @@ export class AppDatabase {
     return rows.map(row=>this.normalizeEbayMarketResearchSnapshot(JSON.parse(row.payload) as EbayMarketResearchSnapshot)).filter((snapshot):snapshot is EbayMarketResearchSnapshot=>Boolean(snapshot))
   }
 
+  listEbayMarketResearch():EbayMarketResearchSnapshot[] {
+    const rows=this.database.prepare(`SELECT payload FROM ebay_market_research ORDER BY fetched_at DESC`).all() as Array<{payload:string}>
+    return rows.map(row=>this.normalizeEbayMarketResearchSnapshot(JSON.parse(row.payload) as EbayMarketResearchSnapshot)).filter((snapshot):snapshot is EbayMarketResearchSnapshot=>Boolean(snapshot))
+  }
+
   private normalizeEbayMarketResearchSnapshot(snapshot:EbayMarketResearchSnapshot):EbayMarketResearchSnapshot|undefined {
     if(!['EBAY_PRODUCT_RESEARCH','EBAY_SOLD_SEARCH','OMKAR_EBAY_SCRAPER'].includes(snapshot.source))return undefined
     if(snapshot.captureMode&&!['MANUAL_RESEARCH_PAGE','AUTOMATIC'].includes(snapshot.captureMode))return undefined

@@ -14,7 +14,7 @@ const app = readFileSync(path.resolve(__dirname, '../../renderer/App.tsx'), 'utf
 
 describe('市场词中文释义主进程接线', () => {
   it('导入可信判定与写回快照的纯函数', () => {
-    expect(main).toContain("import { applyEbayMarketTermTranslations, isReliableChineseTranslation } from '../shared/ebayMarketTermTranslation'")
+    expect(main).toContain("import { applyEbayMarketTermTranslations, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'")
   })
 
   it('复用既有翻译服务翻译成中文', () => {
@@ -33,11 +33,27 @@ describe('市场词中文释义主进程接线', () => {
     const handler = main.slice(main.indexOf("ipcMain.handle('ebay:market-research:translate'"))
     const readSnapshot = handler.indexOf('database.getEbayMarketResearch(storeId,listingId)')
     expect(readSnapshot).toBeGreaterThan(-1)
-    expect(readSnapshot).toBeLessThan(handler.indexOf('translateEbayMarketTerms('))
+    expect(readSnapshot).toBeLessThan(handler.indexOf('fillEbayMarketTermTranslations('))
   })
 
   it('翻译失败不得中断市场数据读取', () => {
     expect(main).toContain('marketResearchLog(`translate failed')
+  })
+
+  it('启动时一次性补齐所有缺释义的快照，不必逐个打开 AI优化', () => {
+    expect(main).toContain('async function backfillEbayMarketTermTranslations(')
+    expect(main).toContain('database.listEbayMarketResearch()')
+    expect(main).toContain('stats.filter(item=>!item.zh)')
+    expect(main).toContain('...(snapshot.queryZh?[]:[snapshot.query])')
+    expect(main).toContain('void backfillEbayMarketTermTranslations()')
+    expect(main).toContain('marketResearchLog(`backfill')
+  })
+
+  it('模型不肯译的词记入 zhUnavailable，启动与界面都不再重复付费重译', () => {
+    expect(main).toContain('markEbayMarketTermsUnavailable(')
+    const fn = main.slice(main.indexOf('async function translateEbayMarketTerms('), main.indexOf('async function backfillEbayMarketTermTranslations('))
+    expect(fn).toContain('return null')
+    expect(app).toContain('zhUnavailable')
   })
 
   it('注册翻译并落库的 IPC', () => {

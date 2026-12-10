@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EbayMarketResearchSnapshot } from '../contracts'
-import { applyEbayMarketTermTranslations, ebayMarketTermTranslation, isReliableChineseTranslation } from '../ebayMarketTermTranslation'
+import { applyEbayMarketTermTranslations, ebayMarketTermTranslation, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../ebayMarketTermTranslation'
 
 describe('eBay 市场词中文释义', () => {
   it('翻译核心商品词与当前市场词', () => {
@@ -110,5 +110,21 @@ describe('把翻译结果写回市场研究快照', () => {
   it('词形大小写不同也能命中', () => {
     const updated = applyEbayMarketTermTranslations(snapshot(), { 'SIDE STEP': '侧踏步' })
     expect(updated.combinations[0].zh).toBe('侧踏步')
+  })
+})
+
+describe('记录已尝试但无可靠中文的市场词', () => {
+  it('把无释义的词记进 zhUnavailable，避免每次启动重复付费重译', () => {
+    const first = markEbayMarketTermsUnavailable(snapshot(), ['vevor', ' 2019-2026 '])
+    expect(first.zhUnavailable).toEqual(['vevor', '2019-2026'])
+    expect(markEbayMarketTermsUnavailable(first, ['vevor'])).toBe(first)
+    const second = markEbayMarketTermsUnavailable(first, ['VEVOR', 'gmc'])
+    expect(second.zhUnavailable).toEqual(['vevor', '2019-2026', 'gmc'])
+  })
+
+  it('空列表不改动快照，也不碰已有中文', () => {
+    const base = applyEbayMarketTermTranslations(snapshot(), { running: '踏板' })
+    expect(markEbayMarketTermsUnavailable(base, [])).toBe(base)
+    expect(markEbayMarketTermsUnavailable(base, ['board']).keywords[0].zh).toBe('踏板')
   })
 })
