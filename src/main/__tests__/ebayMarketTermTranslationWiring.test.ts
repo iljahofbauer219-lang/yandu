@@ -14,7 +14,7 @@ const app = readFileSync(path.resolve(__dirname, '../../renderer/App.tsx'), 'utf
 
 describe('市场词中文释义主进程接线', () => {
   it('导入可信判定与写回快照的纯函数', () => {
-    expect(main).toContain("import { applyEbayMarketTermTranslations, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'")
+    expect(main).toContain("import { applyEbayMarketTermTranslations, isEbayMarketTermNumericSpec, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'")
   })
 
   it('复用既有翻译服务翻译成中文', () => {
@@ -56,6 +56,14 @@ describe('市场词中文释义主进程接线', () => {
     expect(app).toContain('zhUnavailable')
   })
 
+  it('规格词不送付费翻译，启动即记不可译；界面走统一释义取值', () => {
+    const fill = main.slice(main.indexOf('async function fillEbayMarketTermTranslations('), main.indexOf('/** 启动补齐'))
+    expect(fill).toContain('isEbayMarketTermNumericSpec(term)')
+    expect(fill).toContain('markEbayMarketTermsUnavailable(latest,numeric)')
+    expect(app).toContain('ebayMarketTermDisplayGloss(')
+    expect(app).toContain('!isEbayMarketTermNumericSpec(term)')
+  })
+
   it('注册翻译并落库的 IPC', () => {
     expect(main).toContain("ipcMain.handle('ebay:market-research:translate'")
     expect(main).toContain('database.saveEbayMarketResearch(')
@@ -72,7 +80,8 @@ describe('渲染层与 preload 接线', () => {
   })
 
   it('界面优先显示落库中文，缺失才回落本地词典', () => {
-    expect(app).toContain('item.zh||ebayMarketTermTranslation(item.term)')
+    expect(app).toContain("import { ebayMarketTermDisplayGloss, isEbayMarketTermNumericSpec } from '../shared/ebayMarketTermTranslation'")
+    expect(app).toContain('ebayMarketTermDisplayGloss(item.term,item.zh,marketUnavailable)')
   })
 
   it('界面会对缺中文的快照补翻译', () => {

@@ -66,7 +66,7 @@ import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayPr
 import { ebayImageRuleRows } from '../shared/ebayLocalMedia'
 import { matchPalletCategory } from '../shared/palletCategoryMatch'
 import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '../shared/ebayMarketResearchParse'
-import { applyEbayMarketTermTranslations, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
+import { applyEbayMarketTermTranslations, isEbayMarketTermNumericSpec, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
 import { selectEbayMarketResearchBackfillTargets } from '../shared/ebayMarketResearchBackfill'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
@@ -1575,14 +1575,19 @@ async function translateEbayMarketTerms(terms:string[],context:{query:string;cat
 /** 翻译缺释义的市场词并落库：模型不肯译的词记入 zhUnavailable 不再重试，请求失败不记、下次再试 */
 async function fillEbayMarketTermTranslations(snapshot:EbayMarketResearchSnapshot,terms:string[]):Promise<{translations:Record<string,string>;snapshot:EbayMarketResearchSnapshot}>{
   if(!database)return {translations:{},snapshot}
-  const translations=await translateEbayMarketTerms(terms,{query:snapshot.query,categoryName:String(snapshot.categoryName||'').trim()||'未提供'})
-  if(!translations)return {translations:{},snapshot}
+  // 规格词无需翻译：直接记不可译，不送付费通道；其余词请求失败时仍保留规格词标记
+  const numeric=terms.filter(term=>isEbayMarketTermNumericSpec(term))
+  const translatable=terms.filter(term=>!isEbayMarketTermNumericSpec(term))
+  const translations=await translateEbayMarketTerms(translatable,{query:snapshot.query,categoryName:String(snapshot.categoryName||'').trim()||'未提供'})
   // 翻译期间该商品可能重新检索过市场数据，写回必须基于最新快照
   const latest=database.getEbayMarketResearch(snapshot.storeId,snapshot.listingId)||snapshot
-  let updated=applyEbayMarketTermTranslations(latest,translations)
-  updated=markEbayMarketTermsUnavailable(updated,terms.filter(term=>!translations[term.trim()]))
+  let updated=markEbayMarketTermsUnavailable(latest,numeric)
+  if(translations){
+    updated=applyEbayMarketTermTranslations(updated,translations)
+    updated=markEbayMarketTermsUnavailable(updated,translatable.filter(term=>!translations[term.trim()]))
+  }
   if(updated!==latest)database.saveEbayMarketResearch(updated)
-  return {translations,snapshot:updated}
+  return {translations:translations||{},snapshot:updated}
 }
 
 /** 启动补齐：把库里还缺中文释义的市场研究快照一次性翻完并落库，用户不必逐个打开 AI优化 才出释义 */

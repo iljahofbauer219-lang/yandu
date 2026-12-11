@@ -19,10 +19,16 @@ describe('标题优化市场研究布局', () => {
     expect(css).toContain('.ebay-optimization-workbench:has(>.ebay-title-workbench)>.ebay-selected-product')
   })
   it('核心商品词、已确认词和候选词同步显示中文释义', () => {
-    expect(source).toContain('中文：{researchQueryZh||ebayMarketTermTranslation(researchQuery)}')
-    expect(source.match(/中文：\{item\.zh\|\|ebayMarketTermTranslation\(item\.term\)\}/g)).toHaveLength(2)
+    expect(source).toContain('ebayMarketTermDisplayGloss(researchQuery,researchQueryZh||undefined,marketUnavailable)')
+    expect(source.match(/ebayMarketTermDisplayGloss\(item\.term,item\.zh,marketUnavailable\)/g)).toHaveLength(2)
     expect(css).toContain('.ebay-market-term-translation')
     expect(css).toContain('.ebay-market-term-tag')
+  })
+  it('无需翻译的品牌型号与规格词不显示中文行、不标待核对', () => {
+    expect(source).toContain('const marketUnavailable=new Set((marketResearch?.zhUnavailable||[]).map(term=>term.toLowerCase()))')
+    expect(source).toContain('return gloss?<i>中文：{gloss}</i>:null')
+    expect(source).toContain('return gloss?<i className="ebay-market-term-translation">中文：{gloss}</i>:null')
+    expect(source).toContain('return gloss?<small className="ebay-market-term-translation ebay-market-query-translation">中文：{gloss}</small>:null')
   })
   it('候选市场词显示核对原则与商品事实边界', () => {
     expect(source).toContain('候选市场词核对原则')

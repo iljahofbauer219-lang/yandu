@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EbayMarketResearchSnapshot } from '../contracts'
-import { applyEbayMarketTermTranslations, ebayMarketTermTranslation, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../ebayMarketTermTranslation'
+import { applyEbayMarketTermTranslations, ebayMarketTermDisplayGloss, ebayMarketTermTranslation, isEbayMarketTermNumericSpec, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../ebayMarketTermTranslation'
 
 describe('eBay 市场词中文释义', () => {
   it('翻译核心商品词与当前市场词', () => {
@@ -126,5 +126,37 @@ describe('记录已尝试但无可靠中文的市场词', () => {
     const base = applyEbayMarketTermTranslations(snapshot(), { running: '踏板' })
     expect(markEbayMarketTermsUnavailable(base, [])).toBe(base)
     expect(markEbayMarketTermsUnavailable(base, ['board']).keywords[0].zh).toBe('踏板')
+  })
+})
+
+describe('无需翻译的规格词判定', () => {
+  it('纯数字、年份区间、尺寸与功率电压词判为无需翻译', () => {
+    for (const term of ['48v', '1200w', '750w', '500w', '350w', '24v', "10'x10", "10'x30", "10'x", '2019-2026', '2015-2027', '19-26', '924-510', '2010-2016', '2003-2009', '2 pcs', '350LB']) {
+      expect(isEbayMarketTermNumericSpec(term), term).toBe(true)
+    }
+  })
+
+  it('品牌、型号与普通英文词不判为规格词', () => {
+    for (const term of ['vevor', 'f150', '4runner', 'n210', '4runner n210', 'running', 'board', 'side step', 'hecasa', '']) {
+      expect(isEbayMarketTermNumericSpec(term), term).toBe(false)
+    }
+  })
+})
+
+describe('界面释义取值', () => {
+  it('落库中文优先显示', () => {
+    expect(ebayMarketTermDisplayGloss('running', '侧踏', new Set())).toBe('侧踏')
+  })
+
+  it('规格词与模型保留原文的词不显示中文行', () => {
+    expect(ebayMarketTermDisplayGloss('48v', undefined, new Set())).toBeNull()
+    expect(ebayMarketTermDisplayGloss('2019-2026', undefined, new Set())).toBeNull()
+    expect(ebayMarketTermDisplayGloss('vevor', undefined, new Set(['vevor']))).toBeNull()
+    expect(ebayMarketTermDisplayGloss('VEVOR', undefined, new Set(['vevor']))).toBeNull()
+  })
+
+  it('其余词仍回落词典，无映射才标待核对', () => {
+    expect(ebayMarketTermDisplayGloss('trailer', undefined, new Set())).toBe('拖车')
+    expect(ebayMarketTermDisplayGloss('unknownword', undefined, new Set())).toBe('待核对')
   })
 })

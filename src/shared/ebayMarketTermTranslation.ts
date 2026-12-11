@@ -34,6 +34,19 @@ export function ebayMarketTermTranslation(term:string):string{
   }).join('').replace(/\s+/g,' ').trim()
 }
 
+/** 纯数字/年份区间/尺寸/功率电压等规格词：本身无需翻译，界面保留原文、不标待核对 */
+export function isEbayMarketTermNumericSpec(term:string):boolean{
+  const cleaned=term.trim().toLowerCase().replace(/[\s'’.,x×\-–/]+/g,'')
+  return /^\d+(?:v|w|ah|wh|lb|lbs|kg|mm|cm|in|inch|ft|pcs)?$/.test(cleaned)
+}
+
+/** 界面释义取值：落库中文优先；规格词或模型保留原文的词返回 null（不显示中文行）；其余回落词典 */
+export function ebayMarketTermDisplayGloss(term:string,zh:string|undefined,unavailable:Set<string>):string|null{
+  if(zh)return zh
+  if(isEbayMarketTermNumericSpec(term)||unavailable.has(term.trim().toLowerCase()))return null
+  return ebayMarketTermTranslation(term)
+}
+
 /** 翻译服务失败时会原样回退英文，必须判定为不可信，避免把英文当中文释义写库或显示 */
 export function isReliableChineseTranslation(source:string,translated:string):boolean{
   const from=(source||'').trim()
