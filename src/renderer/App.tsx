@@ -4390,6 +4390,23 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     }).catch(()=>undefined)
     return()=>{cancelled=true}
   },[activeStore?.id,selectedListing?.listingId,marketResearch])
+  // 启动批量补齐市场快照的结果：失败要全文中文可见，登录/风控类给「去店铺采集」动作入口
+  useEffect(()=>{
+    if(!storeScope)return
+    let cancelled=false
+    void window.desktop.ebay.marketResearchBackfillReport().then(report=>{
+      if(cancelled||!report)return
+      const failed=report.items.filter(item=>item.status==='FAILED')
+      if(!failed.length)return
+      const text=`启动自动补齐市场快照未完成：${failed.map(item=>`${item.title}（${item.message||'未知原因'}）`).join('；')}`
+      setEbayError(text)
+      if(failed.some(item=>/登录会话已失效|请先在「店铺采集」|安全验证|验证码/.test(item.message||''))){
+        setEbayErrorActionFor(text)
+        setEbayErrorAction({label:'去店铺采集重新登录 eBay',run:()=>setActiveTab('browser')})
+      }
+    }).catch(()=>undefined)
+    return()=>{cancelled=true}
+  },[storeScope])
   const healthRows=listings.map(item=>({item,issues:[item.title.length<50?'标题少于 50 字符':'',item.title.length>80?'标题超过 80 字符':'',!item.imageUrl?'缺少主图':'',!item.categoryName?'缺少类目':'',!item.sku?'缺少 SKU':''].filter(Boolean)}))
   useEffect(()=>{
     setMarketResearch(null)

@@ -67,6 +67,7 @@ import { ebayImageRuleRows } from '../shared/ebayLocalMedia'
 import { matchPalletCategory } from '../shared/palletCategoryMatch'
 import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '../shared/ebayMarketResearchParse'
 import { applyEbayMarketTermTranslations, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
+import { selectEbayMarketResearchBackfillTargets } from '../shared/ebayMarketResearchBackfill'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
 import { buildCategoryPromptTree, parseInboundCategorySuggestionReply, type CatalogBranch, type InboundCategorySuggestion } from '../shared/inboundCategorySuggestion'
@@ -1605,6 +1606,50 @@ async function backfillEbayMarketTermTranslations():Promise<void>{
   }
 }
 
+/** 启动批量补齐：当前本地产品缺市场快照时自动跑检索（eBay 登录态、不启用 Omkar 付费回退），成功后立即补中文释义落库 */
+let ebayMarketBackfillReport:{at:string;items:Array<{listingId:string;title:string;status:'FILLED'|'SKIPPED'|'FAILED';message?:string}>}|null=null
+async function backfillEbayMarketSnapshots():Promise<void>{
+  if(!database||!workspace)return
+  const db=database
+  const started=Date.now()
+  const items:Array<{listingId:string;title:string;status:'FILLED'|'SKIPPED'|'FAILED';message?:string}>=[]
+  try{
+    for(const store of db.getEbayStores()){
+      const products=database.getEbayLocalProducts(store.id)
+      const existing=new Set(products.filter(product=>db.getEbayMarketResearch(store.id,product.listingId)).map(product=>product.listingId))
+      const {targets,skipped}=selectEbayMarketResearchBackfillTargets(products.map(product=>({listingId:product.listingId,title:product.title,coreTermEn:product.coreTermEn})),existing)
+      skipped.forEach(item=>items.push({listingId:item.listingId,title:item.title,status:'SKIPPED',message:item.reason}))
+      if(!targets.length)continue
+      try{
+        await openEbaySellerHub(store.id)
+      }catch(error){
+        const message=`店铺浏览器视图打开失败：${error instanceof Error?error.message:String(error)}`
+        targets.forEach(target=>items.push({listingId:target.listingId,title:target.title,status:'FAILED',message}))
+        continue
+      }
+      for(const target of targets){
+        try{
+          const snapshot=await researchEbayMarket({storeId:store.id,listingId:target.listingId,query:target.coreTermEn.trim(),periodDays:90,allowOmkarFallback:false})
+          const stats=[...snapshot.keywords,...snapshot.combinations,...(snapshot.coreVariants||[])]
+          const missing=[...new Set([...(snapshot.queryZh?[]:[snapshot.query]),...stats.filter(item=>!item.zh).map(item=>item.term)].map(term=>term.trim()).filter(Boolean))]
+          if(missing.length)await fillEbayMarketTermTranslations(snapshot,missing)
+          items.push({listingId:target.listingId,title:target.title,status:'FILLED'})
+        }catch(error){
+          const message=error instanceof Error?error.message:String(error)
+          marketResearchLog(`backfill-research fail listing=${target.listingId} query="${target.coreTermEn}" error=${message.slice(0,160)}`)
+          items.push({listingId:target.listingId,title:target.title,status:'FAILED',message})
+          // 登录失效或风控验证码靠重试解决不了：停掉该店铺批次，交人工在店铺采集处理
+          if(/登录会话已失效|请先在「店铺采集」|安全验证|验证码/.test(message))break
+        }
+      }
+    }
+  }catch(error){
+    marketResearchLog(`backfill-research failed error=${String(error instanceof Error?error.message:error).slice(0,160)}`)
+  }
+  ebayMarketBackfillReport={at:new Date().toISOString(),items}
+  marketResearchLog(`backfill-research items=${items.length} filled=${items.filter(item=>item.status==='FILLED').length} skipped=${items.filter(item=>item.status==='SKIPPED').length} failed=${items.filter(item=>item.status==='FAILED').length} ms=${Date.now()-started}`)
+}
+
 /** Omkar 失败原因中文化：额度/鉴权类给出可行动指引，其余保留原文 */
 function omkarFailureMessage(detail: string): string {
   const text = String(detail || '').trim()
@@ -2172,7 +2217,6 @@ function createWindow() {
   database ??= new AppDatabase()
   scheduleComplianceSourceSync()
   void backfillDownloadEstimatedTotals()
-  void backfillEbayMarketTermTranslations()
   mainWindow = new BaseWindow({
     show: false,
     width: 1440,
@@ -2262,6 +2306,9 @@ function createWindow() {
 
   workspace = new BrowserWorkspace(mainWindow, shell.webContents)
   startEbayBackgroundScheduler()
+  // 市场补齐依赖浏览器 workspace，必须等它初始化后再跑，否则启动即静默跳过
+  void backfillEbayMarketSnapshots()
+  void backfillEbayMarketTermTranslations()
   workspace.setCollectedUrlProvider(kind => kind === 'ebay' ? (database?.listResearchCollected().map(item => item.url) ?? []) : (database?.listCollectedSupplyUrls('GIGACLOUD') ?? []))
   // #6 语义兜底走既有 DeepSeek 服务；Key 缺失或调用失败时服务侧返回拒收结果，读取行为退回 C4 口径的原文案
   workspace.setSemanticFallbackRunner((digest, fields) => ebayOptimizationService.extractSemanticFallback(digest, fields))
@@ -4084,6 +4131,7 @@ ipcMain.handle('ebay:market-research:translate', async (_event, storeId:string, 
   if(!snapshot)return {translations:{}}
   return fillEbayMarketTermTranslations(snapshot,terms||[])
 })
+ipcMain.handle('ebay:market-research:backfill-report', () => ebayMarketBackfillReport)
 ipcMain.handle('ebay:title-decision:get', (_event, storeId:string, listingId:string) => database?.getEbayTitleDecision(storeId,listingId))
 ipcMain.handle('ebay:title-decision:confirm', (_event, input:EbayTitleDecisionInput) => {
   if(!database)throw new Error('数据库尚未初始化')

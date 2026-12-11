@@ -522,6 +522,7 @@ contextBridge.exposeInMainWorld('desktop', {
     runMarketResearch: (request:EbayMarketResearchRequest):Promise<EbayMarketResearchSnapshot> => ipcRenderer.invoke('ebay:market-research:run',request),
     decideMarketResearch: (request:EbayMarketResearchDecisionRequest):Promise<EbayMarketResearchSnapshot> => ipcRenderer.invoke('ebay:market-research:decide',request),
     translateMarketResearchTerms: (storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot}> => ipcRenderer.invoke('ebay:market-research:translate',storeId,listingId,terms),
+    marketResearchBackfillReport: ():Promise<{at:string;items:Array<{listingId:string;title:string;status:'FILLED'|'SKIPPED'|'FAILED';message?:string}>}|null> => ipcRenderer.invoke('ebay:market-research:backfill-report'),
     titleDecision: (storeId:string,listingId:string):Promise<EbayTitleDecision|undefined> => ipcRenderer.invoke('ebay:title-decision:get',storeId,listingId),
     confirmTitleDecision: (input:EbayTitleDecisionInput):Promise<EbayTitleDecision> => ipcRenderer.invoke('ebay:title-decision:confirm',input),
     sync: (storeId:string):Promise<EbaySyncResult> => ipcRenderer.invoke('ebay:sync',storeId),
