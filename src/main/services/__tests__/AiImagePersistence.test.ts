@@ -87,15 +87,25 @@ describe('AI image persistence boundaries', () => {
     expect(recovery.run).toHaveBeenCalledWith(expect.objectContaining({ urls: [permanent, source], verifyStored: true }))
     expect(save).not.toHaveBeenCalled()
   })
-  it('preserves own product-page originals but rejects a lookalike host and requires a session', async () => {
+  it('preserves own product-page originals without a session: 自有服务器原图无需转存，不该被登录会话卡住', async () => {
     const url = `${serverUrl}/product-pages/page/assets/01.jpg`
     const save = vi.fn(input => input)
     const own = { ...draft, imageUrl: url, imageUrls: [url], listing: { ...draft.listing, imageUrl: url, imageUrls: [url] } }
-    await expect(savePersistedOptimizationDraft(own, { serverUrl, accessToken: '' }, save)).rejects.toThrow('SERVER_SESSION_EXPIRED')
-    await savePersistedOptimizationDraft(own, { serverUrl, accessToken: 'token' }, save)
+    await savePersistedOptimizationDraft(own, { serverUrl, accessToken: '' }, save)
     expect(recovery.run).not.toHaveBeenCalled()
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+  it('requires a session only when some image really has to be rehosted', async () => {
+    const save = vi.fn(input => input)
+    await expect(savePersistedOptimizationDraft(draft, { serverUrl, accessToken: '' }, save)).rejects.toThrow('SERVER_SESSION_EXPIRED')
+    expect(save).not.toHaveBeenCalled()
+  })
+  it('rejects a lookalike host even with a session', async () => {
+    const url = `${serverUrl}/product-pages/page/assets/01.jpg`
+    const save = vi.fn(input => input)
+    const own = { ...draft, imageUrl: url, imageUrls: [url], listing: { ...draft.listing, imageUrl: url, imageUrls: [url] } }
     recovery.run.mockResolvedValue({ items: [{ sourceUrl: source, url: source, status: 'PENDING', error: '待转存' }] })
     await expect(savePersistedOptimizationDraft({ ...own, imageUrl: 'https://assets.example.test.evil.test/product-pages/x.jpg' }, { serverUrl, accessToken: 'token' }, save)).rejects.toThrow()
-    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).not.toHaveBeenCalled()
   })
 })

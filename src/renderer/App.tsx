@@ -77,7 +77,7 @@ import { ShortlistPanel, KeywordHotPanel } from './EbayResearchPanels'
 import { ArticleCrawlerPanel } from './ArticleCrawlerPanel'
 import { PalletWarehousePage } from './erp/PalletWarehousePage'
 import { fetchErpCapabilities } from './erp/erpApi'
-import { runWithSessionRetry } from './serverApi'
+import { runWithSessionRetry, SESSION_EXPIRED_EVENT } from './serverApi'
 import { CollectWorkbench } from './erp/CollectWorkbench'
 import { PanelCollapseButton, PanelExpandRail, TitlebarPanelToggle, usePanelCollapse } from './panel-collapse'
 import type { PanelCollapseControl } from './panel-collapse'
@@ -1095,6 +1095,8 @@ const readableError = (reason:unknown,fallback:string) => {
   const message=(reason instanceof Error ? reason.message : fallback).replace(/^Error invoking remote method '[^']+': (?:TypeError|Error):\s*/, '')
   // undici 的裸串既不可读也不可操作；兜底换成中文说明，主进程已译好的原因原样保留
   if(/fetch failed/i.test(message))return `${fallback}：本机未能连上所需服务，请求没有收到任何响应。请检查网络（含代理或 VPN）后重试；若失败发生在 AI 生成环节，可在「AI总部 › 大模型 API Key 管理」执行连接测试。`
+  // 会话失效是应用级问题：外显完整中文，不把 SERVER_SESSION_EXPIRED 这类技术码丢给用户
+  if(/SERVER_SESSION_EXPIRED|登录会话已过期|会话已过期|登录会话已失效/.test(message))return `${fallback}：应用登录会话已过期，请重新登录砚都跨境后重试。`
   return message
 }
 
@@ -4577,6 +4579,12 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   useEffect(()=>{if(!publishDraftsReady)return;const ids=new Set(scheduledCandidates.map(p=>p.id));const cur=scheduledPublishRef.current;const stale=Object.keys(cur).filter(id=>cur[id]?.enabled&&!ids.has(id));if(!stale.length)return;const next={...cur};for(const id of stale)next[id]={...next[id],enabled:false};writeScheduledPublish(next)},[scheduledCandidates])
   const openPublishVersion=(product:EbayLocalProduct)=>{setPublishEditorDraftId(product.id);publishEditorSession.current=`local:${product.id}`;setPublishEditorProduct(product);setPublishEditorDraft(readPublishEditorDraft(product));setActiveTab('publish')}
   const manualPublishLocal=async(product:EbayLocalProduct)=>{product=await ensurePlatformCategoryBeforePublish(product);setEbayFillLastProduct(product.id);setBusy(`sched-manual:${product.id}`);setEbayError('');setActiveTab('browser');try{await new Promise(resolve=>window.setTimeout(resolve,900));const res=await window.desktop.ebay.prepareLocalProductRevision(product.id);setLocalProducts(await window.desktop.ebay.localProducts(product.storeId));const autoRes=await runCurrentTabFill('auto',product.id);if(autoRes){const fixedRes=await runCurrentTabFill('fixed',product.id);setNotice(`${res.reusedRef?'已复用该商品现有 eBay 草稿/刊登（未重复新建）。':`已打开 Seller Hub 并统一预填（${product.title.slice(0,40)}）。`}串联完成：自动填写 写${autoRes.filledFields.length}项；固定填写 写${fixedRes?fixedRes.filledFields.length:0}项${fixedRes?'':'（固定填写失败，见错误提示）'}。系统没有点击最终提交按钮。`);const saved=await window.desktop.ebay.saveCurrentDraft(product.id);if(saved.status==='SAVED'){setNotice(n=>`${n}已保存草稿：草稿号 ${saved.draftId||'—'}，产品已存入 eBay 草稿栏；到点自动发布会续作这条草稿并直接刊登。`);setLocalProducts(await window.desktop.ebay.localProducts(product.storeId))}else setEbayError(saved.message)}writeScheduledPublish(clearScheduleFailure(scheduledPublishRef.current,product.id))}catch(reason){setEbayError(readableError(reason,'手动发布准备失败'))}finally{setBusy('')}}
+  // 失败提示统一走这里：会话失效给「重新登录」动作按钮（回登录页），其余按可读文案；技术码不外显
+  const reportEbayFailure=(reason:unknown,fallback:string)=>{
+    const text=readableError(reason,fallback)
+    setEbayError(text)
+    if(/会话已过期/.test(text)){setEbayErrorActionFor(text);setEbayErrorAction({label:'重新登录砚都跨境',run:()=>window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))})}
+  }
   // 打回优品=退出本地定时发布、回到优品仓库：优品列表按现口径排除「已有本地产品」的草稿（premiumStageDrafts），
   // 所以先把当前本地内容写进优品草稿（保留合规快照、图用服务器原 URL），再移除本地产品行（其本地媒体目录随之清理，不可逆）。
   const sendBackToPremium=async(product:EbayLocalProduct)=>{
@@ -4587,13 +4595,13 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
       const images=product.snapshot.media.filter(item=>item.mediaType==='IMAGE').sort((left,right)=>left.sortOrder-right.sortOrder).map(item=>item.remoteUrl||'').filter(Boolean)
       const existing=optimizationDrafts.find(item=>item.listing.listingId===product.listingId)
       const base=existing?{...existing}:{}
-      const saved=await window.desktop.ebay.saveOptimizationDraft({...base,storeId:product.storeId,listingId:product.listingId,listing:product.snapshot.sourceListing,selectedTitle:product.title,titleVariants:existing?.titleVariants||[],itemSpecifics:(seed.itemSpecifics||[]).map(item=>({name:item.name,value:item.value,priority:'RECOMMENDED' as const,confidence:'MEDIUM' as const,needsConfirmation:true,source:'LOCAL_SNAPSHOT'})),description:product.snapshot.details.descriptionText||'',imageUrl:images[0]||existing?.imageUrl||'',imageUrls:images.length?images:(existing?.imageUrls||[]),storyboard:existing?.storyboard||[],salePrice:product.snapshot.details.price||'0',saleCurrency:product.snapshot.details.currency||'USD',scoreBefore:0,scoreAfter:0})
+      const saved=await runWithSessionRetry(token=>window.desktop.ebay.saveOptimizationDraft({...base,storeId:product.storeId,listingId:product.listingId,listing:product.snapshot.sourceListing,selectedTitle:product.title,titleVariants:existing?.titleVariants||[],itemSpecifics:(seed.itemSpecifics||[]).map(item=>({name:item.name,value:item.value,priority:'RECOMMENDED' as const,confidence:'MEDIUM' as const,needsConfirmation:true,source:'LOCAL_SNAPSHOT'})),description:product.snapshot.details.descriptionText||'',imageUrl:images[0]||existing?.imageUrl||'',imageUrls:images.length?images:(existing?.imageUrls||[]),storyboard:existing?.storyboard||[],salePrice:product.snapshot.details.price||'0',saleCurrency:product.snapshot.details.currency||'USD',scoreBefore:0,scoreAfter:0},token))
       await window.desktop.ebay.removeLocalProduct(product.id)
       setLocalProducts(await window.desktop.ebay.localProducts(product.storeId))
       setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(product.storeId))
       locate(saved.listingId)
       setNotice(`已打回优品仓库（${product.title.slice(0,40)}）：当前本地内容已存入优品草稿，本地定时发布不再列该产品；本地媒体目录已清理，草稿图用服务器原图。`,'premium')
-    }catch(reason){setEbayError(readableError(reason,'打回优品失败'))}finally{setBusy('')}
+    }catch(reason){reportEbayFailure(reason,'打回优品失败')}finally{setBusy('')}
   }
   const viewPublishDraft=async(product:EbayLocalProduct)=>{setEbayFillLastProduct(product.id);const ref=product.publishRef;if(!ref){setEbayError('该商品尚无 eBay 草稿/刊登，请先点「手动发布」创建唯一草稿。');return}const url=ref.kind==='draft'?(ref.url||buildEbayDraftContinueUrl(ref.id)):`https://www.ebay.com/sl/list?mode=ReviseItem&itemId=${encodeURIComponent(ref.id)}`;setActiveTab('browser');try{await window.desktop.browser.show('web',ebayOwnTabId.current);await window.desktop.browser.navigate('web',url);setNotice(ref.kind==='draft'?`已打开 eBay 草稿 ${ref.id} 的「继续完成草稿」页（沿用草稿栏原链接，未重新填写）：核对无误后请在页面点「刊登」发布。`:`已打开 eBay 在架刊登 ${ref.id} 的修改页（未重新填写）：核对无误后请在页面点「刊登」发布。`)}catch(reason){const message=readableError(reason,'打开草稿/刊登失败');setEbayError(message);setEbayErrorActionFor(message);setEbayErrorAction({label:'重新建草稿',run:()=>{void manualPublishLocal(product)}});return}const tryRead=async(attempt:number):Promise<void>=>{const res=await window.desktop.ebay.readDraftQuantity(product.storeId,product.publishRef?.id||product.listingId,product.title);if(res.quantity!==null){const updated=await window.desktop.ebay.setLocalProductMeta(product.id,{draftQuantity:res.quantity,draftQuantityAt:res.at});setLocalProducts(cur=>cur.map(it=>it.id===product.id?updated:it));return}if(attempt<3)window.setTimeout(()=>{void tryRead(attempt+1).catch(()=>undefined)},5000)};window.setTimeout(()=>{void tryRead(1).catch(()=>undefined)},4000)}
   // 已存草稿的到点轻量开页：与「手动发布」打开既有草稿同路由并等标题就绪，绕开 prepare 的重填/媒体重灌；
@@ -4625,7 +4633,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   // D1：进入发布前把优品草稿的 AI 出图真下载到本地目录再打开编辑器。主进程 updateEbayLocalProduct 只认
   // 「downloadStatus==='DOWNLOADED' 且 localPath 非空」，种子行绝不许声称没落过盘的图已下载；单张失败如实标 FAILED
   // 并点名，编辑器照常打开——建议不得阻断操作，出口是 01 图片与视频的手工上传。
-  const sendPremiumBackToLocal=async(draft:EbayOptimizationDraft)=>{if(!window.confirm(`确认将「${draft.selectedTitle.slice(0,40)}」打回本地产品？\n\n该优品草稿将标记为已打回、退出优品仓库，产品回到本地产品环节继续编辑与优化。`))return;setBusy(`premium-return:${draft.id}`);setEbayError('');try{const seeded=await window.desktop.ebay.seedLocalProductFromPremium(draft.storeId,draft,draft.publishRef?.kind==='draft'?draft.publishRef.id:'');await window.desktop.ebay.saveOptimizationDraft({...draft,returnedAt:new Date().toISOString()});const baseMap=scheduledPublishRef.current;const entry0=baseMap[seeded.id];if(entry0?.enabled)writeScheduledPublish({...baseMap,[seeded.id]:{...entry0,enabled:false}});setLocalProducts(await window.desktop.ebay.localProducts(draft.storeId));setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(draft.storeId));setNotice(`已打回本地产品：${draft.selectedTitle.slice(0,40)}。`)}catch(reason){setEbayError(readableError(reason,'打回本地产品失败'))}finally{setBusy('')}}
+  const sendPremiumBackToLocal=async(draft:EbayOptimizationDraft)=>{if(!window.confirm(`确认将「${draft.selectedTitle.slice(0,40)}」打回本地产品？\n\n该优品草稿将标记为已打回、退出优品仓库，产品回到本地产品环节继续编辑与优化。`))return;setBusy(`premium-return:${draft.id}`);setEbayError('');try{const seeded=await window.desktop.ebay.seedLocalProductFromPremium(draft.storeId,draft,draft.publishRef?.kind==='draft'?draft.publishRef.id:'');await runWithSessionRetry(token=>window.desktop.ebay.saveOptimizationDraft({...draft,returnedAt:new Date().toISOString()},token));const baseMap=scheduledPublishRef.current;const entry0=baseMap[seeded.id];if(entry0?.enabled)writeScheduledPublish({...baseMap,[seeded.id]:{...entry0,enabled:false}});setLocalProducts(await window.desktop.ebay.localProducts(draft.storeId));setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(draft.storeId));setNotice(`已打回本地产品：${draft.selectedTitle.slice(0,40)}。`)}catch(reason){reportEbayFailure(reason,'打回本地产品失败')}finally{setBusy('')}}
   const openOptimizedVersion=(draft:EbayOptimizationDraft)=>{setSelectedListingId(draft.listing.id);const matchedLocal=localProducts.find(product=>product.listingId===draft.listing.listingId)
     if(matchedLocal){setPremiumRestoreCarrier(null);setSelectedLocalProductId(matchedLocal.id)}else{const carrierId=`restore-${draft.id}`;const nowIso=new Date().toISOString();const carrier:EbayLocalProduct={id:carrierId,storeId:draft.storeId,marketplaceId:'EBAY_US',listingId:draft.listing.listingId,categoryId:'',categoryName:'',coreTermZh:'',coreTermEn:'',title:draft.selectedTitle,status:'READY',versionCount:1,latestSnapshotId:carrierId,downloadedAt:nowIso,updatedAt:nowIso,snapshot:{id:carrierId,localProductId:carrierId,version:1,sourceListing:draft.listing,details:{url:draft.listing.viewUrl||'',itemSpecifics:(draft.itemSpecifics||[]).map(item=>({name:item.name,value:item.value})),condition:'',imageUrls:draft.imageUrls||[],title:draft.selectedTitle,descriptionText:draft.description||'',price:draft.salePrice||draft.listing.price||'0',currency:draft.saleCurrency||draft.listing.currency||'USD'},media:(draft.imageUrls||[]).map((url,i)=>({id:`${carrierId}-m${i}`,mediaType:'IMAGE' as const,sortOrder:i,remoteUrl:url,localPath:'',mimeType:'image/jpeg',width:0,height:0,fileSize:0,sha256:'',downloadStatus:'FAILED' as const})),completeness:0,missingFields:[],contentHash:'',capturedAt:nowIso}};setPremiumRestoreCarrier(carrier);setSelectedLocalProductId(carrierId)};setTitleResult({originalTitle:draft.listing.title,optimizedTitle:draft.selectedTitle,keywords:[],rationale:'已从优品仓库恢复',model:'saved',variants:draft.titleVariants,itemSpecifics:draft.itemSpecifics,description:draft.description,marketDecision:draft.marketDecision});setSelectedTitle(draft.selectedTitle);setImageCandidateReviews({});setAcceptedGeneratedImages({});setContentResult(null);setComplianceReviewed(Boolean(draft.complianceReviewedAt));setOptimizeMode('image');setActiveTab('optimize')}
   const openPublishEditorFromDraft=async(premium:EbayOptimizationDraft)=>{
@@ -4700,11 +4708,11 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(premium.storeId))
             setNotice('已后台续作既有 eBay 草稿，不重复新建。')
           }else if(found.itemId){
-            await window.desktop.ebay.saveOptimizationDraft({...premium,publishRef:{kind:'listing',id:found.itemId,at:new Date().toISOString()}})
+            await runWithSessionRetry(token=>window.desktop.ebay.saveOptimizationDraft({...premium,publishRef:{kind:'listing',id:found.itemId,at:new Date().toISOString()}},token))
             setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(premium.storeId))
             setNotice(`已后台找回在线商品 ${found.itemId}；下次进入发布将打开 eBay 修改页，不重复新建。`)
           }
-        }catch(reason){setEbayError(readableError(reason,'后台找回在线商品失败；编辑器已正常打开，可稍后重试。'))}
+        }catch(reason){reportEbayFailure(reason,'后台找回在线商品失败；编辑器已正常打开，可稍后重试。')}
       })()
     }
   }

@@ -19,8 +19,8 @@ export async function generatePersistedImage(request: ImageGenerationRequest, se
 }
 
 export async function savePersistedOptimizationDraft<T>(input: EbayOptimizationDraftInput, session: Session, save: (input: EbayOptimizationDraftInput) => T): Promise<T> {
-  if (!session.accessToken) throw new AiAssetAuthError('SERVER_SESSION_EXPIRED：请先登录，再保存图片')
-  const root = new URL(session.serverUrl)
+  let root: URL
+  try { root = new URL(session.serverUrl) } catch { throw new Error(`服务器地址无效，无法保存图片：${session.serverUrl || '未配置服务器地址'}`) }
   const ownAsset = (value: string) => {
     try {
       const url = new URL(value)
@@ -36,6 +36,8 @@ export async function savePersistedOptimizationDraft<T>(input: EbayOptimizationD
   const finalUrls = [...new Set([input.imageUrl, ...(input.imageUrls || [])].filter(Boolean))]
   const galleryUrls = [...new Set([input.listing.imageUrl, ...(input.listing.imageUrls || [])].filter(Boolean))]
   const targets = [...new Set([...finalUrls, ...galleryUrls])].filter(url => !ownOriginal(url))
+  // 只有确实要把图转存到自有服务器时才需要登录会话：图已是自有服务器原图时无需转存，不该被会话卡住
+  if (targets.length && !session.accessToken) throw new AiAssetAuthError('SERVER_SESSION_EXPIRED：请先登录，再保存图片')
   const { items } = targets.length ? await recoverGeneratedMediaUrls({ ...session, urls: targets, verifyStored: true }) : { items: [] }
   const persisted = (url: string) => ownOriginal(url) || items.some(item => item.sourceUrl === url && item.status === 'STORED' && ownAsset(item.url))
   const reason = (url: string) => items.find(item => item.sourceUrl === url)?.error || '待转存，请在图片优化中重试转存'

@@ -63,7 +63,7 @@ describe('本地定时发布 · 已存草稿轻量两步（开草稿+刊登，�
 
 describe('本地定时发布列表 · 打回优品', () => {
   const start = source.indexOf('const sendBackToPremium=')
-  const body = source.slice(start, start + 2600)
+  const body = source.slice(start, start + 3400)
   it('行内按钮位于重新优化左侧，带打回中禁用态', () => {
     expect(start).toBeGreaterThan(-1)
     expect(source).toContain("?'打回中…':'打回优品'}</button>")
@@ -78,12 +78,34 @@ describe('本地定时发布列表 · 打回优品', () => {
   it('草稿图用服务器原 URL（本地媒体目录随移除清理，不能引用 localPath），失败中文点名', () => {
     expect(body).toContain("map(item=>item.remoteUrl||'')")
     expect(body).not.toContain('cross-media://local/')
-    expect(body).toContain("readableError(reason,'打回优品失败')")
+    expect(body).toContain("reportEbayFailure(reason,'打回优品失败')")
+  })
+  it('落库前先存草稿：存草稿失败时不得移除本地产品行', () => {
+    expect(body.indexOf('saveOptimizationDraft(')).toBeLessThan(body.indexOf('removeLocalProduct(product.id)'))
   })
   it('落库后切优品仓库并按 Item ID 定位卡片', () => {
     expect(body).toContain("setActiveTab('premium')")
     expect(body).toContain('scrollIntoView')
     expect(body).toContain('setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(product.storeId))')
+  })
+})
+
+describe('优品草稿落库 · 会话令牌与错误面', () => {
+  const backPremiumStart = source.indexOf('const sendBackToPremium=')
+  const backLocalStart = source.indexOf('const sendPremiumBackToLocal=')
+  const backPremium = source.slice(backPremiumStart, backPremiumStart + 3400)
+  const backLocal = source.slice(backLocalStart, backLocalStart + 2600)
+  it('打回优品/打回本地产品都经 runWithSessionRetry 传会话令牌（缺令牌会报 SERVER_SESSION_EXPIRED）', () => {
+    expect(backPremium).toContain('runWithSessionRetry(token=>window.desktop.ebay.saveOptimizationDraft(')
+    expect(backLocal).toContain('runWithSessionRetry(token=>window.desktop.ebay.saveOptimizationDraft(')
+  })
+  it('后台找回在线商品回写 publishRef 也传令牌', () => {
+    expect(source).toContain('runWithSessionRetry(token=>window.desktop.ebay.saveOptimizationDraft({...premium,publishRef:')
+  })
+  it('会话失效错误中文化并带「重新登录」动作按钮，不外露英文技术码', () => {
+    expect(source).toContain('应用登录会话已过期，请重新登录砚都跨境后重试')
+    expect(source).toContain("label:'重新登录砚都跨境'")
+    expect(source).toContain('SESSION_EXPIRED_EVENT')
   })
 })
 

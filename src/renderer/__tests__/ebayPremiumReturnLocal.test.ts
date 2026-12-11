@@ -38,13 +38,13 @@ describe('优品打回本地 · handler 链路', () => {
   })
   it('先 seed 重建本地行再置 returnedAt，随后双列表刷新', () => {
     expect(seg).toContain("window.desktop.ebay.seedLocalProductFromPremium(draft.storeId,draft,draft.publishRef?.kind==='draft'?draft.publishRef.id:'')")
-    expect(seg).toContain('window.desktop.ebay.saveOptimizationDraft({...draft,returnedAt:new Date().toISOString()})')
+    expect(seg).toContain('window.desktop.ebay.saveOptimizationDraft({...draft,returnedAt:new Date().toISOString()},token)')
     expect(seg.indexOf('seedLocalProductFromPremium')).toBeLessThan(seg.indexOf('returnedAt:new Date()'))
     expect(seg).toContain('setLocalProducts(await window.desktop.ebay.localProducts(draft.storeId))')
     expect(seg).toContain('setOptimizationDrafts(await window.desktop.ebay.optimizationDrafts(draft.storeId))')
   })
   it('失败中文全文报错、成功 notice 点名', () => {
-    expect(seg).toContain("readableError(reason,'打回本地产品失败')")
+    expect(seg).toContain("reportEbayFailure(reason,'打回本地产品失败')")
     expect(seg).toContain('已打回本地产品：')
   })
 })
