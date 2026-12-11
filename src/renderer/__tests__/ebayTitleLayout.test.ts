@@ -19,7 +19,7 @@ describe('标题优化市场研究布局', () => {
     expect(css).toContain('.ebay-optimization-workbench:has(>.ebay-title-workbench)>.ebay-selected-product')
   })
   it('核心商品词、已确认词和候选词同步显示中文释义', () => {
-    expect(source).toContain('ebayMarketTermDisplayGloss(researchQuery,researchQueryZh||undefined,marketUnavailable)')
+    expect(source).toContain('ebayMarketTermDisplayGloss(researchQuery,researchQueryGloss||undefined,marketUnavailable)')
     expect(source.match(/ebayMarketTermDisplayGloss\(item\.term,item\.zh,marketUnavailable\)/g)).toHaveLength(2)
     expect(css).toContain('.ebay-market-term-translation')
     expect(css).toContain('.ebay-market-term-tag')

@@ -453,6 +453,7 @@ declare global {
         decideMarketResearch(request:EbayMarketResearchDecisionRequest):Promise<EbayMarketResearchSnapshot>
         translateMarketResearchTerms(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot}>
         marketResearchBackfillReport():Promise<{at:string;items:Array<{listingId:string;title:string;status:'FILLED'|'SKIPPED'|'FAILED';message?:string}>}|null>
+        translateMarketResearchGloss(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>}>
         titleDecision(storeId:string,listingId:string):Promise<EbayTitleDecision|undefined>
         confirmTitleDecision(input:EbayTitleDecisionInput):Promise<EbayTitleDecision>
         sync(storeId:string):Promise<EbaySyncResult>

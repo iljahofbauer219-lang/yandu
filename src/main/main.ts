@@ -4136,6 +4136,15 @@ ipcMain.handle('ebay:market-research:translate', async (_event, storeId:string, 
   if(!snapshot)return {translations:{}}
   return fillEbayMarketTermTranslations(snapshot,terms||[])
 })
+// 输入词释义只读翻译：不写快照，避免把未检索的输入词混进 queryZh / zhUnavailable
+ipcMain.handle('ebay:market-research:gloss', async (_event, storeId:string, listingId:string, terms:string[]) => {
+  if(!database)throw new Error('数据库尚未初始化')
+  const snapshot=database.getEbayMarketResearch(storeId,listingId)
+  const local=database.getEbayLocalProducts(storeId).find(item=>item.listingId===listingId)
+  const context={query:snapshot?.query||local?.coreTermEn||'',categoryName:String(snapshot?.categoryName||local?.categoryName||'').trim()||'未提供'}
+  const translations=await translateEbayMarketTerms(terms||[],context)
+  return {translations:translations||{}}
+})
 ipcMain.handle('ebay:market-research:backfill-report', () => ebayMarketBackfillReport)
 ipcMain.handle('ebay:title-decision:get', (_event, storeId:string, listingId:string) => database?.getEbayTitleDecision(storeId,listingId))
 ipcMain.handle('ebay:title-decision:confirm', (_event, input:EbayTitleDecisionInput) => {

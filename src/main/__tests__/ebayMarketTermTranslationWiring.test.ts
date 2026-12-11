@@ -64,6 +64,22 @@ describe('市场词中文释义主进程接线', () => {
     expect(app).toContain('!isEbayMarketTermNumericSpec(term)')
   })
 
+  it('输入词释义走只读翻译 IPC，不写快照', () => {
+    expect(main).toContain("ipcMain.handle('ebay:market-research:gloss'")
+    const handler = main.slice(main.indexOf("ipcMain.handle('ebay:market-research:gloss'"), main.indexOf("ipcMain.handle('ebay:market-research:backfill-report'"))
+    expect(handler).toContain('translateEbayMarketTerms(')
+    expect(handler).not.toContain('saveEbayMarketResearch')
+    expect(preload).toContain('translateMarketResearchGloss:')
+    expect(globals).toContain('translateMarketResearchGloss(')
+  })
+
+  it('输入停稳自动补翻译并跨重启缓存，在途不闪待核对', () => {
+    expect(app).toContain('translateMarketResearchGloss(')
+    expect(app).toContain('ebay-research-query-zh')
+    expect(app).toContain('researchQueryGlossPending')
+    expect(app).toContain('},700)')
+  })
+
   it('注册翻译并落库的 IPC', () => {
     expect(main).toContain("ipcMain.handle('ebay:market-research:translate'")
     expect(main).toContain('database.saveEbayMarketResearch(')
