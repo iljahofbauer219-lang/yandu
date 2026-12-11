@@ -16,7 +16,7 @@ import { MENU_PERMISSION_TREE, hasMenuAccess } from '../shared/menuPermissionTre
 import { PALLET_HOME_URLS } from '../shared/supplyPlatformSessions'
 import type { BrowserState, BrowserTab, BrowserTranslationMode, CandidateCollectionRecord, CandidateCollectionRun, CandidateArea, CollectionMethod, CollectionProtectionMode, CollectedOzonProduct, CollectedSupplyProduct, CollectorPluginProduct, ComparisonCostSettings, ComparisonDecision, ComparisonRecordView, ComplianceAlertStatus, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementStatus, ComplianceKnowledgeWorkspace, ComplianceProductProfileDraft, ComplianceReviewStatus, ComplianceRiskLevel, ComplianceRule, ComplianceRuleDraft, ComplianceTaskStatus, EbayCategoryWorkspace, EbayConfigurationStatus, EbayContentOptimizationResult, EbayContentTranslationResult, EbayDeliveryCountry, EbayDirectoryProductSyncCheckpoint, EbayDirectoryProductSyncProgress, EbayDirectoryProductSyncResult, EbayImageCandidateReview, EbayImageGenerationPurpose, EbayImageInspectionReport, EbayImageVisualInspectionReport, EbayListing, EbayLocalProduct, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayLoginResult, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayProductSyncRun, EbayPublishTask, EbayStoreBusinessPolicy, EbayStore, EbayTitleOptimizationResult, GigaReturnRateFilter, GigaSellerIndexFilter, ImageModelProfile, ImageReferenceRole, ImportedProductImage, ImportedProductSource, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishStatus, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, Platform, RealShiftProfile, RealShiftResult, SelectionCatalogItem, SelectionDecision, SelectionTask, SelectionTaskDraft, SupplyActivationResult, SupplyPlatformCode, SupplyProductDownload, SupplyWarehouseProduct, TaskProgress, WorkflowCounts } from '../shared/contracts'
 import { evaluateEbayCompliance } from '../shared/ebayComplianceKnowledge'
-import { mergeEbayPublishMedia } from '../shared/ebayLocalMedia'
+import { applyEbayDownloadedMedia, mergeEbayPublishMedia } from '../shared/ebayLocalMedia'
 import { resolveEbayPublishRecoveryHint } from '../shared/ebayPublishRecoveryHint'
 import { EBAY_DELIVERY_OPTIONS, ebayDeliveryCountryFromLanguage, ebayDeliveryCountryStorageKey, parseStoredEbayDeliveryCountry, shouldAutoApplyEbayDeliveryNow, type EbayDeliveryAutoApplyAttempt } from '../shared/ebayDeliveryCountry'
 import type { EbayItemSpecificsSection, EbaySuggestedSpecificsCard } from '../shared/ebayItemSpecificsModel'
@@ -4787,13 +4787,19 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const preparePublishEditorInSellerHub=async()=>{
     if(!publishEditorProduct||!publishEditorDraft)return
     const product=publishEditorProduct
-    const draft=publishEditorDraft
+    let draft=publishEditorDraft
     // 会话守卫：本次流只对「点下按钮时那台开着的编辑器」负责；期间用户点「×」关掉或改点别的商品「进入发布」，会话标识就变了，异步回来后一律不再写回编辑器。
     const sessionKey=`${publishEditorDraftId}:${product.id}`
     const isEditorCurrent=()=>publishEditorSession.current===sessionKey
     setBusy(`publish-prepare:${product.id}`)
     setEbayError('')
     try {
+      // 进入发布时的图片下载是后台跑的：保存前先把缺本机文件的图补齐，否则落库校验与刊登页上传都拿到 FAILED 行
+      const pendingMedia=draft.media.filter(item=>item.mediaType==='IMAGE'&&(item.downloadStatus!=='DOWNLOADED'||!item.localPath)&&item.remoteUrl)
+      if(pendingMedia.length){
+        const downloaded=await window.desktop.ebay.downloadLocalProductMedia(product.id,pendingMedia.map(item=>item.remoteUrl))
+        draft={...draft,media:mergeEbayPublishMedia(applyEbayDownloadedMedia(draft.media,downloaded.media),product.snapshot.media)}
+      }
       const saved=await window.desktop.ebay.updateLocalProduct(product.id,draft)
       setLocalProducts(current=>[saved,...current.filter(item=>item.id!==saved.id)])
       if(isEditorCurrent()) {

@@ -63,7 +63,7 @@ import { describeOmkarCloudError } from '../shared/omkarCloud'
 import { palletItemToEbayLocalInput } from '../shared/palletToEbayLocal'
 import { buildEbayPremiumLocalSeed } from '../shared/ebayPremiumLocalSeed'
 import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayProductPageAssets'
-import { ebayImageRuleRows } from '../shared/ebayLocalMedia'
+import { applyEbayDownloadedMedia, ebayImageRuleRows, mergeEbaySavedMedia } from '../shared/ebayLocalMedia'
 import { matchPalletCategory } from '../shared/palletCategoryMatch'
 import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '../shared/ebayMarketResearchParse'
 import { applyEbayMarketTermTranslations, isEbayMarketTermNumericSpec, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
@@ -1066,6 +1066,8 @@ function updateEbayLocalProduct(localProductId:string,changes:EbayLocalProductUp
   if(!database)throw new Error('数据库尚未初始化')
   const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
   if(!product)throw new Error('本地产品不存在或已删除')
+  // 落库合并先于校验：编辑器草稿可能还没带上后台下载结果，快照里已落盘的行必须参与「至少 1 张本地图」判据
+  const media=mergeEbaySavedMedia(product.snapshot.media,changes.media)
   const title=changes.title.trim()
   const validationErrors:string[]=[]
   if(!title)validationErrors.push('物品标题不能为空')
@@ -1074,7 +1076,7 @@ function updateEbayLocalProduct(localProductId:string,changes:EbayLocalProductUp
   if(!Number.isFinite(Number(changes.price))||Number(changes.price)<=0)validationErrors.push('价格必须是大于 0 的数字')
   if(!/^[A-Z]{3}$/.test(changes.currency.trim()))validationErrors.push('币种必须使用 3 位大写代码')
   // 视频行没有宽高、mimeType 是 video/*，套图片判据会把「更新快照」刚拉进来的视频判成不合规，故四条图片规则只看图片行
-  const downloadedImages=ebayImageRuleRows(changes.media.filter(item=>item.downloadStatus==='DOWNLOADED'&&item.localPath))
+  const downloadedImages=ebayImageRuleRows(media.filter(item=>item.downloadStatus==='DOWNLOADED'&&item.localPath))
   if(!downloadedImages.length)validationErrors.push('至少需要 1 张已保存到本地的商品图片')
   if(changes.media.length>EBAY_IMAGE_LIMIT)validationErrors.push(`商品图片与视频不能超过 ${EBAY_IMAGE_LIMIT} 项`)
   if(downloadedImages.some(item=>item.width>0&&item.height>0&&Math.max(item.width,item.height)<500))validationErrors.push('存在最长边不足 500px 的商品图片')
@@ -1092,8 +1094,6 @@ function updateEbayLocalProduct(localProductId:string,changes:EbayLocalProductUp
   const details=mergeEbayLocalDetailsEdit(product.snapshot.details,{...changes,title,price:listing.price,currency:listing.currency})
   // 人工改过的值不再是兜底值，标记必须跟着摘掉，否则界面上会把卖家手改的内容标成「语义兜底」
   details.semanticFallback=pruneSemanticFallbackMark(product.snapshot.details.semanticFallback,details,product.snapshot.details)
-  const sourceMedia=new Map(product.snapshot.media.map(media=>[media.id,media]))
-  const media=changes.media.slice(0,24).map((media,index)=>({...(sourceMedia.get(media.id)||media),sortOrder:index}))
   return database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({listing,details,media,capturedAt}))
 }
 
@@ -1170,12 +1170,17 @@ function addEbayLocalProductMedia(localProductId:string,input:EbayLocalProductMe
   return {id,mediaType:'IMAGE',sortOrder:product.snapshot.media.length,remoteUrl:'',localPath,mimeType,width:dimensions.width,height:dimensions.height,fileSize:buffer.length,sha256:createHash('sha256').update(buffer).digest('hex'),downloadStatus:'DOWNLOADED'}
 }
 
-/** 优品草稿的 AI 出图（远程地址）真下载到本地目录；单张失败返回 FAILED 行并在 failures 点名，只有本地产品缺失才抛。 */
+/** 优品草稿的 AI 出图（远程地址）真下载到本地目录并落库；单张失败返回 FAILED 行并在 failures 点名，只有本地产品缺失才抛。 */
 async function downloadEbayLocalProductMediaFiles(localProductId:string,urls:string[]):Promise<LocalMediaDownloadResult> {
   if(!database)throw new Error('数据库尚未初始化')
   const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
   if(!product)throw new Error('本地产品不存在或已删除')
-  return downloadUrlsToLocalMedia(urls,{storeId:product.storeId,listingId:product.listingId,rootDir:path.join(app.getPath('userData'),'ebay-local-products')})
+  const result=await downloadUrlsToLocalMedia(urls,{storeId:product.storeId,listingId:product.listingId,rootDir:path.join(app.getPath('userData'),'ebay-local-products')})
+  // 落盘成功必须写回快照：prepare 只认库里的 DOWNLOADED 行，只回渲染器内存会让刊登页 0/25 且零提示
+  const media=applyEbayDownloadedMedia(product.snapshot.media,result.media)
+  const upgraded=media.some((row,index)=>row.localPath!==product.snapshot.media[index]?.localPath||row.downloadStatus!==product.snapshot.media[index]?.downloadStatus)
+  if(upgraded)database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({listing:product.snapshot.sourceListing,details:product.snapshot.details,media,capturedAt:new Date().toISOString()}))
+  return result
 }
 
 function withEbayLocalMediaFileSizes(products:EbayLocalProduct[]):EbayLocalProduct[] {
@@ -3800,18 +3805,25 @@ async function prepareLocalProductRevisionOnce(localProductId:string) {
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
   const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
   if(!product)throw new Error('本地产品不存在或已删除')
+  // 快照里还有没落盘的图就先补下载：prepare 只认 DOWNLOADED 行，缺本机文件会让刊登页停在 0/25
+  const missingMedia=product.snapshot.media.filter(item=>item.mediaType==='IMAGE'&&(item.downloadStatus!=='DOWNLOADED'||!item.localPath)&&item.remoteUrl)
+  let ready=product
+  if(missingMedia.length){
+    await downloadEbayLocalProductMediaFiles(product.id,missingMedia.map(item=>item.remoteUrl))
+    ready=database.getEbayLocalProducts().find(item=>item.id===localProductId)||product
+  }
   // H5：写页要认控件形状（菜单/输入/Yes-No），形状只在读回的清单里——产品行优先，回落同类目缓存。
   const section=database.getEbaySpecificsSection(product.id)?.section
     ??(product.platformCategoryId?database.getEbayCategorySpecificsSection(product.storeId,product.platformCategoryId)?.section:null)
     ??null
   // 去重前置：没有可用草稿引用时先按草稿栏核对，同标题命中就续作既有草稿，不新建第二条
-  const identity=await resolveEbayDraftIdentity(product)
+  const identity=await resolveEbayDraftIdentity(ready)
   const result=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,identity.product,section)
   // 发布去重：复用的草稿/刊登在 eBay 侧已删除 → 清 ref 后按草稿栏重新核对重建一次；否则把本次落地 ref 持久化，后续四按钮复用它不重复新建。
   if(result.refDeleted){
     database.setEbayLocalProductPublishRef(product.id,null)
     database.setEbayLocalProductDraftSaved(product.id,null)
-    const retryIdentity=await resolveEbayDraftIdentity({...product,publishRef:null})
+    const retryIdentity=await resolveEbayDraftIdentity({...ready,publishRef:null})
     const retry=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section)
     if(retry.publishRef)database.setEbayLocalProductPublishRef(product.id,withEbayDraftUrl({...retry.publishRef,at:new Date().toISOString()},retryIdentity.product.publishRef))
     return retry

@@ -3234,6 +3234,12 @@ export class BrowserWorkspace {
     // 写完回读现网缩略图计数落定才记 filled；setFileInputFiles 返回不等于 eBay 收下了图。
     const mediaPlan=planEbayUploadMedia((snapshot?.media??[]) as EbayUploadMediaPlanRow[])
     let mediaCount=0
+    // 清单为空但快照确有图片行时必须点名：整段跳过会让刊登页停在 0/25 而用户看不到任何原因
+    const pendingImageRows=((snapshot?.media??[]) as EbayUploadMediaPlanRow[]).filter(row=>row.mediaType==='IMAGE')
+    if(!mediaPlan.images.length&&!mediaPlan.videos.length&&pendingImageRows.length){
+      result.warnings.push(`图片未写入：${pendingImageRows.length} 张商品图还没有可用的本机文件（下载未完成或已失败），请在发布编辑器点「重新下载失败图片」或手工上传后再点「eBay保存发布」`)
+      result.skippedFields.push('图片与视频')
+    }
     const debuggerApi=tab.view.webContents.debugger
     if((mediaPlan.images.length||mediaPlan.videos.length)&&debuggerApi&&typeof debuggerApi.isAttached==='function'){
       const attachedHere=!debuggerApi.isAttached()
@@ -3280,13 +3286,17 @@ export class BrowserWorkspace {
         }
       }catch(error){
         console.warn('[ebay-fill-media] 图片自动选择失败：',error instanceof Error?error.message:error)
+        result.warnings.push(`图片未写入：写入刊登页媒体控件失败（${error instanceof Error?error.message:'未知错误'}），请在页面媒体区确认后重试`)
       }finally{
         if(attachedHere&&debuggerApi.isAttached())debuggerApi.detach()
       }
       result.filledFields=result.filledFields.filter(label=>label!=='图片与视频')
       result.skippedFields=result.skippedFields.filter(label=>label!=='图片与视频')
       if(mediaCount>0)result.filledFields.push(`图片与视频 ${mediaCount}/${mediaPlan.images.length+mediaPlan.videos.length}`)
-      else result.skippedFields.push('图片与视频')
+      else{
+        result.skippedFields.push('图片与视频')
+        if(mediaPlan.images.length)result.warnings.push(`图片未写入：已选 ${mediaPlan.images.length} 张本机图片，但刊登页计数仍为 0（上传口未就绪或 eBay 未收下），请在页面媒体区确认后重试`)
+      }
       for(const drop of mediaPlan.dropped)result.warnings.push(`媒体未写入 ${drop.localPath||'（无本地路径）'}：${drop.reason}`)
     }
     // E 批其二：AddItem 页描述是同源 iframe 富文本编辑器（#se-rte-frame__summary），通用 setValue 只认
