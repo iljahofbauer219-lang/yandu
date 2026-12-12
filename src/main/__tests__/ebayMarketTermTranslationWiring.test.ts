@@ -52,7 +52,7 @@ describe('市场词中文释义主进程接线', () => {
   it('模型不肯译的词记入 zhUnavailable，启动与界面都不再重复付费重译', () => {
     expect(main).toContain('markEbayMarketTermsUnavailable(')
     const fn = main.slice(main.indexOf('async function translateEbayMarketTerms('), main.indexOf('async function backfillEbayMarketTermTranslations('))
-    expect(fn).toContain('return null')
+    expect(fn).toContain('failed:true')
     expect(app).toContain('zhUnavailable')
   })
 
@@ -88,11 +88,11 @@ describe('市场词中文释义主进程接线', () => {
 
 describe('渲染层与 preload 接线', () => {
   it('preload 暴露翻译入口', () => {
-    expect(preload).toContain("translateMarketResearchTerms: (storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot}> => ipcRenderer.invoke('ebay:market-research:translate',storeId,listingId,terms)")
+    expect(preload).toContain("translateMarketResearchTerms: (storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot;failed?:boolean;error?:string;unavailable?:string[]}> => ipcRenderer.invoke('ebay:market-research:translate',storeId,listingId,terms)")
   })
 
   it('渲染层类型声明与 preload 同名同参', () => {
-    expect(globals).toContain('translateMarketResearchTerms(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot}>')
+    expect(globals).toContain('translateMarketResearchTerms(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot;failed?:boolean;error?:string;unavailable?:string[]}>')
   })
 
   it('界面优先显示落库中文，缺失才回落本地词典', () => {

@@ -16,8 +16,8 @@ describe('eBay 市场词中文释义', () => {
     expect(ebayMarketTermTranslation('Tailgate Lift Assist System 400 Pounds')).toBe('尾门升降辅助系统 400 磅')
   })
 
-  it('未知词明确标记待核对，空词不显示内容', () => {
-    expect(ebayMarketTermTranslation('unknownpart')).toBe('待核对')
+  it('词典未命中的词不再回落「待核对」占位，空词不显示内容', () => {
+    expect(ebayMarketTermTranslation('unknownpart')).toBe('')
     expect(ebayMarketTermTranslation('')).toBe('')
   })
 })
@@ -155,8 +155,8 @@ describe('界面释义取值', () => {
     expect(ebayMarketTermDisplayGloss('VEVOR', undefined, new Set(['vevor']))).toBeNull()
   })
 
-  it('其余词仍回落词典，无映射才标待核对', () => {
+  it('词典命中的词回落显示；词典未命中的词不显示中文行（交由失败提示与重试入口承接）', () => {
     expect(ebayMarketTermDisplayGloss('trailer', undefined, new Set())).toBe('拖车')
-    expect(ebayMarketTermDisplayGloss('unknownword', undefined, new Set())).toBe('待核对')
+    expect(ebayMarketTermDisplayGloss('unknownword', undefined, new Set())).toBeNull()
   })
 })

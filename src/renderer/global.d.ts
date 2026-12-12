@@ -451,9 +451,9 @@ declare global {
         openMarketResearch(request:EbayMarketResearchRequest):Promise<string>
         runMarketResearch(request:EbayMarketResearchRequest):Promise<EbayMarketResearchSnapshot>
         decideMarketResearch(request:EbayMarketResearchDecisionRequest):Promise<EbayMarketResearchSnapshot>
-        translateMarketResearchTerms(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot}>
+        translateMarketResearchTerms(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;snapshot?:EbayMarketResearchSnapshot;failed?:boolean;error?:string;unavailable?:string[]}>
         marketResearchBackfillReport():Promise<{at:string;items:Array<{listingId:string;title:string;status:'FILLED'|'SKIPPED'|'FAILED';message?:string}>}|null>
-        translateMarketResearchGloss(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>}>
+        translateMarketResearchGloss(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;failed?:boolean;error?:string;unavailable?:string[]}>
         titleDecision(storeId:string,listingId:string):Promise<EbayTitleDecision|undefined>
         confirmTitleDecision(input:EbayTitleDecisionInput):Promise<EbayTitleDecision>
         sync(storeId:string):Promise<EbaySyncResult>

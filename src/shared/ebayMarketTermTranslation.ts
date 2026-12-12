@@ -21,30 +21,31 @@ const wordTranslations:Record<string,string>={
 
 const separatelyTranslatedWords=new Set(['pounds','black','yellow'])
 
+/** 本地兜底词典：命不中就返回空串，界面据此判定「无可信中文释义」，不再用占位词顶替 */
 export function ebayMarketTermTranslation(term:string):string{
   const normalized=term.trim().toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ')
   if(!normalized)return ''
   const phrase=phraseTranslations[normalized]
   if(phrase)return phrase
   const words=normalized.split(' ')
-  if(words.some(word=>!/^\d+$/.test(word)&&!wordTranslations[word]))return '待核对'
+  if(words.some(word=>!/^\d+$/.test(word)&&!wordTranslations[word]))return ''
   return words.map((word,index)=>{
     if(/^\d+$/.test(word))return `${index?' ':''}${word} `
     return `${index&&separatelyTranslatedWords.has(word)?' ':''}${wordTranslations[word]}`
   }).join('').replace(/\s+/g,' ').trim()
 }
 
-/** 纯数字/年份区间/尺寸/功率电压等规格词：本身无需翻译，界面保留原文、不标待核对 */
+/** 纯数字/年份区间/尺寸/功率电压等规格词：本身无需翻译，界面保留原文、不显示中文行 */
 export function isEbayMarketTermNumericSpec(term:string):boolean{
   const cleaned=term.trim().toLowerCase().replace(/[\s'’.,x×\-–/]+/g,'')
   return /^\d+(?:v|w|ah|wh|lb|lbs|kg|mm|cm|in|inch|ft|pcs)?$/.test(cleaned)
 }
 
-/** 界面释义取值：落库中文优先；规格词或模型保留原文的词返回 null（不显示中文行）；其余回落词典 */
+/** 界面释义取值：落库中文优先；规格词或模型保留原文的词返回 null（不显示中文行）；词典也无映射时同样不显示中文行，交由失败提示与重试入口承接 */
 export function ebayMarketTermDisplayGloss(term:string,zh:string|undefined,unavailable:Set<string>):string|null{
   if(zh)return zh
   if(isEbayMarketTermNumericSpec(term)||unavailable.has(term.trim().toLowerCase()))return null
-  return ebayMarketTermTranslation(term)
+  return ebayMarketTermTranslation(term)||null
 }
 
 /** 翻译服务失败时会原样回退英文，必须判定为不可信，避免把英文当中文释义写库或显示 */

@@ -1559,40 +1559,51 @@ function marketResearchLog(line: string) {
   } catch { /* 日志失败不影响主流程 */ }
 }
 
-/** 市场词中文释义：走既有 qwen-mt-flash 通道，带商品语境避免孤立单词按通用义直译；回退英文一律丢弃，请求失败返回 null 以便下次重试 */
-async function translateEbayMarketTerms(terms:string[],context:{query:string;categoryName:string}):Promise<Record<string,string>|null>{
+/** 释义失败原因中文化：界面只显示完整中文，不暴露英文技术串 */
+function describeEbayGlossFailure(error:unknown):string{
+  const raw=error instanceof Error?error.message:String(error||'')
+  if(/BAILIAN_KEY_MISSING|未配置百炼 API Key/.test(raw))return '翻译服务尚未配置百炼 API Key：请到「AI总部 → 大模型API Key」保存后重试，保存后立即生效，无需重启应用。'
+  if(/额度不足|quota|billing|balance/i.test(raw))return '翻译服务额度不足：百炼账户余额或模型额度已用尽，请到「AI总部 → 大模型API Key」检查额度后重试。'
+  if(/限流|过于频繁|rate limit|too many requests|429/i.test(raw))return '翻译服务请求过于频繁：百炼正在限流，请稍后重试。'
+  if(/fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|网络|network/i.test(raw))return '翻译服务连接失败：本机未能连接百炼翻译接口，请检查网络连接后重试。'
+  return '翻译服务暂时不可用，请稍后重试。'
+}
+
+/** 市场词中文释义：走既有 qwen-mt-flash 通道，带商品语境避免孤立单词按通用义直译；回退英文一律丢弃，请求失败单独回报状态与中文原因 */
+async function translateEbayMarketTerms(terms:string[],context:{query:string;categoryName:string}):Promise<{translations:Record<string,string>;unavailable:string[];failed:boolean;error:string}>{
   const unique=[...new Set(terms.map(term=>term.trim()).filter(Boolean))]
-  if(!unique.length)return {}
+  if(!unique.length)return {translations:{},unavailable:[],failed:false,error:''}
   const started=Date.now()
   const domain=`跨境电商 eBay 美国站商品搜索词的中文释义。当前商品核心词：${context.query}；平台类目：${context.categoryName}。请按该商品的实际用途理解每个词，只输出简短中文词义，不要解释、不要加引号；品牌名与型号保留原文。`
   try{
     const translated=await translationService.translateTexts(unique,'Chinese',domain)
     const result:Record<string,string>={}
-    for(const term of unique){const zh=(translated.get(term)||'').trim();if(isReliableChineseTranslation(term,zh))result[term]=zh}
+    const unavailable:string[]=[]
+    for(const term of unique){const zh=(translated.get(term)||'').trim();if(isReliableChineseTranslation(term,zh))result[term]=zh;else unavailable.push(term)}
     marketResearchLog(`translate terms=${unique.length} translated=${Object.keys(result).length} ms=${Date.now()-started}`)
-    return result
+    return {translations:result,unavailable,failed:false,error:''}
   }catch(error){
     marketResearchLog(`translate failed terms=${unique.length} ms=${Date.now()-started} error=${String(error instanceof Error?error.message:error).slice(0,160)}`)
-    return null
+    return {translations:{},unavailable:[],failed:true,error:describeEbayGlossFailure(error)}
   }
 }
 
-/** 翻译缺释义的市场词并落库：模型不肯译的词记入 zhUnavailable 不再重试，请求失败不记、下次再试 */
-async function fillEbayMarketTermTranslations(snapshot:EbayMarketResearchSnapshot,terms:string[]):Promise<{translations:Record<string,string>;snapshot:EbayMarketResearchSnapshot}>{
-  if(!database)return {translations:{},snapshot}
+/** 翻译缺释义的市场词并落库：模型不肯译的词记入 zhUnavailable 不再重试；请求失败不写中文也不记不可译，留给界面自动重试与重试按钮 */
+async function fillEbayMarketTermTranslations(snapshot:EbayMarketResearchSnapshot,terms:string[]):Promise<{translations:Record<string,string>;snapshot:EbayMarketResearchSnapshot;failed:boolean;error:string;unavailable:string[]}>{
+  if(!database)return {translations:{},snapshot,failed:false,error:'',unavailable:[]}
   // 规格词无需翻译：直接记不可译，不送付费通道；其余词请求失败时仍保留规格词标记
   const numeric=terms.filter(term=>isEbayMarketTermNumericSpec(term))
   const translatable=terms.filter(term=>!isEbayMarketTermNumericSpec(term))
-  const translations=await translateEbayMarketTerms(translatable,{query:snapshot.query,categoryName:String(snapshot.categoryName||'').trim()||'未提供'})
+  const outcome=await translateEbayMarketTerms(translatable,{query:snapshot.query,categoryName:String(snapshot.categoryName||'').trim()||'未提供'})
   // 翻译期间该商品可能重新检索过市场数据，写回必须基于最新快照
   const latest=database.getEbayMarketResearch(snapshot.storeId,snapshot.listingId)||snapshot
   let updated=markEbayMarketTermsUnavailable(latest,numeric)
-  if(translations){
-    updated=applyEbayMarketTermTranslations(updated,translations)
-    updated=markEbayMarketTermsUnavailable(updated,translatable.filter(term=>!translations[term.trim()]))
+  if(!outcome.failed){
+    updated=applyEbayMarketTermTranslations(updated,outcome.translations)
+    updated=markEbayMarketTermsUnavailable(updated,outcome.unavailable)
   }
   if(updated!==latest)database.saveEbayMarketResearch(updated)
-  return {translations:translations||{},snapshot:updated}
+  return {translations:outcome.translations,snapshot:updated,failed:outcome.failed,error:outcome.error,unavailable:outcome.unavailable}
 }
 
 /** 启动补齐：把库里还缺中文释义的市场研究快照一次性翻完并落库，用户不必逐个打开 AI优化 才出释义 */
@@ -4141,11 +4152,11 @@ ipcMain.handle('ebay:market-research:run', async (_event, request:EbayMarketRese
   }
 })
 ipcMain.handle('ebay:market-research:decide', (_event, request:EbayMarketResearchDecisionRequest) => database?.decideEbayMarketResearchTerm(request))
-// 补齐市场词中文释义并落进当前快照（不写历史记录）；翻译失败不抛错，界面继续标待核对
+// 补齐市场词中文释义并落进当前快照（不写历史记录）；翻译失败回传失败状态与中文原因，由界面自动重试并给重试入口
 ipcMain.handle('ebay:market-research:translate', async (_event, storeId:string, listingId:string, terms:string[]) => {
   if(!database)throw new Error('数据库尚未初始化')
   const snapshot=database.getEbayMarketResearch(storeId,listingId)
-  if(!snapshot)return {translations:{}}
+  if(!snapshot)return {translations:{},failed:false,error:''}
   return fillEbayMarketTermTranslations(snapshot,terms||[])
 })
 // 输入词释义只读翻译：不写快照，避免把未检索的输入词混进 queryZh / zhUnavailable
@@ -4154,8 +4165,8 @@ ipcMain.handle('ebay:market-research:gloss', async (_event, storeId:string, list
   const snapshot=database.getEbayMarketResearch(storeId,listingId)
   const local=database.getEbayLocalProducts(storeId).find(item=>item.listingId===listingId)
   const context={query:snapshot?.query||local?.coreTermEn||'',categoryName:String(snapshot?.categoryName||local?.categoryName||'').trim()||'未提供'}
-  const translations=await translateEbayMarketTerms(terms||[],context)
-  return {translations:translations||{}}
+  const outcome=await translateEbayMarketTerms(terms||[],context)
+  return {translations:outcome.translations,unavailable:outcome.unavailable,failed:outcome.failed,error:outcome.error}
 })
 ipcMain.handle('ebay:market-research:backfill-report', () => ebayMarketBackfillReport)
 ipcMain.handle('ebay:title-decision:get', (_event, storeId:string, listingId:string) => database?.getEbayTitleDecision(storeId,listingId))

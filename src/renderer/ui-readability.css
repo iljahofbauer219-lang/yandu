@@ -255,6 +255,9 @@ form label{font-size:12px;line-height:17px}
 .ebay-market-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;margin:8px 0;border-radius:8px;background:#f0fdfa;border:1px solid #a7f3d0;font-size:13px;color:#065f46;line-height:1.5}
 .ebay-market-notice span{flex:1;white-space:normal;word-break:break-word}
 .ebay-market-notice button{background:none;border:none;font-size:18px;color:#065f46;cursor:pointer;padding:0 4px;line-height:1}
+.ebay-market-gloss-error{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;margin:8px 0;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;font-size:13px;color:#991b1b;line-height:1.5}
+.ebay-market-gloss-error span{flex:1;white-space:normal;word-break:break-word;overflow-wrap:anywhere}
+.ebay-market-gloss-error button{flex:none;background:#fff;border:1px solid #fca5a5;border-radius:6px;padding:5px 10px;font-size:12px;color:#991b1b;cursor:pointer}
 .ebay-market-findings{padding:13px}
 .ebay-market-findings>b{font-size:13px}
 .ebay-market-findings>div{gap:10px}
@@ -299,6 +302,9 @@ form label{font-size:12px;line-height:17px}
 .ebay-title-workbench .ebay-market-notice{margin:0;padding:var(--yd-space-2) var(--yd-space-3);font-size:12px;line-height:1.6;align-items:flex-start}
 .ebay-title-workbench .ebay-market-notice span{min-width:0;overflow-wrap:anywhere}
 .ebay-title-workbench .ebay-market-notice button{flex:none;min-width:28px;min-height:28px}
+.ebay-title-workbench .ebay-market-gloss-error{margin:0;padding:var(--yd-space-2) var(--yd-space-3);font-size:12px;line-height:1.6;align-items:flex-start}
+.ebay-title-workbench .ebay-market-gloss-error span{min-width:0;overflow-wrap:anywhere}
+.ebay-title-workbench .ebay-market-gloss-error button{flex:none;min-height:28px}
 .ebay-title-workbench .ebay-market-summary{grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--yd-space-2)}
 .ebay-title-workbench .ebay-market-summary>span{min-width:0;min-height:58px;padding:var(--yd-space-2) var(--yd-space-3)}
 .ebay-title-workbench .ebay-market-summary b{font-size:16px;line-height:1.4;white-space:normal;overflow:visible;overflow-wrap:anywhere}
