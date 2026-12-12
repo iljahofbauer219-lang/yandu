@@ -41,7 +41,7 @@ import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilled
 import { DEFAULT_SCHEDULE_PLAN, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish, type EbaySchedulePlan, type EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
 import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
-import type { EbayPublishRef } from '../shared/ebayListingTarget'
+import { buildEbayDraftContinueUrl, type EbayPublishRef } from '../shared/ebayListingTarget'
 import { adapterForCode } from '../shared/collectorAdapters'
 import type { EbayItemSpecificSlot } from '../shared/ebayItemSpecificsModel'
 import { PUBLIC_IP_PROBE_TIMEOUT_MS, PUBLIC_IP_PROBE_URL, PUBLIC_IP_TRANSPORTS, parsePublicIpBody, type PublicIpInfo } from '../shared/publicIpProbe'
@@ -3783,13 +3783,13 @@ ipcMain.handle('ebay:business-policies:list', (_event, storeId:string, kind?:Eba
 const ebayPrepareFlight=createEbaySingleFlight<EbayLocalRevisionPreparationResult>()
 async function resolveEbayDraftIdentity(product:EbayLocalProduct):Promise<{product:EbayLocalProduct;note:string}> {
   const tracked=product.publishRef?.kind==='draft'&&(product.publishRef.id||product.publishRef.url)?product.publishRef:null
-  if(tracked?.url)return {product,note:`复用本地已跟踪的 eBay 草稿 ${tracked.id}（沿用草稿栏原链接续作），不重复新建`}
+  if(tracked?.url)return {product:{...product,publishRef:withEbayDraftUrl(tracked)},note:`复用本地已跟踪的 eBay 草稿 ${tracked.id}（直链继续完成页续作），不重复新建`}
   const read=await workspace!.readEbayDraftRowsBackground(`ebay:${product.storeId}`)
   if(!read.pageOk)throw new Error(`读取 eBay 草稿栏失败，本次没有新建草稿（避免同一产品出现重复草稿）：${read.reason||'请确认店铺已登录后重试'}`)
   const choice=chooseEbayDraftForReuse(read.rows,product.title,tracked?.id||null)
   if(choice.action==='reuse'&&(choice.draftId||choice.url)){
     const ref:EbayPublishRef={kind:'draft',id:choice.draftId||tracked?.id||'',at:new Date().toISOString()}
-    if(choice.url)ref.url=choice.url
+    ref.url=/^\d{6,}$/.test(ref.id)?buildEbayDraftContinueUrl(ref.id):choice.url
     database!.setEbayLocalProductPublishRef(product.id,ref)
     const duplicates=listEbayDuplicateDrafts(read.rows,product.title,choice.draftId)
     if(duplicates.length)console.warn(`[ebay-draft-dedup] eBay 草稿栏有 ${duplicates.length} 条同标题重复草稿（${duplicates.map(item=>item.draftId||item.title.slice(0,24)).join('、')}）：本产品只续作 ${choice.draftId||'最新一条'}，其余请到草稿栏人工清理`)
@@ -3826,7 +3826,7 @@ async function prepareLocalProductRevisionOnce(localProductId:string) {
     database.setEbayLocalProductPublishRef(product.id,null)
     database.setEbayLocalProductDraftSaved(product.id,null)
     const retryIdentity=await resolveEbayDraftIdentity({...ready,publishRef:null})
-    const retry=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section)
+    const retry=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section,result.tabId)
     if(retry.publishRef)database.setEbayLocalProductPublishRef(product.id,withEbayDraftUrl({...retry.publishRef,at:new Date().toISOString()},retryIdentity.product.publishRef))
     return retry
   }
@@ -3891,7 +3891,7 @@ ipcMain.handle('ebay:save-current-draft', async (_event, localProductId?:string)
     const ref:EbayPublishRef={kind:'draft',id:result.draftId||previous?.id||'',at:new Date().toISOString()}
     if(result.draftUrl)ref.url=result.draftUrl
     else if(previous?.url&&previous.id===ref.id)ref.url=previous.url
-    if(ref.id||ref.url)database.setEbayLocalProductPublishRef(localProductId,ref)
+    if(ref.id||ref.url)database.setEbayLocalProductPublishRef(localProductId,withEbayDraftUrl(ref))
   }
   return result
 })

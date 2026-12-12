@@ -1,4 +1,4 @@
-import type { EbayPublishRef } from './ebayListingTarget'
+import { buildEbayDraftContinueUrl, type EbayPublishRef } from './ebayListingTarget'
 
 /**
  * eBay 草稿去重：同一个本地产品在 eBay 草稿栏只允许存在一条草稿。
@@ -107,6 +107,8 @@ export function listEbayDuplicateDrafts(rows: EbayDraftRow[], targetTitle: strin
 
 /** 落地页反解出的新引用继承上一轮的续作链接：草稿号相同才继承，避免串到别的草稿 */
 export function withEbayDraftUrl(next: EbayPublishRef, previous?: EbayPublishRef | null): EbayPublishRef {
+  // 草稿 ref 的续作链接落库即归一为 lstng?draftId 形态：sl/list?draft_id 会让 eBay 另起新草稿（双页签根因）
+  if (next.kind === 'draft' && /^\d{6,}$/.test(next.id)) return { ...next, url: buildEbayDraftContinueUrl(next.id) }
   if (next.url) return next
   if (!previous?.url) return next
   if (previous.kind !== 'draft' || next.kind !== 'draft') return next

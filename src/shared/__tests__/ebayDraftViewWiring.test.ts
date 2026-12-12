@@ -17,7 +17,7 @@ const slice = (source: string, from: string, to: string) => {
 describe('草稿查看直链继续完成草稿 · 渲染端接线', () => {
   it('viewPublishDraft 的 draft 分支走共享构造器，navigate 与库存回写链保留', () => {
     const body = slice(appSource, 'const viewPublishDraft=', 'const openSavedDraftForRun=')
-    expect(body).toContain("ref.kind==='draft'?(ref.url||buildEbayDraftContinueUrl(ref.id)):")
+    expect(body).toContain("ref.kind==='draft'?(/^\\d{6,}$/.test(ref.id)?buildEbayDraftContinueUrl(ref.id):(ref.url||buildEbayDraftContinueUrl(ref.id))):")
     expect(body).toContain("window.desktop.browser.navigate('web',url)")
     expect(body).toContain('readDraftQuantity(')
     expect(body).toContain('setLocalProductMeta(')
@@ -63,6 +63,6 @@ describe('草稿查看直链继续完成草稿 · 渲染端接线', () => {
 describe('草稿查看直链继续完成草稿 · 共享构造器单一真值', () => {
   it('ReturnURL 常量指草稿栏，resolver 草稿分支引用构造器', () => {
     expect(targetSource).toContain("const DRAFT_RETURN_URL = 'https://www.ebay.com/sh/lst/drafts'")
-    expect(targetSource).toContain('url: ref.url||buildEbayDraftContinueUrl(ref.id)')
+    expect(targetSource).toContain('url: /^\\d{6,}$/.test(ref.id) ? buildEbayDraftContinueUrl(ref.id) : ref.url || buildEbayDraftContinueUrl(ref.id),')
   })
 })

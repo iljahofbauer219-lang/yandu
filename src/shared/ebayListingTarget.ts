@@ -66,7 +66,9 @@ export function resolveEbayListingTarget(input: EbayListingTargetInput): EbayLis
     }
     return {
       kind: 'add',
-      url: ref.url||buildEbayDraftContinueUrl(ref.id),
+      // 续作只认 lstng?draftId 形态：库里残留的 /sl/list?mode=AddItem&draft_id= 会让 eBay 另起一条新草稿，
+      // 第一次开页落成空页签、重建再开第二个页签（2026-12-12 双页签根因）。
+      url: /^\d{6,}$/.test(ref.id) ? buildEbayDraftContinueUrl(ref.id) : ref.url || buildEbayDraftContinueUrl(ref.id),
       note: ref.id
         ? `复用该本地产品已有的 eBay 草稿 ${ref.id}，不重复新建草稿；核对后由您提交。`
         : '复用该本地产品已有的 eBay 草稿（沿用草稿栏原链接），不重复新建草稿；核对后由您提交。'

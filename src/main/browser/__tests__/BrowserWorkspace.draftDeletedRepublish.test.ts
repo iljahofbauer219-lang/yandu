@@ -30,6 +30,6 @@ describe('草稿eBay侧已删二次重发', () => {
     expect(main).toContain('database.setEbayLocalProductDraftSaved(product.id,null)')
     // 重建不再无条件新建：清 ref 后先按 eBay 草稿栏核对，命中同标题既有草稿就续作它（用补齐媒体后的 ready 行）
     expect(main).toContain('const retryIdentity=await resolveEbayDraftIdentity({...ready,publishRef:null})')
-    expect(main).toContain('workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section)')
+    expect(main).toContain('workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section,result.tabId)')
   })
 })

@@ -33,7 +33,7 @@ describe('eBay 草稿去重 · 保存后回写真实草稿号', () => {
   })
   it('主进程保存成功后写回 publishRef（草稿号＋原链接）', () => {
     expect(main).toContain("ipcMain.handle('ebay:save-current-draft'")
-    expect(main).toContain('database.setEbayLocalProductPublishRef(localProductId,ref)')
+    expect(main).toContain('database.setEbayLocalProductPublishRef(localProductId,withEbayDraftUrl(ref))')
   })
 })
 
@@ -50,9 +50,9 @@ describe('eBay 草稿去重 · 新建前先查既有草稿', () => {
   })
 })
 
-describe('eBay 草稿去重 · 续作一律用 eBay 原链接', () => {
-  it('路由优先用 publishRef.url', () => {
-    expect(target).toContain('url: ref.url||buildEbayDraftContinueUrl(ref.id)')
+describe('eBay 草稿去重 · 续作一律直链继续完成页（sl/list?draft_id 会另起新草稿）', () => {
+  it('路由数字草稿号直链 lstng?draftId，不认残留 sl/list url', () => {
+    expect(target).toContain('url: /^\\d{6,}$/.test(ref.id) ? buildEbayDraftContinueUrl(ref.id) : ref.url || buildEbayDraftContinueUrl(ref.id),')
   })
   it('落地页反解兼容 draft_id 写法', () => {
     expect(target).toMatch(/draft_\?id=\(\\d\{6,\}\)/)
@@ -61,7 +61,7 @@ describe('eBay 草稿去重 · 续作一律用 eBay 原链接', () => {
     expect(ws).toContain('没有续作既有草稿')
   })
   it('渲染层草稿查看同样用原链接', () => {
-    expect(app).toContain('ref.url||buildEbayDraftContinueUrl(ref.id)')
+    expect(app).toContain('ref.kind===\'draft\'?(/^\\d{6,}$/.test(ref.id)?buildEbayDraftContinueUrl(ref.id):(ref.url||buildEbayDraftContinueUrl(ref.id))):')
   })
 })
 

@@ -3146,7 +3146,7 @@ export class BrowserWorkspace {
     })()`
   }
 
-  async prepareEbayLocalProductRevision(accountId:string,product:EbayLocalProduct,specificsSection?:EbayItemSpecificsSection|null):Promise<EbayLocalRevisionPreparationResult> {
+  async prepareEbayLocalProductRevision(accountId:string,product:EbayLocalProduct,specificsSection?:EbayItemSpecificsSection|null,reuseTabId?:string):Promise<EbayLocalRevisionPreparationResult> {
     const snapshot=product.snapshot
     const listing=snapshot.sourceListing
     const details=snapshot.details
@@ -3155,7 +3155,17 @@ export class BrowserWorkspace {
     // 三条 URL 形态（修改页 / 按真叶类目直入首次刊登 / 新建刊登首页）都来自 2026-11-08 现网取证。
     const target=resolveEbayListingTargetForProduct(product)
     const routeLabel=target.kind==='revise'?'本地版本待确认':target.kind==='add'?'首次刊登待确认':'新建刊登'
-    const tabId=await this.newEbayTab(accountId,`${product.title.slice(0,42)} · ${routeLabel}`,target.url)
+    // 重建续作复用第一次的页签：一次「eBay保存发布」只留一个刊登页签，不残留空的新草稿页（2026-12-12 双页签根因）
+    const reuse=reuseTabId?this.detailTabs.get(reuseTabId):undefined
+    let tabId:string
+    if(reuse&&!reuse.view.webContents.isDestroyed()&&reuse.scopeId===accountId){
+      tabId=reuse.id
+      reuse.title=`${product.title.slice(0,42)} · ${routeLabel}`
+      this.browserVisible=true;this.active='web';this.activeTabId=tabId;this.credentialDomains=EBAY_SITE_ROOT_DOMAINS;this.attachView(reuse.view);this.emitTabs()
+      await this.loadEbayWithDirectFallback(reuse.view.webContents,target.toString(),'eBay 新标签页')
+    }else{
+      tabId=await this.newEbayTab(accountId,`${product.title.slice(0,42)} · ${routeLabel}`,target.url)
+    }
     const tab=this.detailTabs.get(tabId)
     if(!tab)throw new Error('未能创建 Seller Hub 修改页面')
     if(target.kind==='prelist') {
@@ -3227,6 +3237,7 @@ export class BrowserWorkspace {
     // 不让它在 eBay 草稿栏长成第二条同标题草稿（2026-12-03 重复草稿根因）。
     const landedRef=ebayPublishRefFromUrl(result.url)
     if(product.publishRef?.kind==='draft'&&product.publishRef.id&&landedRef?.kind==='draft'&&landedRef.id!==product.publishRef.id){
+      this.closeTab(tabId)
       throw new Error(`eBay 没有续作既有草稿 ${product.publishRef.id}（本次落地为另一条草稿 ${landedRef.id}）。为避免同一产品在草稿栏出现重复草稿，已中止本次发布；请到 eBay 草稿栏人工确认并清理重复草稿后再重试。`)
     }
     const policyPendingWarnings=result.policyPending.length?[`${result.policyPending.join('、')}：已在页面点选该政策，但回读时控件又回到了草稿原值（eBay 在页面加载完成时重渲染了政策控件），已按未填处理、未计入已填，请在页面人工核对后重做`] : []
