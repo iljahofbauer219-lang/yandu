@@ -17,14 +17,10 @@ describe('市场词释义失败处理（主进程）', () => {
     expect(shared).not.toContain('待核对')
   })
 
-  it('失败原因统一中文化，不把英文技术串抛给界面', () => {
-    expect(main).toContain('function describeEbayGlossFailure(')
-    const fn = main.slice(main.indexOf('function describeEbayGlossFailure('), main.indexOf('/** 市场词中文释义：'))
-    expect(fn).toContain('百炼 API Key')
-    expect(fn).toContain('额度不足')
-    expect(fn).toContain('限流')
-    expect(fn).toContain('连接失败')
-    expect(fn).not.toMatch(/return\s+`?\$\{raw\}/)
+  it('失败原因统一中文化，主进程复用共享映射', () => {
+    expect(main).toContain("import { describeEbayGlossFailure } from '../shared/ebayGlossFailure'")
+    expect(main).not.toContain('function describeEbayGlossFailure(')
+    expect(main).toContain('error:describeEbayGlossFailure(error)')
   })
 
   it('翻译请求失败与模型拒译分开返回', () => {

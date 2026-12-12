@@ -23,6 +23,8 @@ import type { EbayItemSpecificsSection, EbaySuggestedSpecificsCard } from '../sh
 import { complianceCheckFingerprint } from '../shared/complianceFingerprint'
 import { buildEbayMarketDecisionReport, confirmedEbayMarketTerms } from '../shared/ebayMarketDecision'
 import { ebayMarketTermDisplayGloss, isEbayMarketTermNumericSpec } from '../shared/ebayMarketTermTranslation'
+import { EBAY_MARKET_QUERY_MAX_LENGTH, normalizeEbayMarketQuery } from '../shared/ebayMarketResearchQuery'
+import { EBAY_GLOSS_FAILURE_UNKNOWN, describeEbayGlossFailure } from '../shared/ebayGlossFailure'
 import { auditEbayTitle } from '../shared/ebayTitleAudit'
 import { topMarketingSearchTerms } from '../shared/ebayImageCategoryPlan'
 import { buildSourceComplianceChecks } from '../shared/ebayImageSimpleLane'
@@ -415,7 +417,7 @@ const ebayResearchQueryPreferenceKey=(storeId:string,listingId:string)=>scopedSt
 function readEbayResearchQueryPreference(storeId:string,listingId:string):EbayResearchQueryPreference|undefined {
   try {
     const value=JSON.parse(readScopedItem(localStorage,ebayResearchQueryPreferenceKey(storeId,listingId))||'null') as Partial<EbayResearchQueryPreference>|null
-    const query=String(value?.query||'').replace(/\s+/g,' ').trim().slice(0,120)
+    const query=normalizeEbayMarketQuery(String(value?.query||''))
     const source=value?.source
     if(!query||!source||!['PRODUCT_TYPE','TITLE','CATEGORY','MANUAL'].includes(source))return undefined
     return {query,source,locked:Boolean(value.locked)}
@@ -463,7 +465,7 @@ function ebayResearchQuerySuggestion(listing:EbayListing):{query:string;source:E
   const specifics=listing.itemSpecifics||[]
   const specificValue=(pattern:RegExp)=>{const value=specifics.find(item=>pattern.test(item.name.trim()))?.value.replace(/\s+/g,' ').trim()||'';return ebayResearchQueryInvalidSpecificValue.test(value)?'':value}
   const categoryAnchor=(listing.categoryName.split(/\s*>+\s*/).pop()||listing.categoryName).trim()
-  const fallback:{query:string;source:'CATEGORY'}={query:categoryAnchor.slice(0,120),source:'CATEGORY'}
+  const fallback:{query:string;source:'CATEGORY'}={query:normalizeEbayMarketQuery(categoryAnchor),source:'CATEGORY'}
   const original=(listing.originalTitle||listing.title).replace(/\([^)]*\)/g,' ').replace(/\s+/g,' ').trim()
   if(!original)return fallback
   const brandTokens=new Set((specificValue(/^brand$/i).toLowerCase().match(/[a-z0-9]+/g)||[]))
@@ -500,7 +502,7 @@ function ebayResearchQuerySuggestion(listing:EbayListing):{query:string;source:E
     source='TITLE'
   }
   if(queryTokens.length<2){const extra=tokens.find(token=>!queryTokens.includes(token));if(extra)queryTokens=[...queryTokens,extra]}
-  const query=queryTokens.slice(0,5).join(' ').slice(0,120)
+  const query=normalizeEbayMarketQuery(queryTokens.slice(0,5).join(' '))
   return query?{query,source}:fallback
 }
 
@@ -4338,8 +4340,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const currentEnglishDescription=titleResult?.description||contentResult?.englishDescription||''
   const currentContentTranslation=contentResult?reconcileEbayContentTranslation(currentEnglishDescription,contentResult.translation):null
   const staleContentTranslationCount=currentContentTranslation?.segments.filter(segment=>segment.status!=='SYNCED').length||0
-  const normalizedResearchQuery=researchQuery.replace(/\s+/g,' ').trim().toLowerCase()
-  const marketResearchCurrent=Boolean(marketResearch&&selectedListing&&marketResearch.listingId===selectedListing.listingId&&marketResearch.query.toLowerCase()===normalizedResearchQuery&&marketResearch.periodDays===researchPeriod&&marketResearch.categoryId===selectedListing.categoryId&&(marketResearch.condition||'')===(selectedListing.condition||''))
+  const normalizedResearchQuery=normalizeEbayMarketQuery(researchQuery).toLowerCase()
+  const marketResearchCurrent=Boolean(marketResearch&&selectedListing&&marketResearch.listingId===selectedListing.listingId&&normalizeEbayMarketQuery(marketResearch.query).toLowerCase()===normalizedResearchQuery&&marketResearch.periodDays===researchPeriod&&marketResearch.categoryId===selectedListing.categoryId&&(marketResearch.condition||'')===(selectedListing.condition||''))
   const selectedPricingFactTokens=ebayPricingTokens([
     selectedTitleEnglish,
     researchQuery,
@@ -4392,7 +4394,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const GLOSS_MAX_ATTEMPTS=3
   const GLOSS_RETRY_DELAY_MS=1500
   const glossDelay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))
-  const researchQueryZh=marketResearch&&marketResearch.query.trim().toLowerCase()===researchQuery.trim().toLowerCase()?marketResearch.queryZh||'':''
+  const researchQueryZh=marketResearch&&normalizeEbayMarketQuery(marketResearch.query).toLowerCase()===normalizedResearchQuery?marketResearch.queryZh||'':''
   const marketUnavailable=new Set((marketResearch?.zhUnavailable||[]).map(term=>term.toLowerCase()))
   const [researchQueryGlosses,setResearchQueryGlosses]=useState<Record<string,string>>({})
   const [researchQueryGlossTried,setResearchQueryGlossTried]=useState<ReadonlySet<string>>(new Set())
@@ -4401,7 +4403,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [glossRetryNonce,setGlossRetryNonce]=useState(0)
   const researchQueryGlossTriedRef=useRef(new Set<string>())
   const marketTermTranslationTried=useRef(new Set<string>())
-  const researchQueryKey=researchQuery.replace(/\s+/g,' ').trim().toLowerCase()
+  const researchQueryKey=normalizedResearchQuery
   const researchQueryGloss=researchQueryZh||researchQueryGlosses[researchQueryKey]||''
   const researchQueryGlossPending=Boolean(researchQueryKey)&&!researchQueryGloss&&!isEbayMarketTermNumericSpec(researchQuery)&&!marketUnavailable.has(researchQueryKey)&&!researchQueryGlossTried.has(`${activeStore?.id}:${selectedListing?.listingId}:${researchQueryKey}`)
   useEffect(()=>{
@@ -4411,12 +4413,11 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   // 输入词与已检索快照不一致时停稳 0.7s 自动补翻译：只读 IPC 不写快照，释义跨重启缓存；失败自动重试，仍失败给全文中文提示与重试入口
   useEffect(()=>{
     if(!activeStore||!selectedListing||!researchQueryKey)return
-    if(isEbayMarketTermNumericSpec(researchQuery)||marketUnavailable.has(researchQueryKey))return
-    if(marketResearch&&marketResearch.query.trim().toLowerCase()===researchQueryKey&&marketResearch.queryZh)return
-    if(researchQueryGlosses[researchQueryKey])return
+    // 当前输入词已有释义（落库/缓存/规格词/模型拒译）：清掉上一轮失败提示，避免释义已出还挂着失败横幅
+    if(researchQueryGloss||isEbayMarketTermNumericSpec(researchQuery)||marketUnavailable.has(researchQueryKey)){setQueryGlossFailure('');return}
     const triedKey=`${activeStore.id}:${selectedListing.listingId}:${researchQueryKey}`
     if(researchQueryGlossTriedRef.current.has(triedKey))return
-    const storeId=activeStore.id,listingId=selectedListing.listingId,term=researchQuery.replace(/\s+/g,' ').trim()
+    const storeId=activeStore.id,listingId=selectedListing.listingId,term=normalizeEbayMarketQuery(researchQuery)
     let cancelled=false
     const requestQueryGloss=async()=>{
       for(let attempt=1;attempt<=GLOSS_MAX_ATTEMPTS;attempt+=1){
@@ -4433,13 +4434,13 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
           }
           // 模型判定该词无需翻译（品牌/型号等）：保留原文，不显示中文行，也不重复付费重译
           if(!result.failed){setQueryGlossFailure('');return}
-          message=result.error||'翻译服务暂时不可用，请稍后重试。'
+          message=result.error||EBAY_GLOSS_FAILURE_UNKNOWN
         }catch(reason){
           if(cancelled)return
-          message=describeTranslateError(reason,'翻译服务暂时不可用，请稍后重试。')
+          message=describeEbayGlossFailure(reason)
         }
         if(attempt<GLOSS_MAX_ATTEMPTS){await glossDelay(GLOSS_RETRY_DELAY_MS*attempt);continue}
-        setQueryGlossFailure(`核心商品词「${term}」的中文释义获取失败：${message}已自动重试 ${GLOSS_MAX_ATTEMPTS} 次仍未成功，请点击「重新获取释义」再试，或到「AI总部 → 大模型API Key」检查百炼 Key 与额度。`)
+        setQueryGlossFailure(`核心商品词「${term}」的中文释义获取失败：${message}已自动重试 ${GLOSS_MAX_ATTEMPTS} 次仍未成功，可点击「重新获取释义」再试。`)
       }
     }
     const timer=setTimeout(()=>{
@@ -4456,7 +4457,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     const unavailable=new Set((marketResearch.zhUnavailable||[]).map(term=>term.toLowerCase()))
     const missing=[...new Set([...(marketResearch.queryZh?[]:[marketResearch.query]),...stats.filter(item=>!item.zh).map(item=>item.term)].map(term=>term.trim()).filter(Boolean))].filter(term=>!unavailable.has(term.toLowerCase()))
     const pending=missing.filter(term=>!isEbayMarketTermNumericSpec(term)&&!marketTermTranslationTried.current.has(`${marketResearch.id}:${term}`))
-    if(!pending.length)return
+    if(!pending.length){setTermsGlossFailure('');return}
     pending.forEach(term=>marketTermTranslationTried.current.add(`${marketResearch.id}:${term}`))
     const storeId=activeStore.id,listingId=selectedListing.listingId
     let cancelled=false
@@ -4472,13 +4473,13 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             setTermsGlossFailure('')
             return
           }
-          message=result.error||'翻译服务暂时不可用，请稍后重试。'
+          message=result.error||EBAY_GLOSS_FAILURE_UNKNOWN
         }catch(reason){
           if(cancelled)return
-          message=describeTranslateError(reason,'翻译服务暂时不可用，请稍后重试。')
+          message=describeEbayGlossFailure(reason)
         }
         if(attempt<GLOSS_MAX_ATTEMPTS){await glossDelay(GLOSS_RETRY_DELAY_MS*attempt);continue}
-        setTermsGlossFailure(`市场词中文释义获取失败：${message}已自动重试 ${GLOSS_MAX_ATTEMPTS} 次仍未成功，请点击「重新获取释义」再试，或到「AI总部 → 大模型API Key」检查百炼 Key 与额度。`)
+        setTermsGlossFailure(`市场词中文释义获取失败：${message}已自动重试 ${GLOSS_MAX_ATTEMPTS} 次仍未成功，可点击「重新获取释义」再试。`)
       }
     }
     void requestTermsGloss()
@@ -5123,11 +5124,11 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     ebayImageSyncAttempted.current.add(key)
     void syncListingDetails(selectedListing)
   },[activeTab,optimizeMode,selectedListing?.id,selectedListing?.updatedAt])
-  const updateResearchQuery=(value:string)=>{if(!selectedListing||!activeStore)return;setResearchQuery(value);saveEbayResearchQueryPreference(activeStore.id,selectedListing.listingId,{query:value.replace(/\s+/g,' ').trim().slice(0,120),source:'MANUAL',locked:false})}
+  const updateResearchQuery=(value:string)=>{if(!selectedListing||!activeStore)return;setResearchQuery(value);saveEbayResearchQueryPreference(activeStore.id,selectedListing.listingId,{query:normalizeEbayMarketQuery(value),source:'MANUAL',locked:false})}
   const runMarketResearch=async()=>{
     if(!selectedListing||!activeStore)return
     if(!researchQuery.trim()){setEbayError('请输入能代表该商品的核心商品词');return}
-    const request={storeId:activeStore.id,listingId:selectedListing.listingId,query:researchQuery.trim(),periodDays:researchPeriod,allowOmkarFallback:omkarFallbackAllowed}
+    const request={storeId:activeStore.id,listingId:selectedListing.listingId,query:normalizeEbayMarketQuery(researchQuery),periodDays:researchPeriod,allowOmkarFallback:omkarFallbackAllowed}
     setBusy('market-research');setEbayError('');setMarketResearchNotice('');setEbayErrorAction(null);setEbayErrorActionFor('')
     try{
       const snapshot=await window.desktop.ebay.runMarketResearch(request)
@@ -5625,7 +5626,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         {optimizeMode==='title'&&<div className="ebay-title-workbench">
           {!selectedOriginalTitleVerified&&<div className="ebay-ai-placeholder">原标题尚未取得。请返回“店铺采集”从商品列表重新采集。</div>}
           <section className="ebay-market-research">
-            <div className="ebay-market-controls"><label>核心商品词<input value={researchQuery} onChange={event=>updateResearchQuery(event.target.value)} placeholder="例如 Jersey Display Frame"/></label><label>时间范围<select value={researchPeriod} onChange={event=>setResearchPeriod(Number(event.target.value) as 30|90|365)}><option value={30}>近30天</option><option value={90}>近90天</option><option value={365}>近365天</option></select></label><label className="ebay-market-channel"><input type="checkbox" checked={omkarFallbackAllowed} onChange={event=>setOmkarFallbackAllowed(event.target.checked)}/><span>研究页无结果时允许改用 Omkar API</span></label><div className="ebay-market-actions"><button className="primary" disabled={busy==='market-research'||!researchQuery.trim()} onClick={()=>void runMarketResearch()}>{busy==='market-research'?'正在读取已成交数据…':'检索已成交市场数据'}</button></div>{(()=>{if(!researchQuery.trim()||researchQueryGlossPending)return null;const gloss=ebayMarketTermDisplayGloss(researchQuery,researchQueryGloss||undefined,marketUnavailable);return gloss?<small className="ebay-market-term-translation ebay-market-query-translation">中文：{gloss}</small>:null})()}</div>
+            <div className="ebay-market-controls"><label>核心商品词<input value={researchQuery} maxLength={EBAY_MARKET_QUERY_MAX_LENGTH} onChange={event=>updateResearchQuery(event.target.value)} placeholder="例如 Jersey Display Frame"/></label><label>时间范围<select value={researchPeriod} onChange={event=>setResearchPeriod(Number(event.target.value) as 30|90|365)}><option value={30}>近30天</option><option value={90}>近90天</option><option value={365}>近365天</option></select></label><label className="ebay-market-channel"><input type="checkbox" checked={omkarFallbackAllowed} onChange={event=>setOmkarFallbackAllowed(event.target.checked)}/><span>研究页无结果时允许改用 Omkar API</span></label><div className="ebay-market-actions"><button className="primary" disabled={busy==='market-research'||!researchQuery.trim()} onClick={()=>void runMarketResearch()}>{busy==='market-research'?'正在读取已成交数据…':'检索已成交市场数据'}</button></div>{(()=>{if(!researchQuery.trim()||researchQueryGlossPending)return null;const gloss=ebayMarketTermDisplayGloss(researchQuery,researchQueryGloss||undefined,marketUnavailable);return gloss?<small className="ebay-market-term-translation ebay-market-query-translation">中文：{gloss}</small>:null})()}</div>
             {queryGlossFailure&&<div className="ebay-market-gloss-error"><span>{queryGlossFailure}</span><button type="button" onClick={retryQueryGloss}>重新获取释义</button></div>}
             {marketResearch?<>
               {!marketResearchCurrent&&<div className="ebay-market-stale">检索条件已变化，这份结果不能用于生成标题，请重新检索。</div>}

@@ -26,7 +26,20 @@ describe('市场词释义失败提示与重试（渲染层）', () => {
   it('释义请求异常不再被静默吞掉', () => {
     expect(app).not.toContain('translateMarketResearchGloss(storeId,listingId,[term]).then')
     expect(app).not.toContain('translateMarketResearchTerms(activeStore.id,selectedListing.listingId,pending).then')
-    expect(app).toContain('describeTranslateError(reason,')
+    expect(app).toContain('describeEbayGlossFailure(reason)')
+  })
+
+  it('核心商品词输入与请求都受长度上限约束，失败提示不会塞进超长原文', () => {
+    expect(app).toContain('maxLength={EBAY_MARKET_QUERY_MAX_LENGTH}')
+    expect(app).toContain('normalizeEbayMarketQuery(researchQuery)')
+    const template = app.slice(app.indexOf('setQueryGlossFailure(`核心商品词'), app.indexOf('setQueryGlossFailure(`核心商品词') + 300)
+    expect(template).toContain('${term}')
+    expect(template).not.toContain('${researchQuery}')
+  })
+
+  it('释义已补齐时清掉上一轮失败提示，不留过期横幅', () => {
+    expect(app).toContain("if(researchQueryGloss||isEbayMarketTermNumericSpec(researchQuery)||marketUnavailable.has(researchQueryKey)){setQueryGlossFailure('');return}")
+    expect(app).toContain("if(!pending.length){setTermsGlossFailure('');return}")
   })
 
   it('失败提示条复用市场检索区样式，全文可见不截断', () => {

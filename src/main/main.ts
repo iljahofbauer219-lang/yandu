@@ -67,6 +67,7 @@ import { applyEbayDownloadedMedia, ebayImageRuleRows, mergeEbaySavedMedia } from
 import { matchPalletCategory } from '../shared/palletCategoryMatch'
 import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '../shared/ebayMarketResearchParse'
 import { applyEbayMarketTermTranslations, isEbayMarketTermNumericSpec, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
+import { describeEbayGlossFailure } from '../shared/ebayGlossFailure'
 import { selectEbayMarketResearchBackfillTargets } from '../shared/ebayMarketResearchBackfill'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
@@ -1557,16 +1558,6 @@ function marketResearchLog(line: string) {
     fs.mkdirSync(dir, { recursive: true })
     fs.appendFileSync(path.join(dir, 'market-research.log'), `${new Date().toISOString()} ${line}\n`)
   } catch { /* 日志失败不影响主流程 */ }
-}
-
-/** 释义失败原因中文化：界面只显示完整中文，不暴露英文技术串 */
-function describeEbayGlossFailure(error:unknown):string{
-  const raw=error instanceof Error?error.message:String(error||'')
-  if(/BAILIAN_KEY_MISSING|未配置百炼 API Key/.test(raw))return '翻译服务尚未配置百炼 API Key：请到「AI总部 → 大模型API Key」保存后重试，保存后立即生效，无需重启应用。'
-  if(/额度不足|quota|billing|balance/i.test(raw))return '翻译服务额度不足：百炼账户余额或模型额度已用尽，请到「AI总部 → 大模型API Key」检查额度后重试。'
-  if(/限流|过于频繁|rate limit|too many requests|429/i.test(raw))return '翻译服务请求过于频繁：百炼正在限流，请稍后重试。'
-  if(/fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|网络|network/i.test(raw))return '翻译服务连接失败：本机未能连接百炼翻译接口，请检查网络连接后重试。'
-  return '翻译服务暂时不可用，请稍后重试。'
 }
 
 /** 市场词中文释义：走既有 qwen-mt-flash 通道，带商品语境避免孤立单词按通用义直译；回退英文一律丢弃，请求失败单独回报状态与中文原因 */
