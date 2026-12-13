@@ -454,9 +454,9 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
                 {/* 现网左栏没有小标题：类目值是一条下划线值链，下面一行面包屑（14px 灰）；中国态照现网「在“…”中」。值与路径是数据，照本地存的原样画。 */}
                 {platformCategory?.savedName?(<>
                   <span className="ebay-value-link">{platformCategory.savedName.split(' > ').pop()}</span>
-                  <span className="ebay-category-chinese">中文：{ebayCategoryChinese(platformCategory.savedName.split(' > ').pop()||'')}</span>
+                  {(()=>{const zh=ebayCategoryChinese(platformCategory.savedName.split(' > ').pop()||'');return zh?<span className="ebay-category-chinese">中文：{zh}</span>:null})()}
                   <span className="ebay-value-secondary"><Bi en={`in ${platformCategory.savedName}`} zh={`在“${platformCategory.savedName}”中`}/></span>
-                  <span className="ebay-category-chinese">中文路径：{ebayCategoryPathChinese(platformCategory.savedName)}</span>
+                  {(()=>{const zh=ebayCategoryPathChinese(platformCategory.savedName);return zh?<span className="ebay-category-chinese">中文路径：{zh}</span>:null})()}
                 </>):null}
                 <p className="ebay-band-local-note">平台类目选择（本地）</p>
                 {platformCategory?(<>
@@ -478,7 +478,7 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
               <div className="ebay-revise-category-row" data-ebay-col="right">
                 <h3><Bi en="Store category" zh="店铺类别"/></h3>
                 {product.categoryName?<span className="ebay-value-link">{product.categoryName}</span>:null}
-                {product.categoryName?<span className="ebay-category-chinese">中文：{ebayCategoryChinese(product.categoryName)}</span>:null}
+                {product.categoryName?(()=>{const zh=ebayCategoryChinese(product.categoryName);return zh?<span className="ebay-category-chinese">中文：{zh}</span>:null})():null}
                 <p className="ebay-band-local-note">店铺类目选择（本地）</p>
                 <select aria-label="本地产品类目" value={product.categoryId} onChange={event=>{const found=categories.find(item=>item.categoryId===event.target.value);if(found)onSetCategory(found.categoryId,found.name)}}>
                   <option value="">未分类</option>

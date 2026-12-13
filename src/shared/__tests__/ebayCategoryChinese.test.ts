@@ -8,10 +8,16 @@ describe('eBay 类目中文对照', () => {
     expect(ebayCategoryChinese('Trailer Hitches')).toBe('拖车挂钩')
   })
 
-  it('路径逐级对照，未知段标待核对不臆造', () => {
+  it('路径逐级对照，任一段无映射整条不显示', () => {
     expect(ebayCategoryPathChinese('eBay Motors > Parts & Accessories > Liftgates')).toBe('eBay 汽车摩托 > 零件与配件 > 升降尾门')
-    expect(ebayCategoryPathChinese('Unknown Branch > Liftgates')).toBe('中文待核对 > 升降尾门')
-    expect(ebayCategoryChinese('Unknown Category')).toBe('中文待核对')
+    expect(ebayCategoryPathChinese('Unknown Branch > Liftgates')).toBe('')
+    expect(ebayCategoryChinese('Unknown Category')).toBe('')
     expect(ebayCategoryChinese('')).toBe('')
+    expect(ebayCategoryPathChinese('')).toBe('')
+  })
+
+  it('不再产出「中文待核对」占位词', () => {
+    expect(ebayCategoryChinese('Running Boards')).not.toContain('待核对')
+    expect(ebayCategoryPathChinese('eBay Motors > Running Boards')).not.toContain('待核对')
   })
 })

@@ -18,14 +18,16 @@ const categoryChinese: Record<string, string> = {
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ')
 
-/** 类目英文名的中文对照；无可靠映射时如实标待核对，不臆造译名 */
+/** 类目英文名的中文对照；无可靠映射时返回空串，界面据此不显示中文行，不臆造译名也不留占位词 */
 export function ebayCategoryChinese(name: string): string {
   const key = normalize(name)
   if (!key) return ''
-  return categoryChinese[key] || '中文待核对'
+  return categoryChinese[key] || ''
 }
 
-/** 类目路径逐级中文对照，分隔符与英文路径保持一致 */
+/** 类目路径逐级中文对照；任一段无可靠映射时整条返回空串，界面不显示中文路径行（英文路径已原样显示） */
 export function ebayCategoryPathChinese(path: string): string {
-  return path.split('>').map(segment => ebayCategoryChinese(segment)).join(' > ')
+  const segments = path.split('>').map(segment => ebayCategoryChinese(segment))
+  if (segments.some(segment => !segment)) return ''
+  return segments.join(' > ')
 }
