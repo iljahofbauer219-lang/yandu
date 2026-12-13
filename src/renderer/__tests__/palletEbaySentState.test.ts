@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import ts from 'typescript'
 import { palletWarehouseIdFromListingId } from '../../shared/palletToEbayLocal'
+import { planPalletSendDraft } from '../../shared/palletSendDraftReturn'
 
 /**
  * 用户口径（2026-11-19 截图）：我的货盘「送eBay」按钮对已送商品变灰改文字「已送eBay」，
@@ -42,15 +43,16 @@ describe('抄送等待与并发', () => {
   const main = readFileSync('src/main/main.ts', 'utf8')
   const source = main.match(/async function sendMyPalletToEbay\([\s\S]*?\n\}/)![0]
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  function setup(existing = false) {
+  function setup(existing = false, drafts: Array<Record<string, unknown>> = []) {
     let resolveCategory!: (value: { categoryId: string; categoryName: string }) => void
     const classify = vi.fn(() => new Promise(resolve => { resolveCategory = resolve }))
     const saved = vi.fn(value => value)
+    const savedDraft = vi.fn(value => value)
     const product = { listingId: 'PALLET-p' }
-    const database = { getEbayStores: () => [{ id: 's' }], listMyPalletItems: () => [{ warehouseProductId: 'p' }], getEbayLocalProducts: () => existing ? [product] : [], candidateDescription: () => '描述', getEbayCategoryWorkspace: () => ({ categories: [] }), saveEbayLocalProductSnapshot: saved }
+    const database = { getEbayStores: () => [{ id: 's' }], listMyPalletItems: () => [{ warehouseProductId: 'p' }], getEbayLocalProducts: () => existing ? [product] : [], getEbayOptimizationDrafts: () => drafts, saveEbayOptimizationDraft: savedDraft, candidateDescription: () => '描述', getEbayCategoryWorkspace: () => ({ categories: [] }), saveEbayLocalProductSnapshot: saved }
     const fetch = vi.fn(async () => { throw new Error('图片不可用') })
-    const send = new Function('database', 'classifyAgainstStoreTree', 'palletItemToEbayLocalInput', 'completeEbayLocalSnapshot', 'app', 'path', 'safeLocalSegment', 'fs', 'crypto', 'fetch', `${compiled}; return sendMyPalletToEbay`)(database, classify, () => ({ listing: { ...product, imageUrl: 'https://example.test/image.jpg' }, details: {} }), (value: unknown) => value, { getPath: () => '/tmp' }, path, (s: string) => s, { mkdirSync: vi.fn() }, { randomUUID: () => 'media-id' }, fetch)
-    return { send, classify, fetch, saved, product, resolve: () => resolveCategory({ categoryId: 'cat', categoryName: '类目' }) }
+    const send = new Function('database', 'classifyAgainstStoreTree', 'palletItemToEbayLocalInput', 'completeEbayLocalSnapshot', 'app', 'path', 'safeLocalSegment', 'fs', 'crypto', 'fetch', 'planPalletSendDraft', `${compiled}; return sendMyPalletToEbay`)(database, classify, () => ({ listing: { ...product, imageUrl: 'https://example.test/image.jpg' }, details: {} }), (value: unknown) => value, { getPath: () => '/tmp' }, path, (s: string) => s, { mkdirSync: vi.fn() }, { randomUUID: () => 'media-id' }, fetch, planPalletSendDraft)
+    return { send, classify, fetch, saved, savedDraft, product, resolve: () => resolveCategory({ categoryId: 'cat', categoryName: '类目' }) }
   }
   it('已有产品不再等待分类或下载且不重复保存', async () => {
     const h = setup(true)
@@ -75,6 +77,28 @@ describe('抄送等待与并发', () => {
     expect(result.details.descriptionText).toBe('描述')
     expect(result.media[0].downloadStatus).toBe('FAILED')
     expect(h.saved).toHaveBeenCalledTimes(1)
+  })
+  it('未打回优品草稿且未进 eBay 后台：标记草稿已打回后落本地产品', async () => {
+    const h = setup(false, [{ id: 'd1', listingId: 'PALLET-p', returnedAt: null }])
+    const task = h.send('s', 'p')
+    await Promise.resolve()
+    h.resolve()
+    await task
+    expect(h.savedDraft).toHaveBeenCalledTimes(1)
+    expect(Boolean(h.savedDraft.mock.calls[0][0].returnedAt)).toBe(true)
+    expect(h.saved).toHaveBeenCalledTimes(1)
+  })
+  it('既有本地行＋未打回草稿（两处都不列）：标记草稿已打回并原样返回既有行', async () => {
+    const h = setup(true, [{ id: 'd1', listingId: 'PALLET-p', returnedAt: null }])
+    expect(await h.send('s', 'p')).toBe(h.product)
+    expect(h.savedDraft).toHaveBeenCalledTimes(1)
+    expect(h.saved).not.toHaveBeenCalled()
+  })
+  it('草稿已存入 eBay 后台：不建本地行并给全文中文原因', async () => {
+    const h = setup(false, [{ id: 'd1', listingId: 'PALLET-p', returnedAt: null, draftSavedAt: '2026-12-01T00:00:00.000Z' }])
+    await expect(h.send('s', 'p')).rejects.toThrow('该产品已在优品仓库并已存入 eBay 草稿')
+    expect(h.saved).not.toHaveBeenCalled()
+    expect(h.savedDraft).not.toHaveBeenCalled()
   })
   it('点击立即进入发送态，防重复并在失败后释放', async () => {
     const body = page.match(/const sendToEbay = async \(warehouseProductId: string\) => \{([\s\S]*?)\n  \}/)![1]

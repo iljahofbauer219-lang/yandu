@@ -44,6 +44,7 @@ import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFligh
 import { buildEbayDraftContinueUrl, type EbayPublishRef } from '../shared/ebayListingTarget'
 import { adapterForCode } from '../shared/collectorAdapters'
 import { planStaleDraftHeal } from '../shared/staleDraftHeal'
+import { planPalletSendDraft } from '../shared/palletSendDraftReturn'
 import type { EbayItemSpecificSlot } from '../shared/ebayItemSpecificsModel'
 import { PUBLIC_IP_PROBE_TIMEOUT_MS, PUBLIC_IP_PROBE_URL, PUBLIC_IP_TRANSPORTS, parsePublicIpBody, type PublicIpInfo } from '../shared/publicIpProbe'
 import { UPDATE_POLL_INTERVAL_MS, UPDATE_RETRY_DELAY_MS } from '../shared/appUpdatePolicy'
@@ -987,6 +988,17 @@ async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductI
   const capturedAt = new Date().toISOString()
   const { listing, details } = palletItemToEbayLocalInput(item, store.id, marketplaceId, capturedAt)
   const existing = database.getEbayLocalProducts(store.id).find(row => row.listingId === listing.listingId)
+  // 本地行与未打回优品草稿并存会让产品在本地产品与优品仓库两处都不列（两条阶段互斥过滤同时生效）；
+  // 草稿与既有行都没进过 eBay 后台时把草稿标记已打回，让产品落回本地产品；已进 eBay 后台的一律不拉回本地。
+  const draft = database.getEbayOptimizationDrafts(store.id).find(row => row.listingId === listing.listingId && !row.returnedAt)
+  const draftAction = planPalletSendDraft({
+    hasUnreturnedDraft: Boolean(draft),
+    draftEnteredEbay: Boolean(draft?.publishRef || draft?.draftSavedAt),
+    localRowExists: Boolean(existing),
+    localEnteredEbay: Boolean(existing?.publishRef || existing?.draftSavedAt)
+  })
+  if (draftAction === 'block') throw new Error('该产品已在优品仓库并已存入 eBay 草稿，未重复送入本地产品；如需重新送入，请先在优品仓库点击「打回本地」')
+  if (draftAction === 'mark-returned' && draft) database.saveEbayOptimizationDraft({ ...draft, returnedAt: capturedAt })
   if (existing) return existing
   const description = database.candidateDescription(item.sourceUrl)
   if (description) details.descriptionText = description
