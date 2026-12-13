@@ -124,6 +124,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const [delistedItems, setDelistedItems] = useState<DelistedPalletItem[]>([])
   const [coreTermsByWp, setCoreTermsByWp] = useState<Record<string, { zh: string; en: string }>>({})
   const [notice, setNotice] = useState('')
+  const [okNotice, setOkNotice] = useState('')
   const [noticeRetry, setNoticeRetry] = useState<(() => void) | null>(null)
   const [inboundItems, setInboundItems] = useState<InboundProcessingItem[]>([])
   const [inboundFilter, setInboundFilter] = useState<InboundFilter>('PENDING')
@@ -279,7 +280,12 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const removeFromMyPallet = (warehouseProductIds: string[]) => {
     if (!warehouseProductIds.length) return
     void window.desktop.myPallet.remove(warehouseProductIds)
-      .then(syncMyPallet)
+      .then(list => {
+        syncMyPallet(list)
+        setNotice('')
+        setNoticeRetry(null)
+        setOkNotice(`已打回货盘仓库待选：${warehouseProductIds.length} 个产品已移出我的货盘，可在货盘仓库·全部产品重新加入`)
+      })
       .catch(reason => failNotice(reason, '移出我的货盘'))
   }
 
@@ -713,6 +719,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         {!isSecondaryMine && toolbarSummary}
         {inboundOk ? <div className="erp-banner erp-banner-ok">{inboundOk}</div> : null}
         {inboundNotice ? <div className="erp-banner erp-banner-error">{inboundNotice}</div> : null}
+        {okNotice ? <div className="erp-banner erp-banner-ok"><span>{okNotice}</span></div> : null}
         {notice ? <div className="erp-banner erp-banner-error"><span>{notice}</span>{noticeRetry ? <button type="button" onClick={() => noticeRetry()}>重试</button> : null}</div> : null}
         {hubTab === '入库处理' ? (
           caps !== null && !caps.canEdit ? (
