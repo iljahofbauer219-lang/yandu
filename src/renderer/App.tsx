@@ -1346,7 +1346,7 @@ export function App() {
   const [ebaySentPalletIds,setEbaySentPalletIds]=useState<ReadonlySet<string>>(()=>new Set())
   // 已送判定：跨店铺读本地产品+优品草稿的同源 listingId（PALLET-<货盘编号>）；线上产品无同源字段不纳入。
   // 仅在货盘页可见时轮询刷新；读取失败保留上次标记，避免把已送误判为未送。
-  useEffect(()=>{if(page!=='ai-hub-my-pallet')return;let alive=true;const load=async()=>{try{const stores=await window.desktop.ebay.stores();const lists=await Promise.all(stores.flatMap(store=>[window.desktop.ebay.localProducts(store.id),window.desktop.ebay.optimizationDrafts(store.id)]));if(!alive)return;const ids=new Set<string>();for(const list of lists)for(const entry of list){const pid=palletWarehouseIdFromListingId(entry.listingId);if(pid)ids.add(pid)}setEbaySentPalletIds(ids)}catch{/* 保留上次标记 */}};void load();const timer=window.setInterval(()=>void load(),30000);return()=>{alive=false;window.clearInterval(timer)}},[page])
+  useEffect(()=>{if(page!=='ai-hub-my-pallet'&&page!=='ai-hub-warehouse')return;let alive=true;const load=async()=>{try{const stores=await window.desktop.ebay.stores();const localLists=await Promise.all(stores.map(store=>window.desktop.ebay.localProducts(store.id)));const draftLists=await Promise.all(stores.map(store=>window.desktop.ebay.optimizationDrafts(store.id)));if(!alive)return;const ids=new Set<string>();for(const list of localLists)for(const entry of list){const pid=palletWarehouseIdFromListingId(entry.listingId);if(pid)ids.add(pid)}for(const list of draftLists)for(const entry of list){if(!entry.publishRef&&!entry.draftSavedAt)continue;const pid=palletWarehouseIdFromListingId(entry.listingId);if(pid)ids.add(pid)}setEbaySentPalletIds(ids)}catch{/* 保留上次标记 */}};void load();const timer=window.setInterval(()=>void load(),30000);return()=>{alive=false;window.clearInterval(timer)}},[page])
   // 全局侧面板收起/展开：AI采集工作台左栏（标题栏开关经注册表作用于当前页主面板）
   const collectPanel = usePanelCollapse('collect-workbench', { active: page === 'tasks' })
   const candidatesPanel = usePanelCollapse('candidates-panel', { active: page === 'ozon' })
@@ -4669,7 +4669,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [publishDraftCheckVersion,setPublishDraftCheckVersion]=useState(0)
   const publishDraftInputKey=JSON.stringify([localProducts.map(product=>[product.id,product.title,product.publishRef]),optimizationDrafts.map(draft=>[draft.id,draft.listing.listingId,draft.returnedAt])])
   useEffect(()=>{
-    if(!active||!activeStore||(activeTab!=='publish'&&activeTab!=='premium'))return
+    if(!active||!activeStore||(activeTab!=='publish'&&activeTab!=='premium'&&activeTab!=='local'))return
     const storeId=activeStore.id
     let cancelled=false
     let running=false
@@ -4680,6 +4680,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
       try{
         const rows=await window.desktop.ebay.verifyPublishDrafts(storeId)
         if(!cancelled)setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'ready',rows,error:''})
+        void window.desktop.ebay.localProducts(storeId).then(setLocalProducts).catch(()=>undefined)
+        void window.desktop.ebay.optimizationDrafts(storeId).then(setOptimizationDrafts).catch(()=>undefined)
       }catch(reason){
         if(!cancelled)setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'failed',rows:[],error:readableError(reason,'无法核实 eBay 后台草稿，本地内容已保留，未推进线上发布')})
       }finally{running=false}

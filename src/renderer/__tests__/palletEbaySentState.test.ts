@@ -20,9 +20,10 @@ describe('货盘送eBay已送态 · 判定源与接线', () => {
     expect(palletWarehouseIdFromListingId('1234567890')).toBe('')
   })
   it('App 跨店铺读本地产品+优品草稿同源 listingId，仅货盘页可见时刷新', () => {
-    expect(app).toContain("if(page!=='ai-hub-my-pallet')return")
+    expect(app).toContain("if(page!=='ai-hub-my-pallet'&&page!=='ai-hub-warehouse')return")
     expect(app).toContain('window.desktop.ebay.stores()')
-    expect(app).toContain('window.desktop.ebay.localProducts(store.id),window.desktop.ebay.optimizationDrafts(store.id)')
+    expect(app).toContain('window.desktop.ebay.localProducts(store.id)));const draftLists=await Promise.all(stores.map(store=>window.desktop.ebay.optimizationDrafts(store.id)))')
+    expect(app).toContain('if(!entry.publishRef&&!entry.draftSavedAt)continue')
     expect(app).toContain('palletWarehouseIdFromListingId(entry.listingId)')
   })
   it('送入成功按返回产品同源 id 即时登记已送集合', () => {

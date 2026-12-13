@@ -43,6 +43,7 @@ import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
 import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
 import { buildEbayDraftContinueUrl, type EbayPublishRef } from '../shared/ebayListingTarget'
 import { adapterForCode } from '../shared/collectorAdapters'
+import { planStaleDraftHeal } from '../shared/staleDraftHeal'
 import type { EbayItemSpecificSlot } from '../shared/ebayItemSpecificsModel'
 import { PUBLIC_IP_PROBE_TIMEOUT_MS, PUBLIC_IP_PROBE_URL, PUBLIC_IP_TRANSPORTS, parsePublicIpBody, type PublicIpInfo } from '../shared/publicIpProbe'
 import { UPDATE_POLL_INTERVAL_MS, UPDATE_RETRY_DELAY_MS } from '../shared/appUpdatePolicy'
@@ -4065,6 +4066,20 @@ async function verifyStorePublishDrafts(storeId:string){
   const read=await publishDraftVerificationFlight.run(storeId,()=>workspace!.readEbayDraftRowsBackground(`ebay:${storeId}`))
   const products=database.getEbayLocalProducts(storeId)
   const drafts=database.getEbayOptimizationDrafts(storeId)
+  // eBay 后台草稿被人工删除且未上架：先把本地内容写回优品草稿（图用 remoteUrl），再删本地行回优品仓库；
+  // 读取失败（pageOk=false）绝不 heal，避免误删仍在后台的草稿对应本地行
+  const healPlan=planStaleDraftHeal({readOk:read.pageOk,draftRows:read.rows,listings:database.getEbayListings(storeId),localProducts:products,drafts})
+  if(healPlan.staleLocalIds.length)console.info('[stale-draft-heal]',JSON.stringify({pageOk:read.pageOk,rows:read.rows.length,stale:healPlan.staleLocalIds}))
+  for(const localId of healPlan.staleLocalIds){
+    const product=products.find(entry=>entry.id===localId)
+    if(!product)continue
+    const draft=drafts.find(entry=>entry.listingId===product.listingId&&!entry.returnedAt)
+    if(draft){
+      const remoteUrls=(product.snapshot?.media||[]).map(media=>media.remoteUrl).filter(Boolean)
+      database.saveEbayOptimizationDraft({...draft,listing:product.snapshot?.sourceListing||draft.listing,imageUrls:remoteUrls.length?remoteUrls:draft.imageUrls,imageUrl:remoteUrls[0]||draft.imageUrl,publishRef:null,draftSavedAt:null})
+    }
+    removeEbayLocalProduct(localId)
+  }
   const verified=await verifyEbayPublishDrafts(products,async()=>read)
   return verified.filter(row=>{
     const product=products.find(item=>item.id===row.localProductId)!
