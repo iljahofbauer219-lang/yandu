@@ -534,6 +534,7 @@ export interface EbayTitleOptimizationRequest {
   verifiedDescription?:string
   marketResearch?:EbayMarketResearchSnapshot
   marketResearchHistory?:EbayMarketResearchSnapshot[]
+  mode?:'MARKET'|'ORIGINAL_FACTS'
 }
 
 export interface EbayTitleOptimizationResult {
@@ -546,6 +547,8 @@ export interface EbayTitleOptimizationResult {
   itemSpecifics:EbayOptimizationSpecific[]
   description:string
   marketDecision?:EbayMarketDecisionReport
+  factsKey?:string
+  facts?:{description:string;specifics:Array<{name:string;value:string}>}
 }
 
 export interface EbayContentOptimizationRequest {
@@ -780,7 +783,7 @@ export interface EbayOptimizationExportResult {
 }
 
 export interface EbayTitleVariant {
-  id:'SEARCH'|'PARAMETER'|'BENEFIT'|'SCENARIO'|'INTENT'|'BALANCED'|'READABLE'
+  id:'SEARCH'|'PARAMETER'|'BENEFIT'|'SCENARIO'|'INTENT'|'BALANCED'|'READABLE'|'ORIGINAL_TRIM'|'FIT_SEARCH'
   name:string
   title:string
   keywords:string[]
@@ -808,6 +811,8 @@ export interface EbayTitleDecision {
   selectedVariantId:EbayTitleVariant['id']
   variants:EbayTitleVariant[]
   verifiedFacts?:string[]
+  source?:'MARKET'|'ORIGINAL_FACTS'
+  factsKey?:string
   audit:EbayTitleAudit
   status:'CONFIRMED'
   confirmedAt:string

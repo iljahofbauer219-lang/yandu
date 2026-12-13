@@ -455,7 +455,7 @@ declare global {
         marketResearchBackfillReport():Promise<{at:string;items:Array<{listingId:string;title:string;status:'FILLED'|'SKIPPED'|'FAILED';message?:string}>}|null>
         translateMarketResearchGloss(storeId:string,listingId:string,terms:string[]):Promise<{translations:Record<string,string>;failed?:boolean;error?:string;unavailable?:string[]}>
         titleDecision(storeId:string,listingId:string):Promise<EbayTitleDecision|undefined>
-        confirmTitleDecision(input:EbayTitleDecisionInput):Promise<EbayTitleDecision>
+        confirmTitleDecision(input:EbayTitleDecisionInput,accessToken?:string):Promise<EbayTitleDecision>
         sync(storeId:string):Promise<EbaySyncResult>
         categoryWorkspace(storeId:string):Promise<EbayCategoryWorkspace>
         syncCategories(storeId:string):Promise<EbayCategoryWorkspace>
@@ -466,6 +466,7 @@ declare global {
         syncDirectoryProducts(request:EbayDirectoryProductSyncRequest):Promise<EbayDirectoryProductSyncResult>
         confirmCollection(storeId:string):Promise<EbayCollectionImportResult>
         optimizeTitle(request:EbayTitleOptimizationRequest):Promise<EbayTitleOptimizationResult>
+        optimizeTitleFromFacts(request:EbayTitleOptimizationRequest,accessToken?:string):Promise<EbayTitleOptimizationResult>
         optimizeContent(request:EbayContentOptimizationRequest,accessToken?:string):Promise<EbayContentOptimizationResult>
         contentOptimization(storeId:string,listingId:string):Promise<EbayContentOptimizationRecord|undefined>
         saveContentOptimization(input:EbayContentOptimizationRecordInput):Promise<EbayContentOptimizationRecord>

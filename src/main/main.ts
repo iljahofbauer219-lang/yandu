@@ -70,6 +70,7 @@ import { matchPalletCategory } from '../shared/palletCategoryMatch'
 import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '../shared/ebayMarketResearchParse'
 import { applyEbayMarketTermTranslations, isEbayMarketTermNumericSpec, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
 import { describeEbayGlossFailure } from '../shared/ebayGlossFailure'
+import { ebayTitleFactsKey } from '../shared/ebayTitleFacts'
 import { selectEbayMarketResearchBackfillTargets } from '../shared/ebayMarketResearchBackfill'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
@@ -4188,10 +4189,11 @@ ipcMain.handle('ebay:market-research:gloss', async (_event, storeId:string, list
 })
 ipcMain.handle('ebay:market-research:backfill-report', () => ebayMarketBackfillReport)
 ipcMain.handle('ebay:title-decision:get', (_event, storeId:string, listingId:string) => database?.getEbayTitleDecision(storeId,listingId))
-ipcMain.handle('ebay:title-decision:confirm', (_event, input:EbayTitleDecisionInput) => {
+ipcMain.handle('ebay:title-decision:confirm', async (_event, input:EbayTitleDecisionInput, accessToken?:string) => {
   if(!database)throw new Error('数据库尚未初始化')
+  const factsOnly=input.source==='ORIGINAL_FACTS'
   const snapshot=database.getEbayMarketResearch(input.storeId,input.listingId)
-  if(!snapshot||snapshot.id!==input.researchSnapshotId)throw new Error('市场证据已变化，请重新生成并审核标题')
+  if(!factsOnly&&(!snapshot||snapshot.id!==input.researchSnapshotId))throw new Error('市场证据已变化，请重新生成并审核标题')
   const onlineListing=database.getEbayListings(input.storeId).find(item=>item.listingId===input.listingId)
   const localProduct=database.getEbayLocalProducts(input.storeId).find(item=>item.listingId===input.listingId)
   const listing=onlineListing??localProduct?.snapshot.sourceListing
@@ -4200,10 +4202,15 @@ ipcMain.handle('ebay:title-decision:confirm', (_event, input:EbayTitleDecisionIn
   if(!variant)throw new Error('所选标题不属于本次生成方案')
   const originalTitle=(listing.originalTitle?.trim()&&(listing.originalTitleVerified||localProduct))?listing.originalTitle.trim():listing.title.trim()
   if(originalTitle!==input.originalTitle.trim())throw new Error('eBay 原标题已变化，请重新生成标题方案')
-  const confirmedTerms=confirmedEbayMarketTerms(snapshot)
+  if(factsOnly){
+    const fallback={description:localProduct?.snapshot.details.descriptionText||'',specifics:(localProduct?.snapshot.details.itemSpecifics||[]).map(item=>({name:item.name,value:item.value}))}
+    const facts=await resolveEbayTitleFacts(input.listingId,typeof accessToken==='string'?accessToken:'',fallback)
+    if(!input.factsKey||input.factsKey!==ebayTitleFactsKey(originalTitle,facts.description,facts.specifics))throw new Error('下载页内容已变化，请重新生成并审核标题')
+  }
+  const confirmedTerms=factsOnly?[]:confirmedEbayMarketTerms(snapshot!)
   const audit=auditEbayTitle(input.selectedTitle,originalTitle,confirmedTerms,input.verifiedFacts||[])
   if(!audit.passed)throw new Error('所选标题未通过字符、重复词、商品事实或市场词检查')
-  return database.saveEbayTitleDecision({...input,originalTitle},audit)
+  return database.saveEbayTitleDecision({...input,originalTitle,researchSnapshotId:factsOnly?'':input.researchSnapshotId},audit)
 })
 ipcMain.handle('ebay:categories:get', (_event, storeId:string) => database?.getEbayCategoryWorkspace(storeId) ?? {categories:[]})
 ipcMain.handle('ebay:categories:sync', (_event, storeId:string) => syncEbayStoreCategories(storeId))
@@ -4308,6 +4315,27 @@ ipcMain.handle('ebay:report:import', async (_event, storeId:string) => {
   return {storeId,fileName:path.basename(filePath),...result,failed:parsed.failed,errors:parsed.errors}
 })
 ipcMain.handle('ebay:optimize:title', (_event, request:EbayTitleOptimizationRequest) => ebayOptimizationService.optimizeTitle(request))
+
+// 原标优化事实源：优先重读中央服务器最新下载页（与描述优化同源），不可达回落调用方给的本地快照事实
+async function resolveEbayTitleFacts(listingId:string,accessToken:string,fallback:{description:string;specifics:Array<{name:string;value:string}>}):Promise<{description:string;specifics:Array<{name:string;value:string}>}>{
+  const palletProductId=listingId.startsWith('PALLET-')?listingId.slice('PALLET-'.length):''
+  const record=palletProductId&&database?database.getSupplyDownload(palletProductId):undefined
+  if(record&&record.status==='DOWNLOADED'&&record.pageUrl){
+    const bundle=await fetchProductPageFacts(record.pageUrl,palletProductId,accessToken,true)
+    if(bundle){
+      const description=cleanPageDescriptionText([bundle.descriptionText,...bundle.features].filter(Boolean).join('\n'))
+      const specifics=bundle.specs.map(item=>({name:item.key,value:item.value}))
+      if(description||specifics.length)return {description:description||fallback.description,specifics:specifics.length?specifics:fallback.specifics}
+    }
+  }
+  return fallback
+}
+
+ipcMain.handle('ebay:optimize:title-from-facts', async (_event, request:EbayTitleOptimizationRequest, accessToken?:string) => {
+  const fallback={description:request.verifiedDescription||'',specifics:(request.itemSpecifics||[]).map(item=>({name:item.name,value:item.value}))}
+  const facts=await resolveEbayTitleFacts(request.listingId,typeof accessToken==='string'?accessToken:'',fallback)
+  return ebayOptimizationService.optimizeTitleFromFacts({...request,mode:'ORIGINAL_FACTS',verifiedDescription:facts.description,itemSpecifics:facts.specifics})
+})
 interface ProductPageFactBundle { descriptionText:string; specs:Array<{key:string;value:string}>; features:string[]; imageAssets:string[]; videoAssets?:string[] }
 const productPageFactsCache=new Map<string,ProductPageFactBundle>()
 

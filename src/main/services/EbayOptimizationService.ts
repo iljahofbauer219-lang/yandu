@@ -1,4 +1,5 @@
-import type { EbayContentBenefit, EbayContentFactKind, EbayContentOptimizationRequest, EbayContentOptimizationResult, EbayContentScenario, EbayContentSection, EbayContentSourceFact, EbayTitleOptimizationRequest, EbayTitleOptimizationResult } from '../../shared/contracts'
+import type { EbayContentBenefit, EbayContentFactKind, EbayContentOptimizationRequest, EbayContentOptimizationResult, EbayContentScenario, EbayContentSection, EbayContentSourceFact, EbayTitleOptimizationRequest, EbayTitleOptimizationResult, EbayTitleVariant } from '../../shared/contracts'
+import { ebayTitleFactsKey } from '../../shared/ebayTitleFacts'
 import { buildEbayMarketDecisionReport } from '../../shared/ebayMarketDecision'
 import { parseCategoryClassifyReply } from '../../shared/palletCategoryMatch'
 import { containsCjk, englishSpecificLabel, normalizeEnglishDescription } from '../../shared/ebaySpecificsEnglish'
@@ -58,6 +59,10 @@ const titleStrategies=[
   {id:'INTENT',name:'购买意图型'},
   {id:'BALANCED',name:'综合推荐型'}
 ] as const
+const factsTitleStrategies=[
+  {id:'ORIGINAL_TRIM',name:'原标精简型'},
+  {id:'FIT_SEARCH',name:'搜索适配型'}
+] as const
 type GeneratedTitleStrategyId=typeof titleStrategies[number]['id']
 
 function truncateTitle(value:string,maxLength=80):string {
@@ -90,12 +95,14 @@ function hasAwkwardTitlePhrase(value:string):boolean {
   return titleAwkwardPatterns.some(pattern=>{pattern.lastIndex=0;return pattern.test(value)})
 }
 
-function verifiedTokenSet(request:EbayTitleOptimizationRequest,research:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):Set<string> {
-  const evidence=[request.title,request.verifiedDescription||'',...research.keywords.filter(item=>item.factStatus==='CONFIRMED').map(item=>item.term),...research.combinations.filter(item=>item.factStatus==='CONFIRMED').map(item=>item.term)].join(' ')
+function verifiedTokenSet(request:EbayTitleOptimizationRequest,research?:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):Set<string> {
+  const marketTerms=research?[...research.keywords.filter(item=>item.factStatus==='CONFIRMED').map(item=>item.term),...research.combinations.filter(item=>item.factStatus==='CONFIRMED').map(item=>item.term)]:[]
+  const factsTerms=research?[]:(request.itemSpecifics||[]).flatMap(item=>[item.name,item.value])
+  const evidence=[request.title,request.verifiedDescription||'',...marketTerms,...factsTerms].join(' ')
   return new Set((evidence.match(/[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*/g)||[]).map(normalizeToken).filter(Boolean))
 }
 
-function keepVerifiedTitleWords(title:string,request:EbayTitleOptimizationRequest,research:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string {
+function keepVerifiedTitleWords(title:string,request:EbayTitleOptimizationRequest,research?:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string {
   const allowed=verifiedTokenSet(request,research)
   const seen=new Set<string>()
   const words=title.split(/\s+/).filter(word=>{const token=normalizeToken(word);if(!token||titleConnectors.has(token))return true;if(!allowed.has(token)||seen.has(token))return false;seen.add(token);return true})
@@ -105,16 +112,16 @@ function keepVerifiedTitleWords(title:string,request:EbayTitleOptimizationReques
   return verified.length>=20?verified:truncateTitle(request.title)
 }
 
-function keepVerifiedKeywords(value:unknown,request:EbayTitleOptimizationRequest,research:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string[] {
+function keepVerifiedKeywords(value:unknown,request:EbayTitleOptimizationRequest,research?:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string[] {
   const allowed=verifiedTokenSet(request,research)
   return (Array.isArray(value)?value.map(String):[]).map(item=>item.trim()).filter(item=>item&&(item.match(/[A-Za-z0-9]+/g)||[]).every(token=>allowed.has(normalizeToken(token)))).slice(0,8)
 }
 
-function verifiedExpansionPhrases(request:EbayTitleOptimizationRequest,research:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string[] {
+function verifiedExpansionPhrases(request:EbayTitleOptimizationRequest,research?:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string[] {
   const allowed=verifiedTokenSet(request,research)
   const sources=[
-    ...research.combinations.filter(item=>item.factStatus==='CONFIRMED').sort((a,b)=>b.count-a.count).map(item=>({value:item.term,minSize:1})),
-    ...research.keywords.filter(item=>item.factStatus==='CONFIRMED').sort((a,b)=>b.count-a.count).map(item=>({value:item.term,minSize:1})),
+    ...(research?research.combinations.filter(item=>item.factStatus==='CONFIRMED').sort((a,b)=>b.count-a.count).map(item=>({value:item.term,minSize:1})):[]),
+    ...(research?research.keywords.filter(item=>item.factStatus==='CONFIRMED').sort((a,b)=>b.count-a.count).map(item=>({value:item.term,minSize:1})):[]),
     {value:request.title,minSize:2},
     {value:request.verifiedDescription||'',minSize:2}
   ]
@@ -150,7 +157,7 @@ function verifiedExpansionPhrases(request:EbayTitleOptimizationRequest,research:
   return phrases
 }
 
-function enforcePreferredTitleLength(title:string,request:EbayTitleOptimizationRequest,research:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string {
+function enforcePreferredTitleLength(title:string,request:EbayTitleOptimizationRequest,research?:NonNullable<EbayTitleOptimizationRequest['marketResearch']>):string {
   let result=sanitizeTitleText(keepVerifiedTitleWords(title,request,research))
   if(result.length>=62)return truncateTitle(result)
   const used=new Set((result.match(/[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*/g)||[]).map(normalizeToken))
@@ -185,6 +192,12 @@ function buildRationale(id:GeneratedTitleStrategyId,research:NonNullable<EbayTit
   if(id==='SCENARIO')return `仅使用原商品已明确的适用对象或场景，并结合市场词：${evidence}${trendEvidence}`
   if(id==='INTENT')return `按买家搜索表达组织已核实事实，并结合市场词：${evidence}${trendEvidence}`
   return `在可读性与搜索覆盖间平衡，依据已确认市场词：${evidence}${trendEvidence}`
+}
+
+function buildFactsRationale(id:EbayTitleVariant['id'],request:EbayTitleOptimizationRequest):string {
+  const specCount=(request.itemSpecifics||[]).filter(item=>item.name.trim()&&item.value.trim()).length
+  if(id==='ORIGINAL_TRIM')return '仅基于原标题保留最重要事实并压缩到80字符内，未引入原标题以外内容'
+  return `按搜索原则组织：产品核心词＋应用车型＋产品型号；事实来自原标题与下载页（已核实属性${specCount}条）`
 }
 
 function plainDescription(value:string) {
@@ -324,10 +337,21 @@ export class EbayOptimizationService {
       {role:'system',content:`你是 eBay 美国站商品标题专家。严格保留已知事实，不虚构品牌、材质、颜色、尺寸、功能、认证、兼容性、包装数量、促销、排名或商品状态。标题中的每个商品含义词必须来自 productFacts 或 confirmedKeywords、confirmedCombinations；市场样本只用于判断词频，不能把竞品属性搬到本商品。未提供的待核对词和已排除词一律不得使用。每个实义词只出现一次，标题不得以 for、with、and、of、to 等连接词结尾。每个标题硬性不超过80个字符，优先写到62至80字符；如果已核实事实不足，宁可短一些也不得填充虚构内容。每个方案应尽量同时包含核心商品词、已确认市场词，以及原商品已核实的卖点或重要购买参数。生成6个自然英文标题：SEARCH=搜索覆盖型，PARAMETER=核心参数型，BENEFIT=产品卖点型，SCENARIO=使用场景型，INTENT=购买意图型，BALANCED=综合推荐型。SCENARIO 只能使用原商品已明确的适用场景或对象；INTENT 不得擅自使用 Sale、Discount、Best、Top 等促销或排名词。六个标题必须有明确侧重点，不能只是完全相同标题的轻微换序。rationale 必须使用简短中文，引用标题分析样本数、关键词出现次数或覆盖率，不得出现 confirmedKeywords 等内部字段名，不得声称未提供的销量、转化率或排名。Item specifics 只保留输入已有属性。Condition 不放入 Item specifics。描述只写已知事实。只输出JSON：{"variants":[{"id":"SEARCH","name":"搜索覆盖型","title":"...","keywords":["..."],"rationale":"..."},{"id":"PARAMETER","name":"核心参数型","title":"...","keywords":["..."],"rationale":"..."},{"id":"BENEFIT","name":"产品卖点型","title":"...","keywords":["..."],"rationale":"..."},{"id":"SCENARIO","name":"使用场景型","title":"...","keywords":["..."],"rationale":"..."},{"id":"INTENT","name":"购买意图型","title":"...","keywords":["..."],"rationale":"..."},{"id":"BALANCED","name":"综合推荐型","title":"...","keywords":["..."],"rationale":"..."}],"itemSpecifics":[],"description":"..."}`},
       {role:'user',content:JSON.stringify({productFacts:{title:request.title,category:request.categoryName,marketplace:request.marketplaceId,sku:request.sku,itemSpecifics:request.itemSpecifics||[],condition:request.condition||'',description:request.verifiedDescription?.slice(0,12_000)||''},marketEvidence:researchEvidence})}
     ]
+    const {variants,parsedSpecifics,parsedDescription}=await this.generateTitleVariants(request,research,titleStrategies,messages,id=>buildRationale(id as GeneratedTitleStrategyId,research,marketDecision.previousSnapshotId?'；已纳入同条件历史趋势':'；暂无同条件历史趋势'))
+    const balanced=variants.find(item=>item.id==='BALANCED')||variants[0]
+    const optimizedTitle=balanced?.title||''
+    if(!optimizedTitle)throw new Error('AI 未生成有效标题')
+    const extracted=parsedSpecifics.slice(0,12).map(item=>({name:String(item.name||''),value:String(item.value||''),priority:item.priority==='RECOMMENDED'?'RECOMMENDED' as const:'REQUIRED' as const,confidence:['HIGH','MEDIUM'].includes(String(item.confidence))?String(item.confidence) as 'HIGH'|'MEDIUM':'LOW' as const,needsConfirmation:Boolean(item.needsConfirmation)||!String(item.value||'').trim(),source:String(item.source||'AI根据现有资料提取')})).filter(item=>item.name)
+    const synced=(request.itemSpecifics||[]).filter(item=>item.name.trim()&&item.value.trim()).map(item=>({name:item.name.trim(),value:item.value.trim(),priority:'RECOMMENDED' as const,confidence:'HIGH' as const,needsConfirmation:false,source:'eBay 原商品页已填写'}))
+    const itemSpecifics=synced.length?synced:extracted.map(item=>({...item,priority:'RECOMMENDED' as const,needsConfirmation:true,source:item.source||'AI建议，待人工核实'}))
+    return {originalTitle:request.title,optimizedTitle,keywords:balanced.keywords,rationale:balanced.rationale,model:this.model,variants,itemSpecifics,description:parsedDescription,marketDecision}
+  }
+
+  private async generateTitleVariants(request:EbayTitleOptimizationRequest,research:NonNullable<EbayTitleOptimizationRequest['marketResearch']>|undefined,strategies:ReadonlyArray<{id:EbayTitleVariant['id'];name:string}>,messages:Array<{role:string;content:string}>,rationaleFor:(id:EbayTitleVariant['id'])=>string):Promise<{variants:EbayTitleVariant[];parsedSpecifics:Array<Record<string,unknown>>;parsedDescription:string}> {
     type ParsedResult={variants?:Array<Record<string,unknown>>;itemSpecifics?:Array<Record<string,unknown>>;description?:string}
     let parsed:ParsedResult|undefined
     let lastFinishReason=''
-    const requestTitlePayload=async(requestMessages:typeof messages,maxTokens:number)=>{
+    const requestTitlePayload=async(requestMessages:Array<{role:string;content:string}>,maxTokens:number)=>{
       const {ok,status,payload}=await postDeepSeekChat(this.baseUrl,this.apiKey,JSON.stringify({model:this.model,temperature:0.2,max_tokens:maxTokens,thinking:{type:'disabled'},response_format:{type:'json_object'},messages:requestMessages}),45_000)
       if(!ok)throw new Error(describeLlmHttpStatus(status,payload.error?.message))
       const choice=payload.choices?.[0]
@@ -343,32 +367,32 @@ export class EbayOptimizationService {
     }
     for(const maxTokens of [2400,3600]) {
       parsed=await requestTitlePayload(messages,maxTokens)
-      if((parsed?.variants?.length||0)>=titleStrategies.length)break
+      if((parsed?.variants?.length||0)>=strategies.length)break
     }
     if(!parsed)throw new Error(lastFinishReason==='length'?'DeepSeek 返回内容被截断，系统自动重试后仍不完整，请稍后再试':'DeepSeek 返回格式不完整，系统自动重试后仍无法解析，请稍后再试')
-    const normalizeVariants=(value:ParsedResult|undefined)=>(Array.isArray(value?.variants)?value.variants:[]).slice(0,titleStrategies.length).map((item,index)=>{
-      const fallback=titleStrategies[index]
-      const matched=titleStrategies.find(strategy=>strategy.id===String(item.id))||fallback
+    const normalizeVariants=(value:ParsedResult|undefined)=>(Array.isArray(value?.variants)?value.variants:[]).slice(0,strategies.length).map((item,index)=>{
+      const fallback=strategies[index]
+      const matched=strategies.find(strategy=>strategy.id===String(item.id))||fallback
       const id=matched.id
       return {
       id,
       name:matched.name,title:keepVerifiedTitleWords(String(item.title||'').trim(),request,research),
-      keywords:keepVerifiedKeywords(item.keywords,request,research),rationale:buildRationale(id,research,marketDecision.previousSnapshotId?'；已纳入同条件历史趋势':'；暂无同条件历史趋势')
+      keywords:keepVerifiedKeywords(item.keywords,request,research),rationale:rationaleFor(id)
     }}).filter(item=>item.title)
     let variants=normalizeVariants(parsed)
-    if(variants.length===titleStrategies.length&&variants.some(item=>item.title.length<62)) {
+    if(variants.length===strategies.length&&variants.some(item=>item.title.length<62)) {
       const allowedVocabulary=[...verifiedTokenSet(request,research)].sort()
       const repairMessages=[
         ...messages,
         {role:'assistant',content:JSON.stringify(parsed)},
         {role:'user',content:JSON.stringify({
-          task:'重新生成全部6套标题，修正标题长度，不要解释。',
+          task:`重新生成全部${strategies.length}套标题，修正标题长度，不要解释。`,
           hardRules:[
             '每个英文标题优先为62至80个字符（含空格），且不得超过80字符。',
             '每个实义词只能使用 allowedVocabulary 中的词；连接词可使用 a、an、and、by、for、from、in、of、on、the、to、with。',
             '优先补充 productFacts.description 中已核实的材质、尺寸、结构、适用对象或功能，不得补充新事实。',
             '同一标题不得重复同一实义词，不得以连接词结尾。',
-            '必须保持6种策略差异并输出原JSON结构。'
+            `必须保持${strategies.length}种策略差异并输出原JSON结构。`
           ],
           allowedVocabulary,
           filteredTitles:variants.map(item=>({id:item.id,title:item.title,length:item.title.length}))
@@ -376,23 +400,31 @@ export class EbayOptimizationService {
       ]
       const repaired=await requestTitlePayload(repairMessages,3600)
       const repairedVariants=normalizeVariants(repaired)
-      if(repairedVariants.length===titleStrategies.length) {
+      if(repairedVariants.length===strategies.length) {
         variants=variants.map(current=>{
           const candidate=repairedVariants.find(item=>item.id===current.id)
           return candidate&&candidate.title.length>current.title.length&&candidate.title.length<=80?candidate:current
         })
-        if(repaired)parsed=repaired
       }
     }
     variants=variants.map(item=>({...item,title:enforcePreferredTitleLength(item.title,request,research)}))
-    if(variants.length<titleStrategies.length)throw new Error('AI 未完整生成6种标题方案，请点击“换一批标题方案”重试')
-    const balanced=variants.find(item=>item.id==='BALANCED')||variants[0]
-    const optimizedTitle=balanced?.title||''
-    if(!optimizedTitle)throw new Error('AI 未生成有效标题')
-    const extracted=(Array.isArray(parsed.itemSpecifics)?parsed.itemSpecifics:[]).slice(0,12).map(item=>({name:String(item.name||''),value:String(item.value||''),priority:item.priority==='RECOMMENDED'?'RECOMMENDED' as const:'REQUIRED' as const,confidence:['HIGH','MEDIUM'].includes(String(item.confidence))?String(item.confidence) as 'HIGH'|'MEDIUM':'LOW' as const,needsConfirmation:Boolean(item.needsConfirmation)||!String(item.value||'').trim(),source:String(item.source||'AI根据现有资料提取')})).filter(item=>item.name)
-    const synced=(request.itemSpecifics||[]).filter(item=>item.name.trim()&&item.value.trim()).map(item=>({name:item.name.trim(),value:item.value.trim(),priority:'RECOMMENDED' as const,confidence:'HIGH' as const,needsConfirmation:false,source:'eBay 原商品页已填写'}))
-    const itemSpecifics=synced.length?synced:extracted.map(item=>({...item,priority:'RECOMMENDED' as const,needsConfirmation:true,source:item.source||'AI建议，待人工核实'}))
-    return {originalTitle:request.title,optimizedTitle,keywords:balanced.keywords,rationale:balanced.rationale,model:this.model,variants,itemSpecifics,description:String(parsed.description||'').trim(),marketDecision}
+    if(variants.length<strategies.length)throw new Error(`AI 未完整生成${strategies.length}种标题方案，请点击“换一批标题方案”重试`)
+    return {variants,parsedSpecifics:Array.isArray(parsed?.itemSpecifics)?parsed.itemSpecifics:[],parsedDescription:String(parsed?.description||'').trim()}
+  }
+
+  async optimizeTitleFromFacts(request:EbayTitleOptimizationRequest):Promise<EbayTitleOptimizationResult> {
+    if(!this.apiKey)throw new Error('未配置 DeepSeek API Key，暂时无法生成 eBay 标题')
+    const specifics=(request.itemSpecifics||[]).filter(item=>item.name.trim()&&item.value.trim())
+    const description=(request.verifiedDescription||'').trim()
+    if(!description&&!specifics.length)throw new Error('该产品尚无下载页内容：请先在货盘完成图文下载，或同步商品详情后重试')
+    const messages=[
+      {role:'system',content:`你是 eBay 美国站商品标题专家。只基于 productFacts 的真实事实写作，不虚构品牌、材质、颜色、尺寸、功能、认证、兼容性、包装数量、促销、排名或商品状态。生成2个自然英文标题：ORIGINAL_TRIM=原标精简型，仅基于原标题保留最重要的商品事实并压缩到80字符内，不得引入原标题以外的新事实；FIT_SEARCH=搜索适配型，基于原标题与下载页事实按搜索原则组织：产品核心词＋应用车型＋产品型号，缺失的要素不得臆造。每个实义词只出现一次，标题不得以 for、with、and、of、to 等连接词结尾。每个标题硬性不超过80个字符，优先写到62至80字符；已核实事实不足时宁可短一些也不得填充虚构内容。两个标题必须有明确侧重点，不能只是轻微换序。rationale 必须使用简短中文，说明依据的原标题或下载页事实，不得引用市场样本数、关键词覆盖率或内部字段名。只输出JSON：{"variants":[{"id":"ORIGINAL_TRIM","name":"原标精简型","title":"...","keywords":["..."],"rationale":"..."},{"id":"FIT_SEARCH","name":"搜索适配型","title":"...","keywords":["..."],"rationale":"..."}]}`},
+      {role:'user',content:JSON.stringify({productFacts:{title:request.title,category:request.categoryName,marketplace:request.marketplaceId,sku:request.sku,itemSpecifics:specifics,condition:request.condition||'',description:description.slice(0,12_000)}})}
+    ]
+    const {variants}=await this.generateTitleVariants(request,undefined,factsTitleStrategies,messages,id=>buildFactsRationale(id,request))
+    const preferred=variants.find(item=>item.id==='FIT_SEARCH')||variants[0]
+    const synced=specifics.map(item=>({name:item.name.trim(),value:item.value.trim(),priority:'RECOMMENDED' as const,confidence:'HIGH' as const,needsConfirmation:false,source:'下载页已核实属性'}))
+    return {originalTitle:request.title,optimizedTitle:preferred.title,keywords:preferred.keywords,rationale:preferred.rationale,model:this.model,variants,itemSpecifics:synced,description:'',factsKey:ebayTitleFactsKey(request.title,description,specifics),facts:{description,specifics}}
   }
 
   async optimizeContent(request:EbayContentOptimizationRequest):Promise<EbayContentOptimizationResult> {

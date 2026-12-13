@@ -28,6 +28,6 @@ export function auditEbayTitle(title:string,originalTitle:string,confirmedTerms:
   const coverageScore=totalWeight?Math.round(hitWeight/totalWeight*100):0
   const characterCount=title.trim().length
   const withinLimit=characterCount>=20&&characterCount<=80
-  const passed=withinLimit&&!duplicateTerms.length&&!danglingConnector&&!unverifiedTerms.length&&confirmedTermHits.length>0
+  const passed=withinLimit&&!duplicateTerms.length&&!danglingConnector&&!unverifiedTerms.length&&(confirmedTerms.length?confirmedTermHits.length>0:true)
   return {characterCount,withinLimit,duplicateTerms,danglingConnector,confirmedTermHits,unverifiedTerms,coverageScore,passed}
 }
