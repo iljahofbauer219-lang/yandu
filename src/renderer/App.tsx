@@ -3583,6 +3583,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [stores,setStores]=useState<EbayStore[]>([])
   const [listings,setListings]=useState<EbayListing[]>([])
   const [localProducts,setLocalProducts]=useState<EbayLocalProduct[]>([])
+  // 本地行就绪标志：优品列表须等本地行＋发布核验双就绪才渲染，避免已进线上发布的产品首帧闪现
+  const [localProductsReady,setLocalProductsReady]=useState(false)
   const localProductsRef=useRef<EbayLocalProduct[]>([]);localProductsRef.current=localProducts
   const ebayPrevWebUrlRef=useRef('')
   const [categoryWorkspace,setCategoryWorkspace]=useState<EbayCategoryWorkspace>({categories:[]})
@@ -3861,7 +3863,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     return()=>window.clearTimeout(timeout)
   },[downloadToast])
   useEffect(()=>{const refresh=(event:Event)=>{const accountId=(event as CustomEvent<{accountId:string}>).detail?.accountId;if(accountId?.startsWith('ebay:'))void refreshStores()};window.addEventListener('credential-status-change',refresh);return()=>window.removeEventListener('credential-status-change',refresh)},[])
-  useEffect(()=>{setSelectedCategoryId('ALL');setPremiumCategoryId('ALL');setPremiumSearch('');setPremiumStatus('ALL');setSelectedLocalProductId('');if(!storeScope){setListings([]);setLocalProducts([]);setOptimizationDrafts([]);setPublishTasks([]);setCategoryWorkspace({categories:[]});return}void Promise.all([window.desktop.ebay.listings(storeScope).then(setListings),window.desktop.ebay.localProducts(storeScope).then(setLocalProducts),window.desktop.ebay.categoryWorkspace(storeScope).then(setCategoryWorkspace),window.desktop.ebay.optimizationDrafts(storeScope).then(setOptimizationDrafts),window.desktop.ebay.publishTasks(storeScope).then(setPublishTasks)]).catch(reason=>setEbayError(readableError(reason,'eBay产品库读取失败')))},[storeScope])
+  useEffect(()=>{setSelectedCategoryId('ALL');setPremiumCategoryId('ALL');setPremiumSearch('');setPremiumStatus('ALL');setSelectedLocalProductId('');if(!storeScope){setListings([]);setLocalProducts([]);setLocalProductsReady(false);setOptimizationDrafts([]);setPublishTasks([]);setCategoryWorkspace({categories:[]});return}setLocalProductsReady(false);void Promise.all([window.desktop.ebay.listings(storeScope).then(setListings),window.desktop.ebay.localProducts(storeScope).then(list=>{setLocalProducts(list);setLocalProductsReady(true)}),window.desktop.ebay.categoryWorkspace(storeScope).then(setCategoryWorkspace),window.desktop.ebay.optimizationDrafts(storeScope).then(setOptimizationDrafts),window.desktop.ebay.publishTasks(storeScope).then(setPublishTasks)]).catch(reason=>setEbayError(readableError(reason,'eBay产品库读取失败')))},[storeScope])
   // 保活后本界面切走不卸载：浏览器事件订阅必须随可见性停歇，否则隐藏界面会被别的界面的地址变化改写页签与地址栏。
   useEffect(()=>{if(!active)return;return window.desktop.browser.onState(next=>{if(next.platform==='web'){setEbayBrowserState(next);const basis=ebayAddressPushedUrl.current;ebayAddressPushedUrl.current=next.url;setEbayAddress(prev=>addressAfterPush(prev,basis,next.url));void syncEbayDeliveryLanguageRef.current();const prevRef=ebayPublishRefFromUrl(ebayPrevWebUrlRef.current);ebayPrevWebUrlRef.current=next.url;const landing=readEbayPublishedLanding(next.url);if(prevRef?.kind==='draft'&&landing.published&&/^\d{6,}$/.test(landing.itemId)){const row=localProductsRef.current.find(item=>item.publishRef?.kind==='draft'&&item.publishRef.id===prevRef.id);if(row)void migratePublishedRowRef.current(row,landing.itemId)}}})},[active])
   useEffect(()=>{if(!active)return;return window.desktop.browser.onTabs(next=>{const mine=next.filter(tab=>tab.scopeId===`ebay:${activeStore?.id||''}`);setEbayBrowserTabs(mine);const tabId=activeTabIdOf(mine);if(tabId)ebayOwnTabId.current=tabId;void syncEbayDeliveryLanguageRef.current()})},[active,activeStore?.id])
@@ -5414,7 +5416,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const draftPublishAdvisories=(draft:EbayOptimizationDraft)=>[
     (()=>{const product=localProducts.find(item=>item.listingId===draft.listing.listingId);if(!product)return '';const gaps=requiredFormGaps([],product.snapshot.details,ebayHardRequiredFieldsForRoute(resolveEbayListingTargetForProduct(product).kind));return gaps.length?`eBay 必填待补齐：${formatFormGaps(gaps)}`:''})()
   ].filter(Boolean)
-  const premiumStageDrafts=optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!scheduledCandidates.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId))
+  const premiumStageDrafts=localProductsReady?optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!localProducts.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId)&&!scheduledCandidates.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId)):[]
   const publishReadyDrafts=premiumStageDrafts.filter(draft=>draftPublishIssues(draft).length===0)
   const premiumListings=premiumStageDrafts.map(draft=>draft.listing)
   const premiumSelectedCategoryIds=(()=>{

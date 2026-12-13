@@ -30,20 +30,23 @@ describe('线上发布环节互斥 · 候选与调度', () => {
       { listing: { listingId: 'source' } },
       { listing: { listingId: 'published' }, publishRef: { kind: 'listing' } },
       { listing: { listingId: 'returned' }, returnedAt: '2026-12-01' },
+      { listing: { listingId: 'premiumOnly' } },
     ]
     const ref = { kind: 'draft', id: 'remote', url: 'https://www.ebay.com/lstng?draftId=remote' }
     const rows = localProducts.map(product => ({ localProductId: product.id, ref }))
     const evaluate = (status: string, verifiedRows = rows, storeId = 'store', inputKey = 'current') => runInNewContext(
       `${candidates};\n${premium};\n({ scheduledCandidates, premiumStageDrafts })`,
-      { localProducts, optimizationDrafts, activeStore: { id: 'store' }, publishDraftInputKey: 'current', publishDraftVerification: { storeId, inputKey, status, rows: verifiedRows } },
+      { localProducts, localProductsReady: true, optimizationDrafts, activeStore: { id: 'store' }, publishDraftInputKey: 'current', publishDraftVerification: { storeId, inputKey, status, rows: verifiedRows } },
     )
+    // 2026-12-10 用户拍板：已有本地行（已进线上发布环节）的草稿任何核验态都不得列优品（修首帧闪现）；
+    // 无本地行的优品草稿不受核验态影响仍留优品
     for (const result of [evaluate('checking'), evaluate('failed'), evaluate('ready', []), evaluate('ready', rows, 'other-store'), evaluate('ready', rows, 'store', 'stale')]) {
       expect(result.scheduledCandidates).toEqual([])
-      expect(result.premiumStageDrafts).toEqual([optimizationDrafts[0]])
+      expect(result.premiumStageDrafts).toEqual([optimizationDrafts[3]])
     }
     const verified = evaluate('ready')
     expect(verified.scheduledCandidates).toEqual([{ ...localProducts[0], publishRef: ref }])
-    expect(verified.premiumStageDrafts).toEqual([])
+    expect(verified.premiumStageDrafts).toEqual([optimizationDrafts[3]])
   })
   it('due effect 成员守卫：无未打回同源草稿不到点执行', () => {
     const mainSrc = readFileSync(path.resolve(process.cwd(), 'src/main/main.ts'), 'utf8')

@@ -103,7 +103,7 @@ describe('极简编辑器 · App.tsx 接线', () => {
   })
   it('优品仓库与线上发布环节互斥：列表/计数/类目树同源排除已有本地产品的草稿', () => {
     const source=app()
-    expect(source, '要有按「已有同 listingId 本地产品」排除的单一来源').toContain('const premiumStageDrafts=optimizationDrafts.filter(')
+    expect(source, '要有按「已有同 listingId 本地产品」排除的单一来源').toContain('const premiumStageDrafts=localProductsReady?optimizationDrafts.filter(')
     expect(source).toContain('product.listingId===draft.listing.listingId')
     for(const anchor of [
       'const publishReadyDrafts=premiumStageDrafts.filter',
