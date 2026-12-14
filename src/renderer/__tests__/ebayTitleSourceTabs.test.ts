@@ -102,6 +102,10 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     expect(css).toContain('.ebay-title-facts-panel .ebay-market-controls')
   })
 
+  it('事实源摘要与核心商品词标签顶部对齐，不随行底对齐', () => {
+    expect(css).toMatch(/\.ebay-title-facts-panel \.ebay-title-facts-summary\{[^}]*align-self:start/)
+  })
+
   it('原标优化卡不再显示两套策略说明行', () => {
     const panel = factsPanelSlice()
     expect(panel).not.toContain('原标精简型＝')

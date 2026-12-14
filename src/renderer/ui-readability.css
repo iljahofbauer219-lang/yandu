@@ -544,3 +544,4 @@ form label{font-size:12px;line-height:17px}
 .ebay-title-facts-summary b{font-size:13px;color:#1f2a2e}
 .ebay-title-facts-summary small{font-size:12px;color:#7a878b}
 .ebay-title-facts-panel .ebay-market-controls{grid-template-columns:minmax(0,1fr) minmax(180px,280px) auto;gap:var(--yd-space-2);align-items:end}
+.ebay-title-facts-panel .ebay-title-facts-summary{align-self:start}
