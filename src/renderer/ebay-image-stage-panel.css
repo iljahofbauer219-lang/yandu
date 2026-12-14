@@ -1061,3 +1061,6 @@
 .ebay-stage-simple-gen-cell .ebay-stage-thumb img,.ebay-stage-gen-item .ebay-stage-thumb img{object-fit:contain}
 .ebay-stage-source-item .ebay-stage-thumb{width:100%;aspect-ratio:1;overflow:hidden;border-radius:8px}
 .ebay-stage-thumb:focus-visible{outline:2px solid #18aaa2;outline-offset:2px;border-radius:8px}
+/* 原图标识：居中胶囊、单行不换行，主图用主题色强调（只改呈现，角色口径不变） */
+.ebay-stage-source-item .ebay-stage-source-label{display:block;width:fit-content;max-width:calc(100% - 12px);margin:6px auto;padding:3px 9px;border:1px solid var(--border-soft);border-radius:999px;background:var(--panel);color:var(--text-secondary);font-size:11px;line-height:16px;font-weight:500;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ebay-stage-source-item .ebay-stage-source-label.is-hero{border-color:var(--tiffany);background:var(--tiffany-soft);color:var(--accent-contrast);font-weight:600}

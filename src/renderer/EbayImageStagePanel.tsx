@@ -945,7 +945,7 @@ function EbayImageStageSession(props: Props) {
         {props.sourceImages.slice(0, 12).map((url, index) => (
           <div className={`ebay-stage-source-item${usable(url) ? ' selected' : ''}`} key={url}>
             {renderThumb(url, `原图 ${index + 1}`)}
-            <span>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
+            <span className={`ebay-stage-source-label${props.sourceRoles[index]==='HERO'?' is-hero':''}`}>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
           </div>
         ))}
       </div>
@@ -998,7 +998,7 @@ function EbayImageStageSession(props: Props) {
                 return (
                   <div className={`ebay-stage-source-item${usable(replaced ? replaced.url : url) && (replaced || !regenItem) ? ' selected' : ''}`} key={url}>
                     {renderThumb(replaced ? replaced.url : url, `原图 ${index + 1}`)}
-                    <span>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
+                    <span className={`ebay-stage-source-label${props.sourceRoles[index]==='HERO'?' is-hero':''}`}>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
                     {check?.extraToPage && <em className="ebay-stage-simple-chip warn" title="该图不在产品下载图文页图集中">非图文页图集</em>}
                     {!usable(replaced ? replaced.url : url) ? null : replaced ? <em className="ebay-stage-simple-chip regen">已重生成</em>
                       : regenItem ? <em className="ebay-stage-simple-chip warn">待整改</em>
