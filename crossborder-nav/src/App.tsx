@@ -12,11 +12,14 @@ import { PlatformGrid } from './components/PlatformGrid'
 import { TopicList } from './components/TopicList'
 import { SiteFooter } from './components/SiteFooter'
 import { PlatformDetailPage } from './components/PlatformDetailPage'
+import { RouteArcs } from './components/RouteArcs'
+import { ToolsPage } from './components/ToolsPage'
 
-// ===== 迷你路由：/nav/platform/{slug} → 详情页，其余 → 首页 =====
+// ===== 迷你路由：/nav/platform/{slug} → 详情页，/nav/tools/ → 跨境工具专页，其余 → 首页 =====
 type Route =
   | { page: 'home' }
   | { page: 'platform'; slug: string; home: string }
+  | { page: 'tools'; home: string }
 
 function parseRoute(): Route {
   const path = window.location.pathname
@@ -24,6 +27,11 @@ function parseRoute(): Route {
   if (m && findDetailBySlug(m[2])) {
     const home = m[1].endsWith('/') ? m[1] : `${m[1]}/`
     return { page: 'platform', slug: m[2], home }
+  }
+  const t = path.match(/^(.*)\/tools\/?$/)
+  if (t) {
+    const home = t[1].endsWith('/') ? t[1] : `${t[1]}/`
+    return { page: 'tools', home }
   }
   return { page: 'home' }
 }
@@ -33,32 +41,10 @@ function navigate(path: string) {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
-// ===== 头图航线背景（纯展示） =====
-const HUB: [number, number] = [600, 250]
-const ENDS: [number, number][] = [[110, 150], [230, 90], [360, 200], [860, 110], [1000, 190], [1110, 80], [760, 60]]
-
-function RouteArcs() {
-  const [hx, hy] = HUB
-  return (
-    <svg className="yd-arcs" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      {ENDS.map(([x, y], i) => {
-        const my = Math.min(hy, y) - 70 - (i % 3) * 18
-        return (
-          <g key={i}>
-            <path
-              className="yd-arc"
-              d={`M${hx},${hy} Q${(hx + x) / 2},${my} ${x},${y}`}
-              style={{ animationDelay: `${i * -0.4}s` }}
-            />
-            <circle className="yd-arc-dot" cx={x} cy={y} r={2.6} />
-            <circle className="yd-arc-ring" cx={x} cy={y} r={5} style={{ animationDelay: `${i * 0.35}s` }} />
-          </g>
-        )
-      })}
-      <circle className="yd-arc-hub" cx={hx} cy={hy} r={4} />
-      <circle className="yd-arc-ring" cx={hx} cy={hy} r={7} />
-    </svg>
-  )
+/** 当前页面所在目录（如 /nav/），供站内链接作根 */
+function homeBaseOf(): string {
+  const p = window.location.pathname
+  return p.endsWith('/') ? p : `${p}/`
 }
 
 export default function App() {
@@ -100,9 +86,24 @@ export default function App() {
     }
   }
 
+  // 工具专页分支：/nav/tools/
+  if (route.page === 'tools') {
+    return (
+      <ToolsPage
+        base={route.home}
+        onBack={() => navigate(route.home)}
+        onOpenTools={() => navigate(`${route.home}tools/`)}
+      />
+    )
+  }
+
   return (
     <div className="app yd">
-      <TopNav items={TOP_NAV} />
+      <TopNav
+        items={TOP_NAV}
+        base={homeBaseOf()}
+        onOpenTools={() => navigate(`${homeBaseOf()}tools/`)}
+      />
 
       <header className="yd-hero">
         <RouteArcs />

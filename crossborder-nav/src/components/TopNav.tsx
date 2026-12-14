@@ -2,6 +2,11 @@ import type { NavItem } from '../data/_topNav'
 
 interface Props {
   items: NavItem[]
+  /** 部署基路径（如 /nav/）：品牌回首页、工具专页链接都以它为根 */
+  base: string
+  /** 当前所在专页，按钮加浅橙光环 */
+  active?: 'tools'
+  onOpenTools: () => void
 }
 
 function ToolboxIcon() {
@@ -24,11 +29,12 @@ function SparkleIcon() {
   )
 }
 
-export function TopNav({ items }: Props) {
+export function TopNav({ items, base, active, onOpenTools }: Props) {
+  const onTools = active === 'tools'
   return (
     <header className="yd-top">
       <div className="yd-top-inner">
-        <a className="yd-brand" href="./" title="砚都跨境导航">
+        <a className="yd-brand" href={base} title="砚都跨境导航">
           <span className="yd-brand-mark" aria-hidden="true">⛵</span>
           <b>砚都跨境导航</b>
         </a>
@@ -38,10 +44,19 @@ export function TopNav({ items }: Props) {
           </a>
         ))}
         <div className="yd-actions">
-          <button type="button" className="yd-btn yd-btn--solid" title="跨境工具">
+          <a
+            className={`yd-btn yd-btn--solid${onTools ? ' is-current' : ''}`}
+            href={`${base}tools/`}
+            aria-current={onTools ? 'page' : undefined}
+            title="跨境工具"
+            onClick={(e) => {
+              e.preventDefault()
+              onOpenTools()
+            }}
+          >
             <ToolboxIcon />
             跨境工具
-          </button>
+          </a>
           <button type="button" className="yd-btn yd-btn--soft" title="AI应用">
             <SparkleIcon />
             AI应用

@@ -256,6 +256,37 @@ button { font: inherit; cursor: pointer; border: 0; background: transparent; }
   .yd-card:hover { transform: none; }
 }
 
+/* ===== 跨境工具专页（方案1） ===== */
+
+/* 当前专页按钮加浅橙光环 */
+.yd-btn.is-current {
+  box-shadow: 0 0 0 3px var(--brand-100), 0 4px 12px -4px rgba(255, 106, 0, .55);
+}
+
+/* 窄头图：高 168px，左对齐 */
+.yd-subhero { height: 168px; }
+.yd-subhero-inner { position: relative; max-width: 1240px; margin: 0 auto; padding: 30px 32px 0; }
+.yd-subhero h1 { margin: 0; font-size: 30px; font-weight: 800; }
+.yd-subhero p { margin: 6px 0 0; font-size: 14px; color: rgba(255, 255, 255, .88); }
+
+/* 面包屑 */
+.yd-crumb { display: flex; gap: 8px; margin-bottom: 10px; font-size: 13px; color: rgba(255, 255, 255, .8); }
+.yd-crumb a { color: inherit; border-radius: 4px; transition: color .15s; }
+.yd-crumb a:hover { color: #fff; text-decoration: underline; }
+.yd-crumb a:focus-visible { outline-color: #fff; }
+.yd-crumb b { font-weight: 500; color: #fff; }
+
+@media (max-width: 768px) {
+  .yd-subhero { height: auto; padding-bottom: 24px; }
+  .yd-subhero-inner { padding: 24px 16px 0; }
+  .yd-subhero h1 { font-size: 24px; }
+}
+@media (max-width: 420px) {
+  .yd-subhero-inner { padding-top: 20px; }
+  .yd-subhero h1 { font-size: 22px; }
+  .yd-subhero p { font-size: 13px; }
+}
+
 /* ===== Topics ===== */
 .topics {
   background: #fff; border-top: 1px solid #ececec;
