@@ -1481,6 +1481,8 @@ export class AppDatabase {
     ensureColumn('ebay_product_sync_runs', 'suspected_ended_count', 'INTEGER NOT NULL DEFAULT 0')
     ensureColumn('ebay_product_sync_runs', 'changes', "TEXT NOT NULL DEFAULT '[]'")
     ensureColumn('ebay_local_product_media', 'file_size', 'INTEGER NOT NULL DEFAULT 0')
+    // 「移除入选」只把产品移出本地产品环节：行保留（快照与本地图片不删），靠该标记对列表隐身
+    ensureColumn('ebay_local_products', 'stage_removed_at', "TEXT NOT NULL DEFAULT ''")
     // 媒体行主键改代理键：逻辑媒体 id 迁到 media_key。既有行的 id 就是逻辑 id
     //（同 id 的第二行从来插不进来，故一对一无歧义），直接回填。
     ensureColumn('ebay_local_product_media', 'media_key', "TEXT NOT NULL DEFAULT ''")
@@ -2609,8 +2611,8 @@ export class AppDatabase {
 
   getEbayLocalProducts(storeId?:string):EbayLocalProduct[] {
     const rows=(storeId&&storeId!=='all'
-      ?this.database.prepare(`SELECT p.*,s.payload snapshot_payload FROM ebay_local_products p JOIN ebay_local_product_snapshots s ON s.id=p.latest_snapshot_id WHERE p.store_id=? ORDER BY p.updated_at DESC`).all(storeId)
-      :this.database.prepare(`SELECT p.*,s.payload snapshot_payload FROM ebay_local_products p JOIN ebay_local_product_snapshots s ON s.id=p.latest_snapshot_id ORDER BY p.updated_at DESC`).all()) as unknown as Array<Record<string,unknown>>
+      ?this.database.prepare(`SELECT p.*,s.payload snapshot_payload FROM ebay_local_products p JOIN ebay_local_product_snapshots s ON s.id=p.latest_snapshot_id WHERE p.store_id=? AND p.stage_removed_at='' ORDER BY p.updated_at DESC`).all(storeId)
+      :this.database.prepare(`SELECT p.*,s.payload snapshot_payload FROM ebay_local_products p JOIN ebay_local_product_snapshots s ON s.id=p.latest_snapshot_id WHERE p.stage_removed_at='' ORDER BY p.updated_at DESC`).all()) as unknown as Array<Record<string,unknown>>
     return rows.map(row=>({
       id:String(row.id),
       storeId:String(row.store_id),
@@ -2784,7 +2786,7 @@ export class AppDatabase {
     }
     this.database.exec('BEGIN IMMEDIATE')
     try {
-      this.database.prepare(`INSERT INTO ebay_local_products (id,store_id,marketplace_id,listing_id,category_id,category_name,title,status,version_count,latest_snapshot_id,downloaded_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(store_id,marketplace_id,listing_id) DO UPDATE SET category_id=excluded.category_id,category_name=excluded.category_name,title=excluded.title,status=excluded.status,version_count=excluded.version_count,latest_snapshot_id=excluded.latest_snapshot_id,downloaded_at=excluded.downloaded_at,updated_at=excluded.updated_at`).run(localProductId,listing.storeId,listing.marketplaceId,listing.listingId,listing.categoryId,listing.categoryName,listing.title,status,version,snapshotId,input.capturedAt,input.capturedAt)
+      this.database.prepare(`INSERT INTO ebay_local_products (id,store_id,marketplace_id,listing_id,category_id,category_name,title,status,version_count,latest_snapshot_id,downloaded_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(store_id,marketplace_id,listing_id) DO UPDATE SET category_id=excluded.category_id,category_name=excluded.category_name,title=excluded.title,status=excluded.status,version_count=excluded.version_count,latest_snapshot_id=excluded.latest_snapshot_id,downloaded_at=excluded.downloaded_at,updated_at=excluded.updated_at,stage_removed_at=''`).run(localProductId,listing.storeId,listing.marketplaceId,listing.listingId,listing.categoryId,listing.categoryName,listing.title,status,version,snapshotId,input.capturedAt,input.capturedAt)
       this.database.prepare(`INSERT INTO ebay_local_product_snapshots (id,local_product_id,version,payload,content_hash,captured_at) VALUES (?,?,?,?,?,?)`).run(snapshotId,localProductId,version,JSON.stringify(snapshot),input.contentHash,input.capturedAt)
       // id 是代理键：媒体记录会被下一版快照连 id 一起继承（main.ts updateEbayLocalProduct），
       // 拿它当主键会让第二次编辑撞 UNIQUE 并整体 ROLLBACK；逻辑 id 存 media_key。
@@ -2801,6 +2803,14 @@ export class AppDatabase {
   removeEbayLocalProduct(localProductId:string) {
     const result=this.database.prepare(`DELETE FROM ebay_local_products WHERE id=?`).run(localProductId)
     if(!result.changes)throw new Error('本地产品不存在或已删除')
+    return true
+  }
+
+  // 「移除入选」：只让产品离开本地产品环节，行与快照、媒体行、本地图片文件全部保留；
+  // 再次送入时 saveEbayLocalProductSnapshot 会清空该标记把产品放回本地产品。
+  removeEbayLocalProductFromStage(localProductId:string) {
+    const result=this.database.prepare(`UPDATE ebay_local_products SET stage_removed_at=? WHERE id=? AND stage_removed_at=''`).run(new Date().toISOString(),localProductId)
+    if(!result.changes)throw new Error('本地产品不存在或已移出')
     return true
   }
 

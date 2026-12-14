@@ -1155,6 +1155,13 @@ function removeEbayLocalProduct(localProductId:string) {
   return true
 }
 
+// 「移除入选」：只让产品离开本地产品环节，历史快照与本地图片目录一律保留（不删行、不 rmSync）
+function removeEbayLocalProductFromStage(localProductId:string) {
+  if(!database)throw new Error('数据库尚未初始化')
+  database.removeEbayLocalProductFromStage(localProductId)
+  return true
+}
+
 function readEbayLocalProductMedia(localProductId:string,mediaId:string) {
   if(!database)throw new Error('数据库尚未初始化')
   const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
@@ -4033,6 +4040,7 @@ ipcMain.handle('ebay:read-current-settings', async (_event, storeId:string) => {
 })
 ipcMain.handle('ebay:specifics-llm', (_event, input:{title:string;descriptionText:string;slots:Array<{name:string;control:string;options:string[];maxLength:number}>}) => aiEmployeeChatService.deriveEbaySpecifics(input))
 ipcMain.handle('ebay:local-products:remove', (_event, localProductId:string) => removeEbayLocalProduct(localProductId))
+ipcMain.handle('ebay:local-products:remove-from-stage', (_event, localProductId:string) => removeEbayLocalProductFromStage(localProductId))
 // 落线上产品的库存/价格兜底：eBay 物品页不提供库存与刊登价，用本地行的发布用值回填（刊登页填的就是它）
 function ebayLocalProductLandHints(product:EbayLocalProduct|undefined):{quantity:number;price:string;currency:string}|undefined {
   const details=product?.snapshot?.details
