@@ -292,7 +292,7 @@ function ebayLocalProductFormSeed(product:EbayLocalProduct):Pick<EbayLocalProduc
   }
 }
 
-type EbayResearchQuerySource = 'PRODUCT_TYPE'|'TITLE'|'CATEGORY'|'MANUAL'
+type EbayResearchQuerySource = 'PRODUCT_TYPE'|'TITLE'|'CATEGORY'|'MANUAL'|'AI'
 type EbayResearchQueryPreference = {query:string;source:EbayResearchQuerySource;locked:boolean}
 type EbayProfitFeeMode = 'CATEGORY_RULE'|'MANUAL'
 type EbayProfitAssumptions = {
@@ -422,7 +422,7 @@ function readEbayResearchQueryPreference(storeId:string,listingId:string):EbayRe
     const value=JSON.parse(readScopedItem(localStorage,ebayResearchQueryPreferenceKey(storeId,listingId))||'null') as Partial<EbayResearchQueryPreference>|null
     const query=normalizeEbayMarketQuery(String(value?.query||''))
     const source=value?.source
-    if(!query||!source||!['PRODUCT_TYPE','TITLE','CATEGORY','MANUAL'].includes(source))return undefined
+    if(!query||!source||!['PRODUCT_TYPE','TITLE','CATEGORY','MANUAL','AI'].includes(source))return undefined
     return {query,source,locked:Boolean(value.locked)}
   } catch { return undefined }
 }
@@ -4571,8 +4571,11 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         void window.desktop.ebay.suggestResearchQuery(selectedListing.originalTitle||selectedListing.title,selectedListing.categoryName||'').then(result=>{
           if(cancelled)return
           if(readEbayResearchQueryPreference(storeId,listingId))return
-          if(result.query)setResearchQuery(result.query)
-          else setNotice(`千问核心商品词提取不可用（${result.reason}），已回落规则建议词，可手工修改核心商品词后检索。`)
+          if(result.query){
+            setResearchQuery(result.query)
+            // 千问建议按「店铺＋商品」存成词偏好：重启后再进同一商品直接读回，不再重复付费请求
+            saveEbayResearchQueryPreference(storeId,listingId,{query:normalizeEbayMarketQuery(result.query),source:'AI',locked:false})
+          }else setNotice(`千问核心商品词提取不可用（${result.reason}），已回落规则建议词，可手工修改核心商品词后检索。`)
         }).catch(()=>{})
       }
     }
