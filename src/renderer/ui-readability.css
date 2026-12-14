@@ -343,6 +343,14 @@ form label{font-size:12px;line-height:17px}
 .ebay-title-variants strong{font-size:14px;line-height:20px}
 .ebay-title-chinese p{font-size:12px;line-height:18px}
 .ebay-title-audit-badges em{font-size:10px}
+.ebay-title-audit-badges em.manual{color:#8b641b;background:#fff2d5}
+.ebay-title-manual-verify{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.ebay-title-manual-verify span{display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 7px;border:1px solid #f0d9a8;border-radius:8px;background:#fffaf0}
+.ebay-title-manual-verify span.verified{border-color:#bfe3df;background:#f0faf9}
+.ebay-title-manual-verify em{font-style:normal;font-size:11px;line-height:16px;color:#8b641b}
+.ebay-title-manual-verify span.verified em{color:#08736f}
+.ebay-title-manual-verify button{padding:2px 8px;border:1px solid #0a8d87;border-radius:6px;background:#fff;color:#0a8d87;font-size:11px;line-height:16px;cursor:pointer}
+.ebay-title-manual-verify span.verified button{border-color:#b9c4c3;color:#52615f}
 .ebay-title-comparison article{padding:12px}
 .ebay-title-comparison small{font-size:11px}
 .ebay-title-comparison b{font-size:13px;line-height:19px}

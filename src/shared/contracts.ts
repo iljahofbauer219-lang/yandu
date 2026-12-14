@@ -835,6 +835,8 @@ export interface EbayTitleAudit {
   danglingConnector:boolean
   confirmedTermHits:string[]
   unverifiedTerms:string[]
+  manuallyVerifiedTerms:string[]
+  pendingUnverifiedTerms:string[]
   coverageScore:number
   passed:boolean
 }
@@ -849,6 +851,7 @@ export interface EbayTitleDecision {
   selectedVariantId:EbayTitleVariant['id']
   variants:EbayTitleVariant[]
   verifiedFacts?:string[]
+  manuallyVerifiedTerms?:string[]
   source?:'MARKET'|'ORIGINAL_FACTS'
   factsKey?:string
   audit:EbayTitleAudit

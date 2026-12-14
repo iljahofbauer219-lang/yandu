@@ -33,3 +33,58 @@ describe('标题审计 · 市场词与无市场词双口径', () => {
     expect(auditEbayTitle(`${'Running Boards for Jeep Wrangler JL '.repeat(4)}Aluminum`, 'Running Boards', [], facts).passed).toBe(false)
   })
 })
+
+/**
+ * 未核实词人工核认：核认只放行「未核实词」这一项，审计仍如实列出未核实词；
+ * 超长、重复实义词、悬空连接词等其余阻断不因核认放行。
+ */
+describe('标题审计 · 未核实词人工核认', () => {
+  const original = 'Universal steel over-cab truck bed rack for kayak'
+  const truckFacts = ['steel', 'truck bed rack', 'kayak']
+
+  it('未核实词全部人工核认后可通过，且仍如实列出未核实词', () => {
+    const audit = auditEbayTitle('Steel Over-Cab Truck Bed Rack 800lb for Kayak', original, [], truckFacts, ['800lb'])
+    expect(audit.unverifiedTerms).toEqual(['800lb'])
+    expect(audit.manuallyVerifiedTerms).toEqual(['800lb'])
+    expect(audit.pendingUnverifiedTerms).toHaveLength(0)
+    expect(audit.passed).toBe(true)
+  })
+
+  it('未核认或撤销核认即恢复阻断', () => {
+    const audit = auditEbayTitle('Steel Over-Cab Truck Bed Rack 800lb for Kayak', original, [], truckFacts)
+    expect(audit.pendingUnverifiedTerms).toEqual(['800lb'])
+    expect(audit.manuallyVerifiedTerms).toHaveLength(0)
+    expect(audit.passed).toBe(false)
+  })
+
+  it('只核认一部分仍拦截，剩下的词继续算未核实', () => {
+    const audit = auditEbayTitle('Steel Over-Cab Truck Bed Rack 800lb for Kayak Ladder', original, [], truckFacts, ['800lb'])
+    expect(audit.unverifiedTerms).toEqual(['800lb', 'ladder'])
+    expect(audit.manuallyVerifiedTerms).toEqual(['800lb'])
+    expect(audit.pendingUnverifiedTerms).toEqual(['ladder'])
+    expect(audit.passed).toBe(false)
+  })
+
+  it('核认不放行其余阻断：超长、重复实义词、悬空连接词照旧拦截', () => {
+    const tooLong = auditEbayTitle('Steel Over-Cab Truck Bed Rack 800lb for Kayak Universal Adjustable Heavy Duty Contractor Pickup Lumber Surfboard Ladder', original, [], truckFacts, ['800lb', 'adjustable', 'heavy', 'duty', 'contractor', 'pickup', 'lumber', 'surfboard', 'ladder'])
+    expect(tooLong.pendingUnverifiedTerms).toHaveLength(0)
+    expect(tooLong.withinLimit).toBe(false)
+    expect(tooLong.passed).toBe(false)
+
+    const duplicated = auditEbayTitle('Steel Over-Cab Truck Bed Rack Rack 800lb for Kayak', original, [], truckFacts, ['800lb'])
+    expect(duplicated.pendingUnverifiedTerms).toHaveLength(0)
+    expect(duplicated.duplicateTerms).toContain('rack')
+    expect(duplicated.passed).toBe(false)
+
+    const dangling = auditEbayTitle('Steel Over-Cab Truck Bed Rack 800lb for Kayak with', original, [], truckFacts, ['800lb'])
+    expect(dangling.pendingUnverifiedTerms).toHaveLength(0)
+    expect(dangling.danglingConnector).toBe(true)
+    expect(dangling.passed).toBe(false)
+  })
+
+  it('核认词按标题词同样的归一匹配，不吃未出现在未核实词表里的词', () => {
+    const audit = auditEbayTitle('Steel Over-Cab Truck Bed Rack 800lb for Kayak', original, [], truckFacts, ['800LB', 'steel'])
+    expect(audit.manuallyVerifiedTerms).toEqual(['800lb'])
+    expect(audit.passed).toBe(true)
+  })
+})

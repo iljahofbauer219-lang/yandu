@@ -4218,7 +4218,7 @@ ipcMain.handle('ebay:title-decision:confirm', async (_event, input:EbayTitleDeci
     if(!input.factsKey||input.factsKey!==ebayTitleFactsKey(originalTitle,facts.description,facts.specifics))throw new Error('下载页内容已变化，请重新生成并审核标题')
   }
   const confirmedTerms=factsOnly?[]:confirmedEbayMarketTerms(snapshot!)
-  const audit=auditEbayTitle(input.selectedTitle,originalTitle,confirmedTerms,input.verifiedFacts||[])
+  const audit=auditEbayTitle(input.selectedTitle,originalTitle,confirmedTerms,input.verifiedFacts||[],input.manuallyVerifiedTerms||[])
   if(!audit.passed)throw new Error('所选标题未通过字符、重复词、商品事实或市场词检查')
   return database.saveEbayTitleDecision({...input,originalTitle,researchSnapshotId:factsOnly?'':input.researchSnapshotId},audit)
 })
