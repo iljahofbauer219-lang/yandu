@@ -134,6 +134,24 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     expect(effect).toContain("if(titleSourceTab!=='MARKET')return")
   })
 
+  it('进入标题优化默认停在原标优化选项卡', () => {
+    expect(app).toContain("useState<'ORIGINAL_FACTS'|'MARKET'>('ORIGINAL_FACTS')")
+  })
+
+  it('原标优化生成完成默认选中「原标精简型」，不再默认搜索适配型', () => {
+    expect(app).toContain('const pickDefaultFactsTitleVariant=')
+    const helper = app.slice(app.indexOf('const pickDefaultFactsTitleVariant='), app.indexOf('const pickDefaultFactsTitleVariant=') + 320)
+    expect(helper).toContain("item.id==='ORIGINAL_TRIM'")
+    const fn = app.slice(app.indexOf('const optimizeTitleFromFacts='), app.indexOf('const optimizeTitleFromFacts=') + 1400)
+    expect(fn).toContain('pickDefaultFactsTitleVariant(result)')
+    expect(fn).not.toContain("item.id==='FIT_SEARCH'")
+  })
+
+  it('从审核记录恢复时保留已确认的选中标题，仅在缺省时回落到原标精简型', () => {
+    const restore = app.slice(app.indexOf('const currentDecision=decision&&hasCurrentEbayTitleVariants'), app.indexOf('const currentDecision=decision&&hasCurrentEbayTitleVariants') + 1200)
+    expect(restore).toContain('decision.selectedTitle||pickDefaultFactsTitleVariant(')
+  })
+
   it('删除文案后清掉其专属样式与死代码', () => {
     expect(css).not.toContain('.ebay-selected-source-meta')
     expect(css).not.toContain('.ebay-title-source-chip')
