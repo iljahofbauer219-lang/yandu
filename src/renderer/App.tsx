@@ -38,7 +38,7 @@ import type { EbayTitleFactsPreview, EbayTitleStageDraftInput } from '../shared/
 import { badgeFallbackScore } from '../shared/badgeScore'
 import { shouldAutoEnterGigaLogin } from '../shared/supplyAutoEnter'
 import { inferCandidateGigaIndex, missingCandidateFacts } from '../shared/candidateFactsGate'
-import { isSupplyDownloadOpenable, palletCoreTermsForListing, palletWarehouseIdFromListingId, withPalletCoreTerms } from '../shared/palletToEbayLocal'
+import { isSupplyDownloadOpenable, palletCoreTermsForListing, palletWarehouseIdFromListingId, collectSentPalletIds, withPalletCoreTerms } from '../shared/palletToEbayLocal'
 import { buildEbayCategorySearchText, deriveEbayCostAutoFill, ebayCategoryFeeRule, ebayPlatformFeeBreakdown, toEbayProfitCostUsd } from '../shared/ebayPricingAutoFill'
 import { computeEbayProfitCards } from '../shared/ebayProfitCards'
 import { US_SALES_TAX_NATIONAL, US_SALES_TAX_TABLE, US_SALES_TAX_TABLE_VERSION, usSalesTaxCombinedRate, usSalesTaxLabel, usSalesTaxNationalAverageRate } from '../shared/usSalesTax'
@@ -1364,9 +1364,9 @@ export function App() {
   const alive = (key: AppPage) => keepAliveRef.current.alive(key)
   const [ebayEntryTab, setEbayEntryTab] = useState<EbayWorkspaceTab|undefined>(undefined)
   const [ebaySentPalletIds,setEbaySentPalletIds]=useState<ReadonlySet<string>>(()=>new Set())
-  // 已送判定：跨店铺读本地产品+优品草稿的同源 listingId（PALLET-<货盘编号>）；线上产品无同源字段不纳入。
+  // 已送判定：跨店铺读本地产品+优品草稿的同源 listingId（PALLET-<货盘编号>）；产品在任一 eBay 环节即算已送，线上产品无同源字段不纳入。
   // 仅在货盘页可见时轮询刷新；读取失败保留上次标记，避免把已送误判为未送。
-  useEffect(()=>{if(page!=='ai-hub-my-pallet'&&page!=='ai-hub-warehouse')return;let alive=true;const load=async()=>{try{const stores=await window.desktop.ebay.stores();const localLists=await Promise.all(stores.map(store=>window.desktop.ebay.localProducts(store.id)));const draftLists=await Promise.all(stores.map(store=>window.desktop.ebay.optimizationDrafts(store.id)));if(!alive)return;const ids=new Set<string>();for(const list of localLists)for(const entry of list){const pid=palletWarehouseIdFromListingId(entry.listingId);if(pid)ids.add(pid)}for(const list of draftLists)for(const entry of list){if(!entry.publishRef&&!entry.draftSavedAt)continue;const pid=palletWarehouseIdFromListingId(entry.listingId);if(pid)ids.add(pid)}setEbaySentPalletIds(ids)}catch{/* 保留上次标记 */}};void load();const timer=window.setInterval(()=>void load(),30000);return()=>{alive=false;window.clearInterval(timer)}},[page])
+  useEffect(()=>{if(page!=='ai-hub-my-pallet'&&page!=='ai-hub-warehouse')return;let alive=true;const load=async()=>{try{const stores=await window.desktop.ebay.stores();const localLists=await Promise.all(stores.map(store=>window.desktop.ebay.localProducts(store.id)));const draftLists=await Promise.all(stores.map(store=>window.desktop.ebay.optimizationDrafts(store.id)));if(!alive)return;setEbaySentPalletIds(collectSentPalletIds(localLists,draftLists))}catch{/* 保留上次标记 */}};void load();const timer=window.setInterval(()=>void load(),30000);return()=>{alive=false;window.clearInterval(timer)}},[page])
   // 全局侧面板收起/展开：AI采集工作台左栏（标题栏开关经注册表作用于当前页主面板）
   const collectPanel = usePanelCollapse('collect-workbench', { active: page === 'tasks' })
   const candidatesPanel = usePanelCollapse('candidates-panel', { active: page === 'ozon' })

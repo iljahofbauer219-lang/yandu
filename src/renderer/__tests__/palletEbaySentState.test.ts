@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import ts from 'typescript'
-import { palletWarehouseIdFromListingId } from '../../shared/palletToEbayLocal'
+import { collectSentPalletIds, palletWarehouseIdFromListingId } from '../../shared/palletToEbayLocal'
 import { planPalletSendDraft } from '../../shared/palletSendDraftReturn'
 
 /**
@@ -24,8 +24,9 @@ describe('货盘送eBay已送态 · 判定源与接线', () => {
     expect(app).toContain("if(page!=='ai-hub-my-pallet'&&page!=='ai-hub-warehouse')return")
     expect(app).toContain('window.desktop.ebay.stores()')
     expect(app).toContain('window.desktop.ebay.localProducts(store.id)));const draftLists=await Promise.all(stores.map(store=>window.desktop.ebay.optimizationDrafts(store.id)))')
-    expect(app).toContain('if(!entry.publishRef&&!entry.draftSavedAt)continue')
-    expect(app).toContain('palletWarehouseIdFromListingId(entry.listingId)')
+    expect(app).toContain('setEbaySentPalletIds(collectSentPalletIds(localLists,draftLists))')
+    // 2026-12-14 用户截图：优品仓库里的产品不得落进「未抄送产品」——旧口径只认进过 eBay 后台的草稿，必须消失
+    expect(app).not.toContain('if(!entry.publishRef&&!entry.draftSavedAt)continue')
   })
   it('送入成功按返回产品同源 id 即时登记已送集合', () => {
     const seg = app.split('onSendToEbay={async warehouseProductId=>{')[1]?.split('}}/>')[0] ?? ''
@@ -36,6 +37,33 @@ describe('货盘送eBay已送态 · 判定源与接线', () => {
   it('已送集合传入我的货盘页且 props 声明为只读集合', () => {
     expect(app).toContain('ebaySentIds={ebaySentPalletIds}')
     expect(page).toContain('ebaySentIds?: ReadonlySet<string>')
+  })
+})
+
+describe('货盘已抄送判定 · 环节覆盖（2026-12-14 用户截图：优品仓库里的产品不得出现在「未抄送产品」）', () => {
+  const sent = (locals: Array<Array<{ listingId: string }>>, drafts: Array<Array<{ listingId: string; returnedAt?: string | null; publishRef?: unknown; draftSavedAt?: string | null }>>) =>
+    [...collectSentPalletIds(locals, drafts)].sort()
+  it('优品仓库草稿（未打回、未进过 eBay 后台）判已抄送', () => {
+    expect(sent([[]], [[{ listingId: 'PALLET-wp1', returnedAt: null, publishRef: null, draftSavedAt: null }]])).toEqual(['wp1'])
+  })
+  it('本地产品行判已抄送', () => {
+    expect(sent([[{ listingId: 'PALLET-wp2' }]], [[]])).toEqual(['wp2'])
+  })
+  it('已打回且未进过 eBay 后台、本地行已不存在的草稿不算已抄送（产品不在任何环节，货盘可重送）', () => {
+    expect(sent([[]], [[{ listingId: 'PALLET-wp3', returnedAt: '2026-11-19T11:03:47.586Z', publishRef: null, draftSavedAt: null }]])).toEqual([])
+  })
+  it('已打回草稿但本地行仍在（产品在本地产品）判已抄送', () => {
+    expect(sent([[{ listingId: 'PALLET-wp4' }]], [[{ listingId: 'PALLET-wp4', returnedAt: '2026-11-19T11:03:47.586Z' }]])).toEqual(['wp4'])
+  })
+  it('进过 eBay 后台的草稿（线上发布/已上架）判已抄送', () => {
+    expect(sent([[]], [[{ listingId: 'PALLET-wp5', returnedAt: null, publishRef: { kind: 'listing', id: '840188874920' } }], [{ listingId: 'PALLET-wp6', draftSavedAt: '2026-12-03T15:31:04.970Z' }]])).toEqual(['wp5', 'wp6'])
+  })
+  it('非货盘来源与空列表不纳入', () => {
+    expect(sent([[{ listingId: '840188874920' }]], [[{ listingId: '840188874920', publishRef: { kind: 'listing', id: '840188874920' } }]])).toEqual([])
+    expect(sent([], [])).toEqual([])
+  })
+  it('跨店铺同源去重', () => {
+    expect(sent([[{ listingId: 'PALLET-wp7' }], [{ listingId: 'PALLET-wp7' }]], [[{ listingId: 'PALLET-wp7' }]])).toEqual(['wp7'])
   })
 })
 
