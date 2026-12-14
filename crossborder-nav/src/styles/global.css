@@ -42,6 +42,56 @@ button { font: inherit; cursor: pointer; border: 0; background: transparent; }
 }
 .top-nav-item a:hover { background: #fff5ec; color: #ff6a00; }
 
+.top-nav-actions { display: flex; align-items: center; gap: 8px; }
+
+.nav-action-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 36px; padding: 0 16px;
+  border-radius: 8px; border: 1px solid transparent;
+  font: inherit; font-size: 15px; font-weight: 600; line-height: 1;
+  white-space: nowrap;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease,
+              box-shadow .16s ease, transform .12s ease;
+}
+.nav-action-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+.nav-action-btn:focus-visible { outline: 2px solid #ff6a00; outline-offset: 2px; }
+
+.nav-action-btn--solid { background: #ff6a00; color: #fff; }
+.nav-action-btn--solid:hover {
+  background: #f25f00;
+  box-shadow: 0 4px 12px rgba(255, 106, 0, .28);
+  transform: translateY(-1px);
+}
+.nav-action-btn--solid:active {
+  background: #e05800;
+  box-shadow: none; transform: translateY(0) scale(.97);
+}
+
+.nav-action-btn--soft {
+  background: #fff4ec; color: #ff6a00;
+  border-color: #ffd6b8;
+}
+.nav-action-btn--soft:hover {
+  background: #ffe9d9; border-color: #ff6a00;
+  transform: translateY(-1px);
+}
+.nav-action-btn--soft:active {
+  background: #ffdcc4;
+  transform: translateY(0) scale(.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-action-btn {
+    transition: background-color .16s ease, border-color .16s ease, color .16s ease;
+  }
+  .nav-action-btn:hover, .nav-action-btn:active { transform: none; }
+}
+
+@media (max-width: 420px) {
+  .nav-action-btn { width: 32px; padding: 0; justify-content: center; }
+  .nav-action-btn .btn-label { display: none; }
+}
+
 /* ===== Hero ===== */
 .hero {
   background: linear-gradient(135deg, #ff6a00 0%, #ff9a3c 100%);
@@ -362,6 +412,7 @@ button { font: inherit; cursor: pointer; border: 0; background: transparent; }
   .top-nav-list { gap: 0; }
   .top-nav-item a { padding: 6px 8px; font-size: 13px; }
   .top-nav-brand-text { display: none; }
+  .nav-action-btn { height: 32px; padding: 0 10px; font-size: 14px; }
 
   .hero { padding: 24px 16px 32px; }
   .hero-logo-text { font-size: 28px; }
