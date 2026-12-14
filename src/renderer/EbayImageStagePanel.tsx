@@ -56,6 +56,8 @@ import { getTokens } from './serverApi'
 const CATEGORIES: EbayImageCategory[] = ['HERO', 'PRODUCT', 'PAIN_POINT', 'SCENE']
 /** 零度API 整链无通道时自动跨厂商改用的模型（参照上限按其元数据重算） */
 const CROSS_VENDOR_MODEL = 'wan2.7-image-pro'
+/** 图片优化默认选中的生图模型（用户 2026-12-15 红框指定：Nano Banana 2 · $0.03–0.045/张） */
+const DEFAULT_EBAY_IMAGE_STAGE_MODEL_ID='nano-banana-2'
 /** 原图优化区单张重生成展示的规则子集：与单图出图直接相关的六条（另三条属批量口径，留在多生图片区） */
 const SIMPLE_REGEN_RULE_IDS = ['FIDELITY', 'PLATFORM', 'CLEAN_FRAME', 'COLOR_TRUE', 'SOUND_STRUCTURE', 'SCALE_TRUE']
 // 四类配色：数量输入标签与「⑥ 审核与采纳」分组标题共用，便于对应
@@ -357,10 +359,11 @@ function EbayImageStageSession(props: Props) {
     if (error) errorRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [error])
 
-  // 模型默认推荐：优先匹配主图/白底 strengths
+  // 模型默认推荐：优先默认模型，其次匹配主图/白底 strengths
   useEffect(() => {
     if (modelId || !props.imageModels.length) return
-    const recommended = props.imageModels.find(model => ['主图', '白底', '保真'].some(keyword => (model.strengths || '').includes(keyword) || (model.description || '').includes(keyword))) || props.imageModels[0]
+    const preferred=props.imageModels.find(model=>model.id===DEFAULT_EBAY_IMAGE_STAGE_MODEL_ID)
+    const recommended = preferred || props.imageModels.find(model => ['主图', '白底', '保真'].some(keyword => (model.strengths || '').includes(keyword) || (model.description || '').includes(keyword))) || props.imageModels[0]
     if (recommended) setModelId(recommended.id)
   }, [props.imageModels, modelId])
 
