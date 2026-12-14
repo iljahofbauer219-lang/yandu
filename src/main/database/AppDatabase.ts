@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import type { CandidateCollectionRecord, CandidateCollectionRun, CandidateUpdateRequest, CandidateWorkspace, CollectedOzonProduct, CollectedSupplyProduct, CollectorDuplicateProduct, CollectorDuplicateStage, CollectorPluginImportResult, ComparisonCostSettings, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonPromotionResult, ComparisonRecordView, ComparisonSupplierMatch, ComparisonUpdateRequest, ComplianceAlert, ComplianceAlertStatus, ComplianceAuditEvent, ComplianceBatchRecheckResult, ComplianceCategoryTemplate, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementAction, ComplianceEnforcementCase, ComplianceEnforcementStatus, ComplianceFinding, ComplianceKnowledgeWorkspace, ComplianceProductProfile, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReleasePermit, ComplianceReviewStatus, ComplianceRule, ComplianceRuleDraft, ComplianceRuleVersion, ComplianceSource, ComplianceSourceChange, ComplianceSourceChangeDecision, ComplianceSourceChangeReviewResult, ComplianceTaskRecord, ComplianceTaskStatus, DelistedPalletItem, EbayAcceptanceBatch, EbayBusinessPolicyKind, EbayCategoryChange, EbayCategorySyncSummary, EbayCategoryWorkspace, EbayCollectedProduct, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayDirectoryProductScanCategory, EbayDirectoryProductSyncCheckpoint, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductSnapshot, EbayLocalProductSnapshotInput, EbayMarketResearchDecisionRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayProductDetails, EbayProductSyncChange, EbayProductSyncRun, EbayPublishComplianceValidation, EbayPublishTask, EbayScrapedPolicyOption, EbayStore, EbayStoreBusinessPolicy, EbayStoreCategory, EbayTitleDecision, EbayTitleDecisionInput, EbayTitleHandoff, EliminatedOrigin, EliminatedProductRecord, EliminatedRecordStatus, EliminateRequest, InboundErpIntakeInput, InboundOrigin, InboundProcessingItem, InboundSnapshot, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishDraftUpdate, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, SelectionCatalogItem, SelectionDecision, SelectionImportRequest, SelectionTask, SupplyProductDownload, SupplyWarehouseCode, SupplyWarehouseProduct } from '../../shared/contracts'
+import type { CandidateCollectionRecord, CandidateCollectionRun, CandidateUpdateRequest, CandidateWorkspace, CollectedOzonProduct, CollectedSupplyProduct, CollectorDuplicateProduct, CollectorDuplicateStage, CollectorPluginImportResult, ComparisonCostSettings, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonPromotionResult, ComparisonRecordView, ComparisonSupplierMatch, ComparisonUpdateRequest, ComplianceAlert, ComplianceAlertStatus, ComplianceAuditEvent, ComplianceBatchRecheckResult, ComplianceCategoryTemplate, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementAction, ComplianceEnforcementCase, ComplianceEnforcementStatus, ComplianceFinding, ComplianceKnowledgeWorkspace, ComplianceProductProfile, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReleasePermit, ComplianceReviewStatus, ComplianceRule, ComplianceRuleDraft, ComplianceRuleVersion, ComplianceSource, ComplianceSourceChange, ComplianceSourceChangeDecision, ComplianceSourceChangeReviewResult, ComplianceTaskRecord, ComplianceTaskStatus, DelistedPalletItem, EbayAcceptanceBatch, EbayBusinessPolicyKind, EbayCategoryChange, EbayCategorySyncSummary, EbayCategoryWorkspace, EbayCollectedProduct, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayDirectoryProductScanCategory, EbayDirectoryProductSyncCheckpoint, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductSnapshot, EbayLocalProductSnapshotInput, EbayMarketResearchDecisionRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayProductDetails, EbayProductSyncChange, EbayProductSyncRun, EbayPublishComplianceValidation, EbayPublishTask, EbayScrapedPolicyOption, EbayStore, EbayStoreBusinessPolicy, EbayStoreCategory, EbayTitleDecision, EbayTitleDecisionInput, EbayTitleHandoff, EbayTitleStageDraft, EbayTitleStageDraftInput, EliminatedOrigin, EliminatedProductRecord, EliminatedRecordStatus, EliminateRequest, InboundErpIntakeInput, InboundOrigin, InboundProcessingItem, InboundSnapshot, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishDraftUpdate, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, SelectionCatalogItem, SelectionDecision, SelectionImportRequest, SelectionTask, SupplyProductDownload, SupplyWarehouseCode, SupplyWarehouseProduct } from '../../shared/contracts'
 import type { EbayItemSpecificsSection } from '../../shared/ebayItemSpecificsModel'
 import type { EbayShortlistItem, ResearchCollectedItem } from '../../shared/ebayResearch'
 import { complianceCheckFingerprint } from '../../shared/complianceFingerprint'
@@ -315,6 +315,20 @@ export class AppDatabase {
         FOREIGN KEY (store_id) REFERENCES ebay_stores(id) ON DELETE CASCADE
       );
       CREATE INDEX IF NOT EXISTS idx_ebay_content_optimization_store ON ebay_content_optimization_records(store_id, updated_at DESC);
+      CREATE TABLE IF NOT EXISTS ebay_title_stage_drafts (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL,
+        listing_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        selected_title TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(store_id, listing_id, source),
+        FOREIGN KEY (store_id) REFERENCES ebay_stores(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_ebay_title_stage_drafts_store ON ebay_title_stage_drafts(store_id, updated_at DESC);
       CREATE TABLE IF NOT EXISTS ebay_title_decisions (
         id TEXT PRIMARY KEY,
         store_id TEXT NOT NULL,
@@ -1788,6 +1802,19 @@ export class AppDatabase {
     const record:EbayContentOptimizationRecord={...input,id:existing?.id||crypto.randomUUID(),createdAt:existing?.created_at||now,updatedAt:now}
     this.database.prepare(`INSERT INTO ebay_content_optimization_records (id,store_id,listing_id,selected_title,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(store_id,listing_id) DO UPDATE SET selected_title=excluded.selected_title,payload=excluded.payload,updated_at=excluded.updated_at`).run(record.id,record.storeId,record.listingId,record.selectedTitle,JSON.stringify(record),record.createdAt,record.updatedAt)
     return record
+  }
+
+  getEbayTitleStageDrafts(storeId:string,listingId:string):EbayTitleStageDraft[] {
+    const rows=this.database.prepare(`SELECT payload FROM ebay_title_stage_drafts WHERE store_id=? AND listing_id=? ORDER BY updated_at DESC`).all(storeId,listingId) as unknown as Array<{payload:string}>
+    return rows.map(row=>JSON.parse(row.payload) as EbayTitleStageDraft)
+  }
+
+  saveEbayTitleStageDraft(input:EbayTitleStageDraftInput):EbayTitleStageDraft {
+    const existing=this.database.prepare(`SELECT id,created_at FROM ebay_title_stage_drafts WHERE store_id=? AND listing_id=? AND source=?`).get(input.storeId,input.listingId,input.source) as {id:string;created_at:string}|undefined
+    const now=new Date().toISOString()
+    const draft:EbayTitleStageDraft={...input,id:existing?.id||crypto.randomUUID(),createdAt:existing?.created_at||now,updatedAt:now}
+    this.database.prepare(`INSERT INTO ebay_title_stage_drafts (id,store_id,listing_id,source,fingerprint,selected_title,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(store_id,listing_id,source) DO UPDATE SET fingerprint=excluded.fingerprint,selected_title=excluded.selected_title,payload=excluded.payload,updated_at=excluded.updated_at`).run(draft.id,draft.storeId,draft.listingId,draft.source,draft.fingerprint,draft.selectedTitle,JSON.stringify(draft),draft.createdAt,draft.updatedAt)
+    return draft
   }
 
   getEbayTitleDecision(storeId:string,listingId:string):EbayTitleDecision|undefined {

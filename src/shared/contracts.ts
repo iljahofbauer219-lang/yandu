@@ -553,6 +553,25 @@ export interface EbayTitleOptimizationResult {
   factsPageId?:string
 }
 
+/** 标题方案来源：与「原标优化／数据优化」两个选项卡一一对应，草稿按来源分行存放 */
+export type EbayTitleStageSource='ORIGINAL_FACTS'|'MARKET'
+
+/** 标题阶段草稿：生成结果与中文直译按商品＋来源落库，退出流程后重进不再重新付费生成 */
+export interface EbayTitleStageDraft {
+  id:string
+  storeId:string
+  listingId:string
+  source:EbayTitleStageSource
+  fingerprint:string
+  selectedTitle:string
+  result:EbayTitleOptimizationResult
+  translations:Record<string,string>
+  createdAt:string
+  updatedAt:string
+}
+
+export type EbayTitleStageDraftInput=Omit<EbayTitleStageDraft,'id'|'createdAt'|'updatedAt'>
+
 /** 原标优化事实源：服务器最新下载页／回落本地快照／两者皆空 */
 export type EbayTitleFactsSource='SERVER_PAGE'|'LOCAL_SNAPSHOT'|'NONE'
 /** 事实源不可用的分层原因，供界面给全文中文指引 */

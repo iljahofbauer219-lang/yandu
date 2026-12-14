@@ -27,12 +27,13 @@ import { EBAY_MARKET_QUERY_MAX_LENGTH, normalizeEbayMarketQuery } from '../share
 import { EBAY_GLOSS_FAILURE_UNKNOWN, describeEbayGlossFailure } from '../shared/ebayGlossFailure'
 import { auditEbayTitle } from '../shared/ebayTitleAudit'
 import { formatEbayTitleFactsSummary } from '../shared/ebayTitleFactsSource'
+import { buildEbayTitleStageDraftFingerprint, isEbayTitleStageDraftFresh, pendingEbayTitleVariantTranslations } from '../shared/ebayTitleStageDraft'
 import { topMarketingSearchTerms } from '../shared/ebayImageCategoryPlan'
 import { buildSourceComplianceChecks } from '../shared/ebayImageSimpleLane'
 import { declaredRemoteImageSize } from '../shared/ebayImageSourceSize'
 import { isDefinitelyDeadImage } from '../shared/ebayDeadImage'
 import type { EbayTitleDecision } from '../shared/contracts'
-import type { EbayTitleFactsPreview } from '../shared/contracts'
+import type { EbayTitleFactsPreview, EbayTitleStageDraftInput } from '../shared/contracts'
 import { badgeFallbackScore } from '../shared/badgeScore'
 import { shouldAutoEnterGigaLogin } from '../shared/supplyAutoEnter'
 import { inferCandidateGigaIndex, missingCandidateFacts } from '../shared/candidateFactsGate'
@@ -4341,11 +4342,12 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   },[selectedListing?.id,selectedTitleEnglish,selectedTranslatedTitle])
   useEffect(()=>{
     const variants=titleResult?.variants||[]
-    if(!variants.length){setTitleVariantTranslationLoading(false);return}
+    const pendingTitles=pendingEbayTitleVariantTranslations(variants,titleVariantTranslations)
+    if(!pendingTitles.length){setTitleVariantTranslationLoading(false);return}
     let cancelled=false
-    const titleById=new Map(variants.map((variant,index)=>[`TITLE_VARIANT_${index}`,variant.title]))
+    const titleById=new Map(pendingTitles.map((variant,index)=>[`TITLE_VARIANT_${index}`,variant.title]))
     setTitleVariantTranslationLoading(true)
-    void window.desktop.ebay.translateContent({segments:variants.map((variant,index)=>({id:`TITLE_VARIANT_${index}`,english:variant.title}))}).then(result=>{
+    void window.desktop.ebay.translateContent({segments:pendingTitles.map((variant,index)=>({id:`TITLE_VARIANT_${index}`,english:variant.title}))}).then(result=>{
       if(cancelled)return
       const translations:Record<string,string>={}
       result.segments.forEach(segment=>{
@@ -4353,10 +4355,20 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         const chinese=segment.chinese.trim()
         if(title&&chinese&&chinese!==title)translations[title]=chinese
       })
-      setTitleVariantTranslations(current=>({...current,...translations}))
+      if(Object.keys(translations).length)setTitleVariantTranslations(current=>({...current,...translations}))
     }).catch(()=>undefined).finally(()=>{if(!cancelled)setTitleVariantTranslationLoading(false)})
     return()=>{cancelled=true}
-  },[titleResult])
+  },[titleResult,titleVariantTranslations])
+  // 生成结果与中文直译按商品＋来源落库：中途退出流程后重进可直接恢复，不再重新付费生成
+  const persistTitleStageDraft=(result:EbayTitleOptimizationResult,selected:string,translations:Record<string,string>)=>{
+    if(!activeStore||!selectedListing)return
+    const input:EbayTitleStageDraftInput={storeId:activeStore.id,listingId:selectedListing.listingId,source:titleSourceTab,fingerprint:buildEbayTitleStageDraftFingerprint({originalTitle:selectedOriginalTitle||selectedListing.title||'',source:titleSourceTab,researchSnapshotId:marketResearch?.id||''}),selectedTitle:selected,result,translations}
+    void window.desktop.ebay.saveTitleStageDraft(input).catch(reason=>setEbayError(readableError(reason,'标题方案草稿保存失败：本次生成结果在退出后可能需要重新生成（会调用模型）；请稍后重试，或重新进入该商品再试一次。')))
+  }
+  useEffect(()=>{
+    if(!activeStore||!selectedListing||!titleResult)return
+    persistTitleStageDraft(titleResult,selectedTitle,titleVariantTranslations)
+  },[activeStore?.id,selectedListing?.listingId,titleResult,selectedTitle,titleVariantTranslations,titleSourceTab,marketResearch?.id])
   const currentEnglishDescription=titleResult?.description||contentResult?.englishDescription||''
   const currentContentTranslation=contentResult?reconcileEbayContentTranslation(currentEnglishDescription,contentResult.translation):null
   const staleContentTranslationCount=currentContentTranslation?.segments.filter(segment=>segment.status!=='SYNCED').length||0
@@ -4561,12 +4573,19 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
       window.desktop.ebay.marketResearch(activeStore.id,selectedListing.listingId),
       window.desktop.ebay.marketResearchHistory(activeStore.id,selectedListing.listingId),
       window.desktop.ebay.titleDecision(activeStore.id,selectedListing.listingId),
-      window.desktop.ebay.contentOptimization(activeStore.id,selectedListing.listingId)
-    ]).then(([snapshot,history,decision,contentRecord])=>{
+      window.desktop.ebay.contentOptimization(activeStore.id,selectedListing.listingId),
+      window.desktop.ebay.titleStageDrafts(activeStore.id,selectedListing.listingId)
+    ]).then(([snapshot,history,decision,contentRecord,stageDrafts])=>{
       setMarketResearchHistory(history)
       if(snapshot){setMarketResearch(snapshot);setResearchPeriod(snapshot.periodDays===30||snapshot.periodDays===365?snapshot.periodDays:90)}
+      // 草稿按指纹判定新鲜：原标题或所依据的市场快照变了即过期，过期只提示、绝不自动重新生成
+      const freshDrafts=(stageDrafts||[]).filter(draft=>isEbayTitleStageDraftFresh(draft.fingerprint,buildEbayTitleStageDraftFingerprint({originalTitle:selectedOriginalTitle||selectedListing.title||'',source:draft.source,researchSnapshotId:snapshot?.id||''})))
+      freshDrafts.forEach(draft=>{titleDraftStore.current[draft.source]={result:draft.result,selectedTitle:draft.selectedTitle}})
+      if(freshDrafts.length)setTitleVariantTranslations(current=>({...current,...Object.assign({},...freshDrafts.map(draft=>draft.translations||{}))}))
       const currentDecision=decision&&hasCurrentEbayTitleVariants(decision.variants)
-      const currentContent=currentDecision&&contentRecord?.selectedTitle===decision.selectedTitle?contentRecord:undefined
+      const activeDraft=freshDrafts.find(draft=>draft.source===titleSourceTab)
+      const restoredTitle=currentDecision?decision.selectedTitle:(activeDraft?.selectedTitle||'')
+      const currentContent=contentRecord&&restoredTitle&&contentRecord.selectedTitle===restoredTitle?contentRecord:undefined
       if(currentDecision){
         setTitleDecision(decision)
         const restoredResult:EbayTitleOptimizationResult={originalTitle:decision.originalTitle,optimizedTitle:decision.selectedTitle,keywords:decision.variants.find(item=>item.id===decision.selectedVariantId)?.keywords||[],rationale:'已从第四阶段标题审核记录恢复',model:'saved-title-decision',variants:decision.variants,itemSpecifics:[],description:currentContent?.result.englishDescription||''}
@@ -4574,6 +4593,13 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         setSelectedTitle(decision.selectedTitle||pickDefaultFactsTitleVariant(restoredResult))
         setContentResult(currentContent?.result||null)
         setContentResultTitle(currentContent?.selectedTitle||'')
+      }else if(activeDraft){
+        setTitleDecision(null)
+        setTitleResult(activeDraft.result)
+        setSelectedTitle(activeDraft.selectedTitle||pickDefaultFactsTitleVariant(activeDraft.result))
+        setContentResult(currentContent?.result||null)
+        setContentResultTitle(currentContent?.selectedTitle||'')
+        setNotice('已恢复上次生成的标题方案与中文直译，无需重新生成，也不会再调用模型。')
       }else{
         setTitleDecision(null)
         setTitleResult(null)
@@ -4581,6 +4607,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         setContentResult(null)
         setContentResultTitle('')
         if(decision)setNotice('检测到旧版3套标题方案，请点击“依据市场决策重新生成”生成新版6套方案。')
+        else if(stageDrafts?.length)setNotice('上次生成的标题方案已过期（原标题或市场检索数据已变化），系统没有自动恢复；如需使用，请点击生成按钮重新生成（会调用模型）。')
       }
     }).catch(reason=>setEbayError(readableError(reason,'市场数据读取失败')))
     return ()=>{cancelled=true}
@@ -5658,7 +5685,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             <button type="button" role="tab" aria-selected={titleSourceTab==='MARKET'} className={titleSourceTab==='MARKET'?'active':''} onClick={()=>switchTitleSourceTab('MARKET')}>数据优化</button>
           </div>
           {titleSourceTab==='ORIGINAL_FACTS'&&<section className="ebay-market-research ebay-title-facts-panel">
-            <div className="ebay-market-controls"><div className="ebay-title-facts-summary"><b>事实源：原标题＋产品下载页内容</b><small>{titleFactsPreviewBusy?'正在读取本次生成要用的事实源…':titleFactsPreview?formatEbayTitleFactsSummary(titleFactsPreview):(titleFactsPreviewError||'尚未读取事实源，请点击「重试读取」。')}</small></div><label>核心商品词<input value={researchQuery} maxLength={EBAY_MARKET_QUERY_MAX_LENGTH} onChange={event=>updateResearchQuery(event.target.value)} placeholder="例如 Jersey Display Frame"/></label><div className="ebay-market-actions"><button type="button" disabled={titleFactsPreviewBusy||!selectedListing} onClick={()=>void loadTitleFactsPreview()}>{titleFactsPreviewBusy?'正在读取…':'重试读取'}</button><button className="primary" disabled={busy==='optimize-title-facts'||!selectedOriginalTitleVerified||titleFactsPreviewBusy||!titleFactsPreview||titleFactsPreview.source==='NONE'} onClick={()=>void optimizeTitleFromFacts()}>{busy==='optimize-title-facts'?'正在生成两套标题方案…':'生成标题方案'}</button></div></div>
+            <div className="ebay-market-controls"><div className="ebay-title-facts-summary"><b>事实源：原标题＋产品下载页内容</b><small>{titleFactsPreviewBusy?'正在读取本次生成要用的事实源…':titleFactsPreview?formatEbayTitleFactsSummary(titleFactsPreview):(titleFactsPreviewError||'尚未读取事实源，请点击「重试读取」。')}</small></div><label>核心商品词<input value={researchQuery} maxLength={EBAY_MARKET_QUERY_MAX_LENGTH} onChange={event=>updateResearchQuery(event.target.value)} placeholder="例如 Jersey Display Frame"/></label><div className="ebay-market-actions"><button type="button" disabled={titleFactsPreviewBusy||!selectedListing} onClick={()=>void loadTitleFactsPreview()}>{titleFactsPreviewBusy?'正在读取…':'重试读取'}</button><button className="primary" disabled={busy==='optimize-title-facts'||!selectedOriginalTitleVerified||titleFactsPreviewBusy||!titleFactsPreview||titleFactsPreview.source==='NONE'} onClick={()=>void optimizeTitleFromFacts()}>{busy==='optimize-title-facts'?'正在生成两套标题方案…':titleResult?'重新生成两套标题方案（会调用模型）':'生成标题方案'}</button></div></div>
           </section>}
           {titleSourceTab==='MARKET'&&<section className="ebay-market-research">
             <div className="ebay-market-controls"><label>核心商品词<input value={researchQuery} maxLength={EBAY_MARKET_QUERY_MAX_LENGTH} onChange={event=>updateResearchQuery(event.target.value)} placeholder="例如 Jersey Display Frame"/></label><label>时间范围<select value={researchPeriod} onChange={event=>setResearchPeriod(Number(event.target.value) as 30|90|365)}><option value={30}>近30天</option><option value={90}>近90天</option><option value={365}>近365天</option></select></label><label className="ebay-market-channel"><input type="checkbox" checked={omkarFallbackAllowed} onChange={event=>setOmkarFallbackAllowed(event.target.checked)}/><span>研究页无结果时允许改用 Omkar API</span></label><div className="ebay-market-actions"><button className="primary" disabled={busy==='market-research'||!researchQuery.trim()} onClick={()=>void runMarketResearch()}>{busy==='market-research'?'正在读取已成交数据…':'检索已成交市场数据'}</button></div>{(()=>{if(!researchQuery.trim()||researchQueryGlossPending)return null;const gloss=ebayMarketTermDisplayGloss(researchQuery,researchQueryGloss||undefined,marketUnavailable);return gloss?<small className="ebay-market-term-translation ebay-market-query-translation">中文：{gloss}</small>:null})()}</div>
@@ -5704,7 +5731,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             </>:<div className="ebay-ai-placeholder">填写或确认核心商品词后点击“搜索并分析市场”。系统将在后台读取真实 eBay 数据，并保持当前 AI 优化页面不跳转。</div>}
           </section> */}
           {titleResult?<section className="ebay-title-review"><header><div><b>{titleSourceTab==='ORIGINAL_FACTS'?'两套标题方案审核与确认':'六套标题方案审核与确认'}</b></div><span className={titleDecisionCurrent?'confirmed':'pending'}>{titleDecisionCurrent?'已确认':'待确认'}</span></header><div className="ebay-title-variants">{titleResult.variants.map(variant=>{const audit=auditEbayTitle(variant.title,selectedOriginalTitle,confirmedTermsForAudit,titleAuditVerifiedFacts);const idealLength=audit.characterCount>=62&&audit.characterCount<=80;return <label className={selectedTitle===variant.title?'selected':''} key={variant.id}><input type="radio" name="title-variant" checked={selectedTitle===variant.title} onChange={()=>setSelectedTitle(variant.title)}/><span><b>{variant.name}</b><em>{audit.characterCount}/80</em></span><strong>{variant.title}</strong><div className="ebay-title-chinese"><small>中文直译</small><p>{titleVariantTranslations[variant.title]||(titleVariantTranslationLoading?'正在生成中文直译…':'中文直译暂不可用')}</p></div><div className="ebay-title-audit-badges"><em className={audit.withinLimit?'pass':'fail'}>{audit.withinLimit?'不超过80字':'超过80字'}</em><em className={idealLength?'pass':'recommend'}>{idealLength?'长度62–80字':'已核实信息不足62字'}</em><em className={audit.duplicateTerms.length?'fail':'pass'}>{audit.duplicateTerms.length?`重复：${audit.duplicateTerms.join('、')}`:'无重复词'}</em><em className={audit.unverifiedTerms.length?'fail':'pass'}>{audit.unverifiedTerms.length?`未核实：${audit.unverifiedTerms.join('、')}`:'商品事实已核对'}</em></div><small>{titleSourceTab==='ORIGINAL_FACTS'?'不依赖市场词':`命中市场词：${audit.confirmedTermHits.join('、')||'无'}`}{variant.rationale?` · ${variant.rationale}`:''}</small></label>})}</div><div className="ebay-title-comparison"><article><small>eBay 原标题</small><b>{selectedOriginalTitle}</b><div className="ebay-title-chinese ebay-title-comparison-translation"><small>中文直译</small><p>{selectedTitleChinese||'中文直译暂不可用'}</p></div></article><article><small>待采用标题</small><b>{selectedTitle}</b><div className="ebay-title-chinese ebay-title-comparison-translation"><small>中文直译</small><p>{titleVariantTranslations[selectedTitle]||(titleVariantTranslationLoading?'正在生成中文直译…':'中文直译暂不可用')}</p></div></article></div><footer><div>{selectedTitleAudit?.passed?<><b>自动检查通过</b><small>{titleSourceTab==='ORIGINAL_FACTS'?'不依赖市场词':`命中市场词：${selectedTitleAudit.confirmedTermHits.join('、')}`}</small></>:<><b>自动检查未通过</b><small>{selectedTitleAudit?.unverifiedTerms.length?`存在未核实词：${selectedTitleAudit.unverifiedTerms.join('、')}`:'请选择合格方案'}</small></>}</div><button className="primary" disabled={!selectedTitleAudit?.passed||busy==='confirm-title'||titleDecisionCurrent} onClick={()=>void confirmTitleDecision()}>{busy==='confirm-title'?'保存审核中…':titleDecisionCurrent?'标题已确认':'确认采用此标题'}</button></footer>{titleDecision&&!titleDecisionCurrent&&<div className="ebay-title-stale">已有审核记录，但证据或当前选择已变化，需要重新确认。</div>}</section>:<div className="ebay-ai-placeholder">{titleSourceTab==='ORIGINAL_FACTS'?'点击「生成标题方案」，基于原标题与产品下载页内容产出两套可选标题。':!marketResearch?'请先检索 eBay 已成交市场数据。':!marketResearchCurrent?'检索条件已变化，请重新检索已成交市场数据。':confirmedMarketTerms?'已确认市场词，可以生成标题方案。':'请至少确认一个与商品事实一致的市场词。'}</div>}
-          {titleSourceTab==='MARKET'&&<button className="primary" disabled={busy==='optimize-title'||!selectedOriginalTitleVerified||!marketResearchCurrent||marketDecision?.titleReadiness==='BLOCKED'||!confirmedMarketTerms} onClick={()=>void optimizeTitle()}>{busy==='optimize-title'?'正在生成六套标题方案…':titleResult?'换一批六套标题方案':'生成六套标题方案'}</button>}
+          {titleSourceTab==='MARKET'&&<button className="primary" disabled={busy==='optimize-title'||!selectedOriginalTitleVerified||!marketResearchCurrent||marketDecision?.titleReadiness==='BLOCKED'||!confirmedMarketTerms} onClick={()=>void optimizeTitle()}>{busy==='optimize-title'?'正在生成六套标题方案…':titleResult?'重新生成六套标题方案（会调用模型）':'生成六套标题方案'}</button>}
           {titleDecision&&<section className={`ebay-title-save-state ${titleDecisionCurrent?'saved':'stale'}`}><span>{titleDecisionCurrent?'✓':'!'}</span><div><b>{titleDecisionCurrent?'标题方案已确认并保存':'标题方案已变化，需要重新确认'}</b><p>{titleDecisionCurrent?'本环节只保存标题和证据快照，不会打开或写入 eBay。完成其他优化后，在“线上发布”统一检查并交付。':'市场证据或当前选择已变化，旧标题不会进入最终发布资料。'}</p></div><em>{titleDecisionCurrent?'等待最终发布确认':'待重新确认'}</em></section>}
         </div>}
         {optimizeMode==='image'&&<div className="ebay-image-workbench">
