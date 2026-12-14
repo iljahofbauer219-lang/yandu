@@ -9,7 +9,9 @@ describe('标题优化市场研究布局', () => {
     expect(css).toMatch(/\.ebay-title-workbench \.ebay-market-controls:has\(\.ebay-market-channel\)\s*\{[^}]*grid-template-columns:minmax\(180px,300px\) 110px auto minmax\(0,1fr\)/)
     expect(css).toMatch(/\.ebay-title-workbench \.ebay-market-controls \.ebay-market-channel\s*\{[^}]*grid-column:4/)
     expect(css).toMatch(/\.ebay-title-workbench \.ebay-market-actions\s*\{[^}]*grid-column:3/)
-    expect(css).toMatch(/\.ebay-title-workbench \.ebay-market-controls>\.ebay-market-query-translation\s*\{[^}]*grid-column:1;grid-row:2/)
+    expect(css).toMatch(/\.ebay-title-workbench \.ebay-market-label-row\s*\{[^}]*display:flex/)
+    expect(css).toMatch(/\.ebay-title-workbench \.ebay-market-label-row \.ebay-market-query-translation\s*\{[^}]*display:inline/)
+    expect(css).not.toContain('.ebay-market-controls>.ebay-market-query-translation')
     expect(source).toContain('ebay-market-query-translation')
   })
   it('结论与关键词使用可读字号，长文本允许换行', () => {
@@ -28,7 +30,10 @@ describe('标题优化市场研究布局', () => {
     expect(source).toContain('const marketUnavailable=new Set((marketResearch?.zhUnavailable||[]).map(term=>term.toLowerCase()))')
     expect(source).toContain('return gloss?<i>中文：{gloss}</i>:null')
     expect(source).toContain('return gloss?<i className="ebay-market-term-translation">中文：{gloss}</i>:null')
-    expect(source).toContain('return gloss?<small className="ebay-market-term-translation ebay-market-query-translation">中文：{gloss}</small>:null')
+    expect(source).toContain('const queryGlossText=researchQuery.trim()?ebayMarketTermDisplayGloss(researchQuery,researchQueryGloss||undefined,marketUnavailable):null')
+    expect(source).toContain('const marketQueryGlossChip=researchQueryGlossPending?null:queryGlossText?<small className="ebay-market-term-translation ebay-market-query-translation">中文：{queryGlossText}</small>:null')
+    expect(source).toContain('const factsQueryGlossChip=queryGlossText?<small className="ebay-market-term-translation ebay-market-query-translation">中文：{queryGlossText}</small>:null')
+    expect(source.match(/<span className="ebay-market-label-row">核心商品词/g)).toHaveLength(2)
   })
   it('候选市场词显示核对原则与商品事实边界', () => {
     expect(source).toContain('候选市场词核对原则')

@@ -18,14 +18,25 @@ function clockText(value: string): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-/** 面板事实源摘要：必须报本次生成实际采用的事实源与条数，不能只报本地快照（货盘产品本地恒为空） */
+/** 面板事实源摘要：只报本次生成实际采用的条数与读取时间，来源细节交给标题与悬停提示，避免把这一行撑得过长 */
 export function formatEbayTitleFactsSummary(preview: EbayTitleFactsPreview): string {
   if (preview.source === 'SERVER_PAGE') {
-    return `本次生成使用服务器下载页 ${preview.pageId || '（页号未取得）'} 的事实：属性 ${preview.specsCount} 条 · 正文 ${preview.descriptionChars} 字（读取于 ${clockText(preview.fetchedAt)}）。`
+    return `属性 ${preview.specsCount} 条 · 正文 ${preview.descriptionChars} 字（读取于 ${clockText(preview.fetchedAt)}）。`
   }
   const reason = preview.failure ? describeEbayTitleFactsFailure(preview.failure) : ''
   if (preview.source === 'LOCAL_SNAPSHOT') {
     return `已回落本地快照：属性 ${preview.specsCount} 条 · 正文 ${preview.descriptionChars} 字。${reason}`
   }
   return `没有可用事实，本次无法生成标题方案。${reason}`
+}
+
+/** 来源细节：面板悬停提示用，保留服务器下载页页号，不占正文一行 */
+export function formatEbayTitleFactsSourceDetail(preview: EbayTitleFactsPreview): string {
+  if (preview.source === 'SERVER_PAGE') {
+    return `本次生成使用服务器下载页 ${preview.pageId || '（页号未取得）'} 的事实。`
+  }
+  if (preview.source === 'LOCAL_SNAPSHOT') {
+    return '本次生成已回落本地快照。'
+  }
+  return '本次生成没有可用事实。'
 }

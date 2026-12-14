@@ -4,7 +4,7 @@
  * 失败原因分层且为全文中文并带动作入口，不留英文技术串。
  */
 import { describe, expect, it } from 'vitest'
-import { describeEbayTitleFactsFailure, formatEbayTitleFactsSummary } from '../ebayTitleFactsSource'
+import { describeEbayTitleFactsFailure, formatEbayTitleFactsSourceDetail, formatEbayTitleFactsSummary } from '../ebayTitleFactsSource'
 import type { EbayTitleFactsFailure, EbayTitleFactsPreview } from '../contracts'
 
 const serverPreview: EbayTitleFactsPreview = {
@@ -19,13 +19,21 @@ const serverPreview: EbayTitleFactsPreview = {
 }
 
 describe('原标优化事实源文案', () => {
-  it('服务器下载页：摘要报服务器条数，不再只报本地快照', () => {
+  it('服务器下载页：摘要只报条数与读取时间，来源细节交给标题与悬停提示', () => {
     const text = formatEbayTitleFactsSummary(serverPreview)
-    expect(text).toContain('服务器下载页')
-    expect(text).toContain('mXTChWVMqP6DK_5P')
     expect(text).toContain('13')
     expect(text).toContain('2330')
+    expect(text).toContain('读取于')
+    expect(text).not.toContain('本次生成使用服务器下载页')
     expect(text).not.toContain('本地快照属性')
+    const detail = formatEbayTitleFactsSourceDetail(serverPreview)
+    expect(detail).toContain('服务器下载页')
+    expect(detail).toContain('mXTChWVMqP6DK_5P')
+  })
+
+  it('回落本地快照与无事实：来源细节各自点明，不与摘要抢行', () => {
+    expect(formatEbayTitleFactsSourceDetail({ ...serverPreview, source: 'LOCAL_SNAPSHOT' })).toContain('本地快照')
+    expect(formatEbayTitleFactsSourceDetail({ ...serverPreview, source: 'NONE' })).toContain('没有可用事实')
   })
 
   it('回落本地快照：摘要点明已回落并附原因', () => {

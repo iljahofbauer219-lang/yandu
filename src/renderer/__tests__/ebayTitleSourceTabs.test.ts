@@ -153,6 +153,32 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     expect(restore).toContain('decision.selectedTitle||pickDefaultFactsTitleVariant(')
   })
 
+  it('原标优化卡核心商品词也带中文释义，且与标签同行、不另占一行', () => {
+    const panel = factsPanelSlice()
+    expect(panel).toContain('<span className="ebay-market-label-row">核心商品词{factsQueryGlossChip}</span>')
+    expect(panel).not.toContain('researchQueryGlossPending)return null')
+    expect(css).toContain('.ebay-market-label-row')
+  })
+
+  it('数据优化卡释义同样并入标签行，不再挂在控件末尾', () => {
+    const market = app.slice(app.indexOf("{titleSourceTab==='MARKET'&&<section"), app.indexOf('{queryGlossFailure&&', app.indexOf("{titleSourceTab==='MARKET'&&<section")))
+    expect(market).toContain('<span className="ebay-market-label-row">核心商品词{marketQueryGlossChip}</span>')
+    expect(market).not.toContain('ebay-market-query-translation">中文：{gloss}')
+  })
+
+  it('事实源摘要行只留条数与读取时间，来源细节进悬停提示', () => {
+    const panel = factsPanelSlice()
+    expect(panel).toContain('title={titleFactsPreview?formatEbayTitleFactsSourceDetail(titleFactsPreview):undefined}')
+    expect(app).toContain('formatEbayTitleFactsSourceDetail')
+  })
+
+  it('原标优化卡显示释义不发起付费释义请求', () => {
+    const anchor = app.indexOf('输入词与已检索快照不一致时停稳 0.7s 自动补翻译')
+    const effect = app.slice(anchor, anchor + 400)
+    expect(effect).toContain("if(titleSourceTab!=='MARKET')return")
+    expect(app).toContain('const factsQueryGlossChip=queryGlossText?')
+  })
+
   it('删除文案后清掉其专属样式与死代码', () => {
     expect(css).not.toContain('.ebay-selected-source-meta')
     expect(css).not.toContain('.ebay-title-source-chip')
