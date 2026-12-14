@@ -51,7 +51,7 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     expect(app).toContain("source:'ORIGINAL_FACTS'")
     expect(app).toContain('factsKey:')
     const current = app.slice(app.indexOf('const titleDecisionCurrent='), app.indexOf('const titleDecisionCurrent=') + 500)
-    expect(current).toContain(".source==='ORIGINAL_FACTS'")
+    expect(current).toContain("titleDecisionSource==='ORIGINAL_FACTS'")
     expect(current).toContain('factsKey')
   })
 
@@ -148,7 +148,8 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
   })
 
   it('从审核记录恢复时保留已确认的选中标题，仅在缺省时回落到原标精简型', () => {
-    const restore = app.slice(app.indexOf('const currentDecision=decision&&hasCurrentEbayTitleVariants'), app.indexOf('const currentDecision=decision&&hasCurrentEbayTitleVariants') + 1200)
+    const anchor = 'const currentDecision=decision&&decisionSource===titleSourceTab&&ebayTitleVariantsMatchSource('
+    const restore = app.slice(app.indexOf(anchor), app.indexOf(anchor) + 1800)
     expect(restore).toContain('decision.selectedTitle||pickDefaultFactsTitleVariant(')
   })
 

@@ -38,7 +38,7 @@ describe('标题阶段草稿 · 渲染层', () => {
 
   it('草稿兜底恢复标题方案、直译与详情内容', () => {
     const restore = restoreSlice()
-    expect(restore).toContain('const activeDraft=freshDrafts.find(draft=>draft.source===titleSourceTab)')
+    expect(restore).toContain('const activeDraft=usableDrafts.find(draft=>draft.source===titleSourceTab)')
     expect(restore).toContain('setTitleResult(activeDraft.result)')
     expect(restore).toContain('freshDrafts.map(draft=>draft.translations||{})')
     expect(restore).toContain('contentRecord.selectedTitle===restoredTitle')

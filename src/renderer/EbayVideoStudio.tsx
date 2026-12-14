@@ -78,11 +78,14 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
   const [verifyingCapabilityId,setVerifyingCapabilityId]=useState('')
   const [error,setError]=useState('')
   const [selectedProjectId,setSelectedProjectId]=useState('')
-  /** 视频生成模式：ORIGINAL=使用原视频，GENERATE=生成新视频，SKIP=跳过视频 */
-  const [videoMode,setVideoMode]=useState<'ORIGINAL'|'GENERATE'|'SKIP'>('GENERATE')
+  /** 视频生成模式：ORIGINAL=使用原视频，GENERATE=生成新视频，SKIP=跳过视频；null=未手动选择，按原视频有无取默认 */
+  const [videoMode,setVideoMode]=useState<'ORIGINAL'|'GENERATE'|'SKIP'|null>(null)
   /** 内置播放器加载失败的视频（链接不可达或编码不支持），提供系统浏览器预览回落 */
   const [undecodableVideoUrls,setUndecodableVideoUrls]=useState<string[]>([])
   const [originalVideoConfirmed,setOriginalVideoConfirmed]=useState(false)
+  /** 原视频可能由父级异步补齐，故默认必须派生而非写死初值，否则会先闪一下「生成新视频」 */
+  const defaultVideoMode:'ORIGINAL'|'SKIP'=originalVideoUrls.length?'ORIGINAL':'SKIP'
+  const activeVideoMode=videoMode==='ORIGINAL'&&!originalVideoUrls.length?defaultVideoMode:(videoMode??defaultVideoMode)
 
   useEffect(()=>{
     setNarrationText(defaultNarration(title,storyboard))
@@ -91,8 +94,8 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
     setProgress(null)
     setError('')
     setSelectedProjectId('')
-    // 重置视频模式为默认"生成新视频"
-    setVideoMode('GENERATE')
+    // 切换商品时清掉手动选择，回到按新商品原视频有无派生的默认
+    setVideoMode(null)
     setOriginalVideoConfirmed(false)
     setUndecodableVideoUrls([])
   },[listingId])
@@ -211,20 +214,20 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
     <section className="ebay-video-mode-selector">
       <header><b>视频来源</b><small>选择使用原产品视频、生成新视频或跳过此步骤</small></header>
       <div className="ebay-video-mode-options">
-        <button type="button" className={`ebay-video-mode-option${videoMode==='ORIGINAL'?' active':''}${originalVideoUrls.length===0?' disabled':''}`} disabled={originalVideoUrls.length===0} onClick={()=>setVideoMode('ORIGINAL')}>
+        <button type="button" className={`ebay-video-mode-option${activeVideoMode==='ORIGINAL'?' active':''}${originalVideoUrls.length===0?' disabled':''}`} disabled={originalVideoUrls.length===0} onClick={()=>setVideoMode('ORIGINAL')}>
           <span className="ebay-video-mode-icon">🎬</span>
           <span className="ebay-video-mode-label">使用原视频</span>
-          <small className="ebay-video-mode-hint">{originalVideoUrls.length?`检测到 ${originalVideoUrls.length} 个产品视频`:'当前产品无可用视频'}</small>
+          <small className="ebay-video-mode-hint">{originalVideoUrls.length?`检测到 ${originalVideoUrls.length} 个产品视频（默认）`:'当前产品无可用视频'}</small>
         </button>
-        <button type="button" className={`ebay-video-mode-option${videoMode==='GENERATE'?' active':''}`} onClick={()=>setVideoMode('GENERATE')}>
+        <button type="button" className={`ebay-video-mode-option${activeVideoMode==='GENERATE'?' active':''}`} onClick={()=>setVideoMode('GENERATE')}>
           <span className="ebay-video-mode-icon">✨</span>
           <span className="ebay-video-mode-label">生成新视频</span>
-          <small className="ebay-video-mode-hint">AI 根据图片和描述生成 15 秒视频（默认）</small>
+          <small className="ebay-video-mode-hint">AI 根据图片和描述生成 15 秒视频</small>
         </button>
-        <button type="button" className={`ebay-video-mode-option${videoMode==='SKIP'?' active':''}`} onClick={()=>setVideoMode('SKIP')}>
+        <button type="button" className={`ebay-video-mode-option${activeVideoMode==='SKIP'?' active':''}`} onClick={()=>setVideoMode('SKIP')}>
           <span className="ebay-video-mode-icon">⏭️</span>
           <span className="ebay-video-mode-label">不制作视频</span>
-          <small className="ebay-video-mode-hint">跳过视频制作，直接进入下一步售价设定</small>
+          <small className="ebay-video-mode-hint">{`跳过视频制作，直接进入下一步售价设定${originalVideoUrls.length?'':'（默认）'}`}</small>
         </button>
       </div>
       {originalVideoUrls.length===0&&canBackfillVideos&&<div className="ebay-video-backfill-row"><small>服务器产品页暂无视频块（该档案可能下载于视频链路上线前）。</small><button type="button" disabled={backfillingVideos} onClick={onBackfillVideos}>{backfillingVideos?'正在重新下载图文…':'重新下载补视频'}</button></div>}
@@ -235,7 +238,7 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
     {error&&<div className="ebay-video-studio-error">{error}</div>}
 
     {/* 原视频模式：显示视频预览 */}
-    {videoMode==='ORIGINAL'&&originalVideoUrls.length>0&&<section className="ebay-video-original-preview">
+    {activeVideoMode==='ORIGINAL'&&originalVideoUrls.length>0&&<section className="ebay-video-original-preview">
       <header><b>原产品视频预览</b><small>将直接使用以下视频，不进行 AI 生成</small></header>
       <div className="ebay-video-original-grid">
         {originalVideoUrls.map((url,index)=><figure key={index}>
@@ -248,7 +251,7 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
     </section>}
 
     {/* 生成新视频模式：显示原有的完整生成界面 */}
-    {videoMode==='GENERATE'&&<div className="ebay-video-generate-content">
+    {activeVideoMode==='GENERATE'&&<div className="ebay-video-generate-content">
 
     {configuration&&<section className="ebay-video-capabilities">
       <header>
@@ -321,7 +324,7 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
     </div>}
 
     {/* SKIP 模式：显示跳过提示 */}
-    {videoMode==='SKIP'&&<section className="ebay-video-skip-notice">
+    {activeVideoMode==='SKIP'&&<section className="ebay-video-skip-notice">
       <header><b>已跳过视频制作</b><small>此商品将不包含视频直接进入下一步售价设定</small></header>
       <p>您可以在后续需要时重新进入此页面生成视频。</p>
     </section>}
