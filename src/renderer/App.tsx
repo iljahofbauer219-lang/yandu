@@ -3820,6 +3820,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [manuallyAcceptedShots,setManuallyAcceptedShots]=useState<Record<string,string>>({})
   const [finalImageInspection,setFinalImageInspection]=useState<EbayImageInspectionReport|null>(null)
   const [finalImageChecking,setFinalImageChecking]=useState(false)
+  const [finalImageCheckError,setFinalImageCheckError]=useState('')
   // 最终图集检查确认「地址已失效且本机无字节」的原图：整单保存不再被它卡死，但必须从最终图集里剔除并点名
   const [deadSourceUrls,setDeadSourceUrls]=useState<string[]>([])
   const probedSourceUrls=useRef(new Set<string>())
@@ -5397,15 +5398,36 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     setFinalImageChecking(true)
     const timer=window.setTimeout(()=>{
       void window.desktop.ebay.inspectFinalImages(finalImageUrls).then(report=>{
-        if(!cancelled)setFinalImageInspection(report)
+        if(!cancelled){setFinalImageInspection(report);setFinalImageCheckError('')}
       }).catch(reason=>{
-        if(!cancelled)setEbayError(readableError(reason,'最终图片自动检查失败'))
+        if(!cancelled)setFinalImageCheckError(readableError(reason,'最终图片自动检查失败，可点击「立即重新检查最终图集」重试。'))
       }).finally(()=>{
         if(!cancelled)setFinalImageChecking(false)
       })
     },400)
     return()=>{cancelled=true;window.clearTimeout(timer);setFinalImageChecking(false)}
   },[finalImageFingerprint])
+  const runFinalImageInspectionNow=async()=>{
+    if(!finalImageUrls.length||finalImageChecking)return
+    setFinalImageChecking(true)
+    setFinalImageCheckError('')
+    try{
+      setFinalImageInspection(await window.desktop.ebay.inspectFinalImages(finalImageUrls))
+    }catch(reason){
+      setFinalImageCheckError(readableError(reason,'最终图片自动检查失败，可点击「立即重新检查最终图集」重试。'))
+    }finally{
+      setFinalImageChecking(false)
+    }
+  }
+  // 检查在途被取消或失败后图集仍在但报告为空：自动补跑，同一图集最多两次防死循环
+  const finalImageHealRef=useRef({key:'',count:0})
+  useEffect(()=>{
+    if(!finalImageUrls.length||finalImageChecking||finalImageInspection||finalImageCheckError)return
+    if(finalImageHealRef.current.key!==finalImageFingerprint)finalImageHealRef.current={key:finalImageFingerprint,count:0}
+    if(finalImageHealRef.current.count>=2)return
+    const timer=window.setTimeout(()=>{finalImageHealRef.current.count+=1;void runFinalImageInspectionNow()},1200)
+    return()=>window.clearTimeout(timer)
+  },[finalImageFingerprint,finalImageChecking,finalImageInspection,finalImageCheckError])
   useEffect(()=>{setDeadSourceUrls([]);probedSourceUrls.current=new Set()},[selectedListing?.listingId])
   useEffect(()=>{
     if(!finalImageInspection)return
@@ -5544,21 +5566,29 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         :optimizeMode==='image'
           ?!acceptedImagePurposes.length?'尚未采纳多生图片，可进入视频生成（沿用原图）'
             :!allImagePurposesAccepted?`已采纳 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类，四类未齐仅提示，可进入视频生成`
-            :finalImageChecking||!finalImageInspection?'正在自动检查最终图集，可进入视频生成'
+            :finalImageCheckError?`${finalImageCheckError}可进入视频生成`
+            :finalImageChecking||!finalImageInspection?(imageAdoptionComplete?'最终图集已确认，检查结果稍后回填，可进入视频生成':'正在自动检查最终图集，可进入视频生成')
             :finalImageInspection.blocked?`最终图集有 ${finalImageInspection.blocked} 张未通过，建议先处理；仍可进入视频生成`
             :'最终图集已确认并通过自动检查，可进入视频生成'
           :'视频分镜可继续调整，下一步进行售价核算'
   // 售价设定页的入库前置清单：灰按钮必须说清差哪一步，并给出可点的补救入口，而不是只把按钮禁用
   const deadFinalPositions=finalImageUrls.map((url,index)=>deadSourceUrlSet.has(url)?index+1:0).filter(Boolean)
-  const pricingImageBlockers=[
+  // 「✓ 已确认所有最终图片」即视为图片优化已过：只有真需要回图片优化的项才拦存入并给跳转入口
+  const pricingImageStageBlockers=[
     !imageVisualReport&&!premiumRestoreCarrier?'图片自动初步检查未完成':'',
     finalImageUrls.length===0?(acceptedImagePurposes.length?`四类图片仅确认 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类`:'四类最终图片尚未确认'):'',
     !imageAdoptionComplete?`四类图片仅确认 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类（缺：${ebayImagePurposes.filter(purpose=>!acceptedImagePurposes.includes(purpose)).map(purpose=>ebayImagePurposeLabels[purpose]).join('、')}）`:'',
-    finalImageChecking?'最终图集正在自动检查':'',
-    !finalImageChecking&&!finalImageInspection?'最终图集检查尚未返回':'',
     finalImageInspection?.blocked?`最终图集有 ${finalImageInspection.blocked} 张未通过`:'',
     finalImageInspection?.review?`最终图集有 ${finalImageInspection.review} 张待人工确认`:'',
     deadFinalPositions.length?`最终图集第 ${deadFinalPositions.join('、')} 张地址已失效且本机无法恢复，请先在图片优化里取消采纳或重新生成`:''
+  ].filter(Boolean)
+  const pricingImageCheckPending=!pricingImageStageBlockers.length&&(finalImageChecking||!finalImageInspection)
+  const pricingImageBlockers=[
+    ...pricingImageStageBlockers,
+    ...(imageAdoptionComplete?[]:[
+      finalImageChecking?'最终图集正在自动检查':'',
+      !finalImageChecking&&!finalImageInspection?'最终图集检查尚未返回':''
+    ])
   ].filter(Boolean)
   const pricingSaveBlockers=[
     !selectedTitle?'缺少已确认标题':'',
@@ -5846,7 +5876,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
           <div className="ebay-profit-formula"><b>核算结果</b><span>当前销售额{profitAssumptions.salePriceOverride!=null?'（已采用建议销售价）':''} ¥{saleRevenueCny.toFixed(2)} − 固定成本 ¥{fixedOperatingCostCny.toFixed(2)} − 平台比例费 ¥{platformFeeBreakdownCny.finalValueFee.toFixed(2)} − 国际运费 ¥{internationalShippingFeeCny.toFixed(2)} − 推广 ¥{promotionFeeCny.toFixed(2)} − 退货预留 ¥{returnLossCny.toFixed(2)} = 预计利润 ¥{estimatedProfitCny.toFixed(2)}</span><span>保本价 = 固定成本 ÷（1 − 综合比例费率 {(variableCostRate*100).toFixed(1)}%）；目标售价再扣除目标毛利率 {profitAssumptions.targetMarginRate.toFixed(1)}%。</span><span>eBay 后台对账（美元，与结算页同口径）：计费基数 ${ebaySettlement.feeBase.toFixed(2)} → 成交费 ${ebaySettlement.finalValueFee.toFixed(2)} + 国际运费 ${ebaySettlement.internationalShippingFee.toFixed(2)} = 商品总费用 ${ebaySettlement.goodsFeeTotal.toFixed(2)}；加固定成交费 ${ebaySettlement.fixedFee.toFixed(2)} = 总费用 ${ebaySettlement.totalFees.toFixed(2)}；净收益 ${ebaySettlement.netProceeds.toFixed(2)}（售价−总费用，不扣采购/物流，仅对账）</span><small>类目费率是本地规则估算，可切换为手动覆盖；费率按首档上限内计（如家居与园艺 $2,500、汽配 $1,000），超出部分 eBay 另按低档费率收取，高客单请手动覆盖。最终利润以 eBay 实际账单、广告账单和物流账单为准。参数按本地产品独立保存。</small></div>
         </div>}
         {optimizeMode==='video'&&(contentResult?<EbayVideoStudio listingId={selectedListing.listingId} title={selectedTitle||selectedTitleEnglish} description={currentEnglishDescription} chineseDescription={contentResult.chineseReference||''} imageUrls={finalImageUrls} storyboard={contentResult.storyboard} imagesReady={finalImageInspectionPassed} originalVideoUrls={(selectedPalletDownload?.pageUrl&&selectedPalletDownload.videoAssets?.length)?selectedPalletDownload.videoAssets.map(name=>`${selectedPalletDownload!.pageUrl}/assets/${name}`):[]} canBackfillVideos={Boolean(selectedPalletDownload&&selectedPalletDownload.status==='DOWNLOADED')} backfillingVideos={videoBackfilling} onBackfillVideos={()=>void backfillPalletVideos()} onConfirmOriginalVideo={()=>setNotice(`已确认使用原产品视频（${selectedPalletDownload?.videoAssets?.length||0} 个），点击「下一步：售价设定」继续。`)}/>:<div className="ebay-video-storyboard"><header><div><b>15秒产品视频生成</b><small>视频会直接读取描述优化内容和图片优化最终稿。</small></div><button className="primary" disabled={!selectedTitle||busy==='optimize-content'} onClick={()=>void optimizeContent()}>{busy==='optimize-content'?'生成中…':'先生成描述与视频脚本'}</button></header><div className="ebay-ai-placeholder">请先完成02描述优化，系统将自动生成视频脚本并进入方舟视频工作台。</div></div>)}
-        {titleResult&&!lockTitleMode&&<div className="ebay-optimization-footer"><div><small>{optimizeMode==='pricing'?(premiumRestoreCarrier?'恢复载体沿用草稿已检结果 · 保存后不会直接修改线上商品':'保存后不会直接修改线上商品'):`当前环节：${optimizeStageLabels[optimizeMode]}`}</small><b>{optimizeMode==='pricing'?(pricingSaveBlockers.length?`还差 ${pricingSaveBlockers.length} 步：${pricingSaveBlockers.join(' · ')}`:`合规门禁已通过 · 核算售价 ${ebayDisplayPrice(selectedSaleCurrency,String(effectiveSalePrice))} · 可存入优品仓库`):nextOptimizeStatus}</b></div>{optimizeMode==='pricing'?<>{pricingImageBlockers.length?<button type="button" onClick={()=>{setOptimizeMode('image');window.requestAnimationFrame(()=>document.querySelector<HTMLElement>('.ebay-workspace')?.scrollTo({top:0,behavior:'smooth'}))}}>去图片优化补齐最终图集</button>:null}{!complianceIsCurrent?<button type="button" disabled={complianceAutoRunning} onClick={()=>void runComplianceCheckNow()}>立即重新检查</button>:null}<button className="primary" disabled={Boolean(pricingSaveBlockers.length)||busy==='save-premium'} title={pricingSaveBlockers.length?pricingSaveBlockers.join('；'):'按当前核算售价与最终图集存入优品仓库'} onClick={()=>void saveToPremium()}>{busy==='save-premium'?'保存中…':'确认并存入优品仓库'}</button></>:<button className="primary" disabled={!nextOptimizeReady} title={nextOptimizeReady?'进入下一个优化环节':nextOptimizeStatus} onClick={goToNextOptimizeStage}>下一步：{nextOptimizeMode?optimizeStageLabels[nextOptimizeMode]:''}</button>}</div>}</div>:lockTitleMode?<div className="ebay-title-empty-state"><div className="ebay-title-tools"><div className="ebay-title-tools-row"><button type="button" className={titleBrowserUrl==='https://www.ebay.com/'?'active':''} onClick={()=>void openTitleBrowser('https://www.ebay.com/')}>eBay</button><button type="button" className={titleBrowserUrl==='https://www.gigab2b.com/'?'active':''} onClick={()=>void openTitleBrowser('https://www.gigab2b.com/')}>大健云仓</button><button type="button" className={titleCustomUrlOpen?'active':''} onClick={()=>setTitleCustomUrlOpen(open=>!open)}>新建</button><span className="ebay-title-tools-spacer"/><button type="button" className="primary" disabled={!titleUrlInput.trim()||busy==='read-title-url'} onClick={()=>void readTitleProductByUrl()}>{busy==='read-title-url'?'正在读取…':'读取产品'}</button></div>{titleCustomUrlOpen&&<div className="ebay-title-custom-url-row"><input value={titleCustomUrl} onChange={event=>setTitleCustomUrl(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')openTitleCustomUrl()}} placeholder="输入任意网址，例如 https://www.aliexpress.com"/><button type="button" disabled={!titleCustomUrl.trim()} onClick={openTitleCustomUrl}>访问</button></div>}</div><div className="ebay-title-url-form"><header><b>输入目标产品网址</b><small>粘贴 eBay 商品链接，系统读取产品并建立本地快照后，原地开始标题优化。</small></header><div className="ebay-title-url-row"><input value={titleUrlInput} onChange={event=>setTitleUrlInput(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')void readTitleProductByUrl()}} placeholder="https://www.ebay.com/itm/123456789012"/><button type="button" className="primary" disabled={!titleUrlInput.trim()||busy==='read-title-url'} onClick={()=>void readTitleProductByUrl()}>{busy==='read-title-url'?'正在读取…':'读取产品'}</button></div>{titleUrlError&&<p className="ebay-title-url-error">{titleUrlError}</p>}</div>{titleBrowserUrl&&<div className="ebay-title-browser"><div className="ebay-title-browser-bar"><span title={titleBrowserUrl}>{titleBrowserUrl}</span><button type="button" onClick={closeTitleBrowser}>关闭浏览器</button></div><div ref={titleBrowserSlot} className="ebay-title-browser-slot"><div className="browser-placeholder">正在打开浏览器…</div></div></div>}</div>:<EbayEmpty title="请选择本地产品" description="AI优化读取本地产品快照，请先从我的货盘送入产品，或从线上产品下载后在本地产品选择进入。" action="前往本地产品" onAction={()=>setActiveTab('local')}/>}</section></div>}
+        {titleResult&&!lockTitleMode&&<div className="ebay-optimization-footer"><div><small>{optimizeMode==='pricing'?(premiumRestoreCarrier?'恢复载体沿用草稿已检结果 · 保存后不会直接修改线上商品':'保存后不会直接修改线上商品'):`当前环节：${optimizeStageLabels[optimizeMode]}`}</small><b>{optimizeMode==='pricing'?(pricingSaveBlockers.length?`还差 ${pricingSaveBlockers.length} 步：${pricingSaveBlockers.join(' · ')}`:`合规门禁已通过 · 核算售价 ${ebayDisplayPrice(selectedSaleCurrency,String(effectiveSalePrice))} · 可存入优品仓库${pricingImageCheckPending?'（最终图集检查结果尚未返回，可点「立即重新检查最终图集」补齐）':''}`):nextOptimizeStatus}</b></div>{optimizeMode==='pricing'?<>{pricingImageStageBlockers.length?<button type="button" onClick={()=>{setOptimizeMode('image');window.requestAnimationFrame(()=>document.querySelector<HTMLElement>('.ebay-workspace')?.scrollTo({top:0,behavior:'smooth'}))}}>去图片优化补齐最终图集</button>:null}{pricingImageCheckPending?<button type="button" disabled={finalImageChecking} onClick={()=>void runFinalImageInspectionNow()}>立即重新检查最终图集</button>:null}{!complianceIsCurrent?<button type="button" disabled={complianceAutoRunning} onClick={()=>void runComplianceCheckNow()}>立即重新检查</button>:null}<button className="primary" disabled={Boolean(pricingSaveBlockers.length)||busy==='save-premium'} title={pricingSaveBlockers.length?pricingSaveBlockers.join('；'):'按当前核算售价与最终图集存入优品仓库'} onClick={()=>void saveToPremium()}>{busy==='save-premium'?'保存中…':'确认并存入优品仓库'}</button></>:<button className="primary" disabled={!nextOptimizeReady} title={nextOptimizeReady?'进入下一个优化环节':nextOptimizeStatus} onClick={goToNextOptimizeStage}>下一步：{nextOptimizeMode?optimizeStageLabels[nextOptimizeMode]:''}</button>}</div>}</div>:lockTitleMode?<div className="ebay-title-empty-state"><div className="ebay-title-tools"><div className="ebay-title-tools-row"><button type="button" className={titleBrowserUrl==='https://www.ebay.com/'?'active':''} onClick={()=>void openTitleBrowser('https://www.ebay.com/')}>eBay</button><button type="button" className={titleBrowserUrl==='https://www.gigab2b.com/'?'active':''} onClick={()=>void openTitleBrowser('https://www.gigab2b.com/')}>大健云仓</button><button type="button" className={titleCustomUrlOpen?'active':''} onClick={()=>setTitleCustomUrlOpen(open=>!open)}>新建</button><span className="ebay-title-tools-spacer"/><button type="button" className="primary" disabled={!titleUrlInput.trim()||busy==='read-title-url'} onClick={()=>void readTitleProductByUrl()}>{busy==='read-title-url'?'正在读取…':'读取产品'}</button></div>{titleCustomUrlOpen&&<div className="ebay-title-custom-url-row"><input value={titleCustomUrl} onChange={event=>setTitleCustomUrl(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')openTitleCustomUrl()}} placeholder="输入任意网址，例如 https://www.aliexpress.com"/><button type="button" disabled={!titleCustomUrl.trim()} onClick={openTitleCustomUrl}>访问</button></div>}</div><div className="ebay-title-url-form"><header><b>输入目标产品网址</b><small>粘贴 eBay 商品链接，系统读取产品并建立本地快照后，原地开始标题优化。</small></header><div className="ebay-title-url-row"><input value={titleUrlInput} onChange={event=>setTitleUrlInput(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')void readTitleProductByUrl()}} placeholder="https://www.ebay.com/itm/123456789012"/><button type="button" className="primary" disabled={!titleUrlInput.trim()||busy==='read-title-url'} onClick={()=>void readTitleProductByUrl()}>{busy==='read-title-url'?'正在读取…':'读取产品'}</button></div>{titleUrlError&&<p className="ebay-title-url-error">{titleUrlError}</p>}</div>{titleBrowserUrl&&<div className="ebay-title-browser"><div className="ebay-title-browser-bar"><span title={titleBrowserUrl}>{titleBrowserUrl}</span><button type="button" onClick={closeTitleBrowser}>关闭浏览器</button></div><div ref={titleBrowserSlot} className="ebay-title-browser-slot"><div className="browser-placeholder">正在打开浏览器…</div></div></div>}</div>:<EbayEmpty title="请选择本地产品" description="AI优化读取本地产品快照，请先从我的货盘送入产品，或从线上产品下载后在本地产品选择进入。" action="前往本地产品" onAction={()=>setActiveTab('local')}/>}</section></div>}
       {activeTab==='premium'&&<div className={`ebay-library-layout ebay-premium-layout${ebayCatalogPanel.collapsed?' side-collapsed':''}`}>
         {ebayCatalogPanel.collapsed?<PanelExpandRail panel={ebayCatalogPanel} label="优品目录" infoCount={infoCountFor('premium')}/>:<aside className="ebay-product-catalog collapsible-aside">
           <div className="catalog-heading catalog-heading-row"><h2>优品目录</h2><PanelCollapseButton panel={ebayCatalogPanel}/></div>
