@@ -103,6 +103,7 @@ export default function App() {
         items={TOP_NAV}
         base={homeBaseOf()}
         onOpenTools={() => navigate(`${homeBaseOf()}tools/`)}
+        onHome={() => navigate(homeBaseOf())}
       />
 
       <header className="yd-hero">

@@ -27,7 +27,7 @@ export function ToolsPage({ base, onBack, onOpenTools }: Props) {
 
   return (
     <div className="app yd">
-      <TopNav items={TOP_NAV} base={base} active="tools" onOpenTools={onOpenTools} />
+      <TopNav items={TOP_NAV} base={base} active="tools" onOpenTools={onOpenTools} onHome={onBack} />
 
       {/* 矮头图：沿用首页渐变与航线，左对齐＋面包屑 */}
       <section className="yd-hero yd-subhero">

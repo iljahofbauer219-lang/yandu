@@ -7,6 +7,8 @@ interface Props {
   /** 当前所在专页，按钮加浅橙光环 */
   active?: 'tools'
   onOpenTools: () => void
+  /** 「首页」站内 SPA 跳回首页（base 指向的部署根） */
+  onHome: () => void
 }
 
 function ToolboxIcon() {
@@ -29,7 +31,7 @@ function SparkleIcon() {
   )
 }
 
-export function TopNav({ items, base, active, onOpenTools }: Props) {
+export function TopNav({ items, base, active, onOpenTools, onHome }: Props) {
   const onTools = active === 'tools'
   return (
     <header className="yd-top">
@@ -39,7 +41,7 @@ export function TopNav({ items, base, active, onOpenTools }: Props) {
           <b>砚都跨境导航</b>
         </a>
         {items.map((it) => (
-          <a key={it.href} className="yd-home" href={it.href} target="_blank" rel="noopener noreferrer">
+          <a key={it.label} className="yd-home" href={base} onClick={(e) => { e.preventDefault(); onHome() }}>
             {it.label}
           </a>
         ))}
