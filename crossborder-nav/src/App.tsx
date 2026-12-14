@@ -33,6 +33,34 @@ function navigate(path: string) {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
+// ===== 头图航线背景（纯展示） =====
+const HUB: [number, number] = [600, 250]
+const ENDS: [number, number][] = [[110, 150], [230, 90], [360, 200], [860, 110], [1000, 190], [1110, 80], [760, 60]]
+
+function RouteArcs() {
+  const [hx, hy] = HUB
+  return (
+    <svg className="yd-arcs" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      {ENDS.map(([x, y], i) => {
+        const my = Math.min(hy, y) - 70 - (i % 3) * 18
+        return (
+          <g key={i}>
+            <path
+              className="yd-arc"
+              d={`M${hx},${hy} Q${(hx + x) / 2},${my} ${x},${y}`}
+              style={{ animationDelay: `${i * -0.4}s` }}
+            />
+            <circle className="yd-arc-dot" cx={x} cy={y} r={2.6} />
+            <circle className="yd-arc-ring" cx={x} cy={y} r={5} style={{ animationDelay: `${i * 0.35}s` }} />
+          </g>
+        )
+      })}
+      <circle className="yd-arc-hub" cx={hx} cy={hy} r={4} />
+      <circle className="yd-arc-ring" cx={hx} cy={hy} r={7} />
+    </svg>
+  )
+}
+
 export default function App() {
   const [query, setQuery] = useState('')
   const [activeRegion, setActiveRegion] = useState<string>('热门平台')
@@ -58,8 +86,6 @@ export default function App() {
     })).filter((r) => r.sites.length > 0)
   }, [query])
 
-  const totalShown = filteredRegions.reduce((sum, r) => sum + r.sites.length, 0)
-
   // 详情页分支：/nav/platform/{slug}
   if (route.page === 'platform') {
     const detail = findDetailBySlug(route.slug)
@@ -75,31 +101,30 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className="app yd">
       <TopNav items={TOP_NAV} />
 
-      <header className="hero">
-        <div className="hero-inner">
-          <div className="hero-logo">
-            <span className="hero-logo-text">YANDU</span>
-            <span className="hero-logo-sub">跨境导航</span>
-          </div>
+      <header className="yd-hero">
+        <RouteArcs />
+        <div className="yd-hero-inner">
+          <h1 className="yd-title">YANDU <small>跨境导航</small></h1>
+          <p className="yd-sub">收录 {ALL_SITES.length} 个跨境平台，按区域一键直达</p>
           <SearchBar
             value={query}
             onChange={setQuery}
             hotSearch={HOT_SEARCH}
-            totalCount={ALL_SITES.length}
-            shownCount={totalShown}
           />
         </div>
       </header>
 
-      <nav className="region-tabs">
-        <div className="region-tabs-inner">
+      <nav className="yd-tabs" aria-label="区域">
+        <div className="yd-tabs-inner">
           {REGIONS.map((r) => (
             <button
               key={r.title}
-              className={`region-tab ${activeRegion === r.title ? 'active' : ''}`}
+              type="button"
+              className={`yd-tab ${activeRegion === r.title ? 'is-active' : ''}`}
+              aria-current={activeRegion === r.title ? 'true' : undefined}
               onClick={() => {
                 setActiveRegion(r.title)
                 setQuery('')
@@ -109,13 +134,13 @@ export default function App() {
               }}
             >
               {r.title}
-              <span className="region-tab-count">{r.sites.length}</span>
+              <i className="yd-tab-count">{r.sites.length}</i>
             </button>
           ))}
         </div>
       </nav>
 
-      <main className="main">
+      <main className="yd-main">
         <PlatformGrid
           regions={filteredRegions}
           query={query}
@@ -125,6 +150,7 @@ export default function App() {
               : `${window.location.pathname}/`
             navigate(`${home}platform/${slug}`)
           }}
+          onClearQuery={() => setQuery('')}
         />
       </main>
 

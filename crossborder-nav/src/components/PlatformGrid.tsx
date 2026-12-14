@@ -6,38 +6,49 @@ interface Props {
   query: string
   /** 已建详情页的平台 → 站内路由跳转；未建 → 仍走原 <a target=_blank> */
   onOpenDetail: (slug: string) => void
+  onClearQuery: () => void
 }
 
-export function PlatformGrid({ regions, query, onOpenDetail }: Props) {
+function ArrowUpRight() {
+  return (
+    <svg className="yd-card-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7 17L17 7" />
+      <path d="M8 7h9v9" />
+    </svg>
+  )
+}
+
+export function PlatformGrid({ regions, query, onOpenDetail, onClearQuery }: Props) {
   if (regions.length === 0) {
     return (
-      <div className="empty">
-        <p>没有找到与「<b>{query}</b>」相关的平台。</p>
-        <p className="empty-tip">试试搜索：亚马逊、TikTok、SHEIN、Temu、Lazada…</p>
+      <div className="yd-empty">
+        <p>没有找到与「<b>{query}</b>」相关的平台，换个关键词试试。</p>
+        <button type="button" className="yd-btn yd-btn--soft" onClick={onClearQuery}>
+          清空搜索
+        </button>
       </div>
     )
   }
 
   return (
-    <div className="regions">
+    <>
       {regions.map((region) => (
         <section
           key={region.title}
           id={`region-${region.title}`}
-          className="region"
+          className="yd-section"
         >
-          <h2 className="region-title">
-            <span className="region-title-bar" />
-            <span className="region-title-text">{region.title}</span>
-            <span className="region-title-count">{region.sites.length} 个平台</span>
-          </h2>
-          <ul className="site-grid">
+          <div className="yd-head">
+            <h2>{region.title}</h2>
+            <span className="yd-head-count">{region.sites.length} 个平台</span>
+          </div>
+          <ul className="yd-grid">
             {region.sites.map((s) => {
               const detail = findDetailBySiteName(s.name)
               return (
-                <li key={s.name} className="site-card">
+                <li key={s.name}>
                   <a
-                    className="site-card-link"
+                    className="yd-card"
                     href={detail ? `platform/${detail.slug}` : s.href || '#'}
                     target={detail ? undefined : '_blank'}
                     rel={detail ? undefined : 'noopener noreferrer'}
@@ -49,29 +60,30 @@ export function PlatformGrid({ regions, query, onOpenDetail }: Props) {
                         }
                       : undefined}
                   >
-                  <div className="site-card-logo">
-                    <img
-                      src={s.logo}
-                      alt={s.name}
-                      loading="lazy"
-                      onError={(e) => {
-                        // logo 加载失败 → 显示文字占位
-                        const t = e.currentTarget
-                        t.style.display = 'none'
-                        const fb = t.parentElement?.querySelector('.site-card-logo-fallback')
-                        if (fb) (fb as HTMLElement).style.display = 'flex'
-                      }}
-                    />
-                    <span className="site-card-logo-fallback" style={{ display: 'none' }}>
-                      {s.name.slice(0, 2)}
+                    <span className="yd-logo">
+                      <img
+                        src={s.logo}
+                        alt={s.name}
+                        loading="lazy"
+                        onError={(e) => {
+                          // logo 加载失败 → 显示文字占位
+                          const t = e.currentTarget
+                          t.style.display = 'none'
+                          const fb = t.parentElement?.querySelector('.yd-logo-fallback')
+                          if (fb) (fb as HTMLElement).style.display = 'flex'
+                        }}
+                      />
+                      <span className="yd-logo-fallback" style={{ display: 'none' }}>
+                        {s.name.slice(0, 2)}
+                      </span>
                     </span>
-                  </div>
-                  <div className="site-card-body">
-                    <div className="site-card-name">{s.name}</div>
-                    {s.desc && (
-                      <div className="site-card-desc">{s.desc.trim()}</div>
-                    )}
-                  </div>
+                    <span className="yd-card-body">
+                      <span className="yd-card-name">{s.name}</span>
+                      {s.desc && (
+                        <span className="yd-card-desc">{s.desc.trim()}</span>
+                      )}
+                    </span>
+                    <ArrowUpRight />
                   </a>
                 </li>
               )
@@ -79,6 +91,6 @@ export function PlatformGrid({ regions, query, onOpenDetail }: Props) {
           </ul>
         </section>
       ))}
-    </div>
+    </>
   )
 }

@@ -26,32 +26,28 @@ function SparkleIcon() {
 
 export function TopNav({ items }: Props) {
   return (
-    <nav className="top-nav">
-      <div className="top-nav-inner">
-        <a className="top-nav-brand" href="./" title="砚都跨境导航">
-          <span className="top-nav-brand-icon">⛵</span>
-          <span className="top-nav-brand-text">砚都跨境导航</span>
+    <header className="yd-top">
+      <div className="yd-top-inner">
+        <a className="yd-brand" href="./" title="砚都跨境导航">
+          <span className="yd-brand-mark" aria-hidden="true">⛵</span>
+          <b>砚都跨境导航</b>
         </a>
-        <ul className="top-nav-list">
-          {items.map((it) => (
-            <li key={it.href} className="top-nav-item">
-              <a href={it.href} target="_blank" rel="noopener noreferrer">
-                {it.label}
-              </a>
-            </li>
-          ))}
-        </ul>
-        <div className="top-nav-actions">
-          <button type="button" className="nav-action-btn nav-action-btn--solid" title="跨境工具">
+        {items.map((it) => (
+          <a key={it.href} className="yd-home" href={it.href} target="_blank" rel="noopener noreferrer">
+            {it.label}
+          </a>
+        ))}
+        <div className="yd-actions">
+          <button type="button" className="yd-btn yd-btn--solid" title="跨境工具">
             <ToolboxIcon />
-            <span className="btn-label">跨境工具</span>
+            跨境工具
           </button>
-          <button type="button" className="nav-action-btn nav-action-btn--soft" title="AI应用">
+          <button type="button" className="yd-btn yd-btn--soft" title="AI应用">
             <SparkleIcon />
-            <span className="btn-label">AI应用</span>
+            AI应用
           </button>
         </div>
       </div>
-    </nav>
+    </header>
   )
 }
