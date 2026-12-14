@@ -549,6 +549,25 @@ export interface EbayTitleOptimizationResult {
   marketDecision?:EbayMarketDecisionReport
   factsKey?:string
   facts?:{description:string;specifics:Array<{name:string;value:string}>}
+  factsSource?:EbayTitleFactsSource
+  factsPageId?:string
+}
+
+/** 原标优化事实源：服务器最新下载页／回落本地快照／两者皆空 */
+export type EbayTitleFactsSource='SERVER_PAGE'|'LOCAL_SNAPSHOT'|'NONE'
+/** 事实源不可用的分层原因，供界面给全文中文指引 */
+export type EbayTitleFactsFailure='NO_DOWNLOAD_RECORD'|'PAGE_UNREACHABLE'|'PAGE_EMPTY'|'LOCAL_EMPTY'
+
+export interface EbayTitleFactsPreview {
+  source:EbayTitleFactsSource
+  failure?:EbayTitleFactsFailure
+  pageId?:string
+  pageUrl?:string
+  specsCount:number
+  descriptionChars:number
+  localSpecsCount:number
+  localDescriptionChars:number
+  fetchedAt:string
 }
 
 export interface EbayContentOptimizationRequest {

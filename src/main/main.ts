@@ -71,6 +71,8 @@ import { ebayMarketResearchChannelLabel, isEbayResearchCategoryUsable } from '..
 import { applyEbayMarketTermTranslations, isEbayMarketTermNumericSpec, isReliableChineseTranslation, markEbayMarketTermsUnavailable } from '../shared/ebayMarketTermTranslation'
 import { describeEbayGlossFailure } from '../shared/ebayGlossFailure'
 import { ebayTitleFactsKey } from '../shared/ebayTitleFacts'
+import { describeEbayTitleFactsFailure } from '../shared/ebayTitleFactsSource'
+import type { EbayTitleFactsFailure, EbayTitleFactsPreview, EbayTitleFactsSource } from '../shared/contracts'
 import { selectEbayMarketResearchBackfillTargets } from '../shared/ebayMarketResearchBackfill'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
@@ -4317,32 +4319,61 @@ ipcMain.handle('ebay:report:import', async (_event, storeId:string) => {
 ipcMain.handle('ebay:optimize:title', (_event, request:EbayTitleOptimizationRequest) => ebayOptimizationService.optimizeTitle(request))
 
 // 原标优化事实源：优先重读中央服务器最新下载页（与描述优化同源），不可达回落调用方给的本地快照事实
-async function resolveEbayTitleFacts(listingId:string,accessToken:string,fallback:{description:string;specifics:Array<{name:string;value:string}>}):Promise<{description:string;specifics:Array<{name:string;value:string}>}>{
+type ResolvedEbayTitleFacts={description:string;specifics:Array<{name:string;value:string}>;source:EbayTitleFactsSource;failure?:EbayTitleFactsFailure;pageId?:string;pageUrl?:string}
+async function resolveEbayTitleFactsDetailed(listingId:string,accessToken:string,fallback:{description:string;specifics:Array<{name:string;value:string}>}):Promise<ResolvedEbayTitleFacts>{
+  const hasLocal=Boolean(fallback.description.trim())||fallback.specifics.some(item=>item.name.trim()&&item.value.trim())
   const palletProductId=listingId.startsWith('PALLET-')?listingId.slice('PALLET-'.length):''
   const record=palletProductId&&database?database.getSupplyDownload(palletProductId):undefined
-  if(record&&record.status==='DOWNLOADED'&&record.pageUrl){
-    const bundle=await fetchProductPageFacts(record.pageUrl,palletProductId,accessToken,true)
-    if(bundle){
-      const description=cleanPageDescriptionText([bundle.descriptionText,...bundle.features].filter(Boolean).join('\n'))
-      const specifics=bundle.specs.map(item=>({name:item.key,value:item.value}))
-      if(description||specifics.length)return {description:description||fallback.description,specifics:specifics.length?specifics:fallback.specifics}
-    }
+  if(!record||record.status!=='DOWNLOADED'||!record.pageUrl){
+    return {...fallback,source:hasLocal?'LOCAL_SNAPSHOT':'NONE',failure:palletProductId?'NO_DOWNLOAD_RECORD':(hasLocal?undefined:'LOCAL_EMPTY')}
   }
-  return fallback
+  const pageId=(record.pageUrl.match(/\/product-pages\/([A-Za-z0-9_-]+)/)||[])[1]||record.pageId||''
+  const probed=await probeProductPageFacts(record.pageUrl,palletProductId,accessToken,true)
+  if(probed.bundle){
+    const description=cleanPageDescriptionText([probed.bundle.descriptionText,...probed.bundle.features].filter(Boolean).join('\n'))
+    const specifics=probed.bundle.specs.map(item=>({name:item.key,value:item.value}))
+    if(description||specifics.length)return {description:description||fallback.description,specifics:specifics.length?specifics:fallback.specifics,source:'SERVER_PAGE',pageId,pageUrl:record.pageUrl}
+  }
+  return {...fallback,source:hasLocal?'LOCAL_SNAPSHOT':'NONE',failure:probed.failure||'PAGE_UNREACHABLE',pageId,pageUrl:record.pageUrl}
+}
+async function resolveEbayTitleFacts(listingId:string,accessToken:string,fallback:{description:string;specifics:Array<{name:string;value:string}>}):Promise<{description:string;specifics:Array<{name:string;value:string}>}>{
+  const facts=await resolveEbayTitleFactsDetailed(listingId,accessToken,fallback)
+  return {description:facts.description,specifics:facts.specifics}
 }
 
 ipcMain.handle('ebay:optimize:title-from-facts', async (_event, request:EbayTitleOptimizationRequest, accessToken?:string) => {
   const fallback={description:request.verifiedDescription||'',specifics:(request.itemSpecifics||[]).map(item=>({name:item.name,value:item.value}))}
-  const facts=await resolveEbayTitleFacts(request.listingId,typeof accessToken==='string'?accessToken:'',fallback)
-  return ebayOptimizationService.optimizeTitleFromFacts({...request,mode:'ORIGINAL_FACTS',verifiedDescription:facts.description,itemSpecifics:facts.specifics})
+  const facts=await resolveEbayTitleFactsDetailed(request.listingId,typeof accessToken==='string'?accessToken:'',fallback)
+  if(facts.source==='NONE')throw new Error(describeEbayTitleFactsFailure(facts.failure||'LOCAL_EMPTY'))
+  const result=await ebayOptimizationService.optimizeTitleFromFacts({...request,mode:'ORIGINAL_FACTS',verifiedDescription:facts.description,itemSpecifics:facts.specifics})
+  return {...result,factsSource:facts.source,factsPageId:facts.pageId}
+})
+
+// 事实源预览：生成前把「本次会用哪份事实、多少条」如实报给界面，失败原因分层给全文中文指引
+ipcMain.handle('ebay:title:facts-preview', async (_event, input:{storeId?:string;listingId:string}, accessToken?:string):Promise<EbayTitleFactsPreview> => {
+  if(!database)throw new Error('数据库尚未初始化')
+  const localProduct=database.getEbayLocalProducts(input.storeId).find(item=>item.listingId===input.listingId)
+  const fallback={description:localProduct?.snapshot.details.descriptionText||'',specifics:(localProduct?.snapshot.details.itemSpecifics||[]).map(item=>({name:item.name,value:item.value}))}
+  const facts=await resolveEbayTitleFactsDetailed(input.listingId,typeof accessToken==='string'?accessToken:'',fallback)
+  return {
+    source:facts.source,
+    failure:facts.failure,
+    pageId:facts.pageId,
+    pageUrl:facts.pageUrl,
+    specsCount:facts.specifics.filter(item=>item.name.trim()&&item.value.trim()).length,
+    descriptionChars:facts.description.trim().length,
+    localSpecsCount:fallback.specifics.filter(item=>item.name.trim()&&item.value.trim()).length,
+    localDescriptionChars:fallback.description.trim().length,
+    fetchedAt:new Date().toISOString()
+  }
 })
 interface ProductPageFactBundle { descriptionText:string; specs:Array<{key:string;value:string}>; features:string[]; imageAssets:string[]; videoAssets?:string[] }
 const productPageFactsCache=new Map<string,ProductPageFactBundle>()
 
-async function fetchProductPageFacts(pageUrl:string,warehouseProductId:string,accessToken:string,refresh=false):Promise<ProductPageFactBundle|null> {
+async function probeProductPageFacts(pageUrl:string,warehouseProductId:string,accessToken:string,refresh=false):Promise<{bundle:ProductPageFactBundle|null;failure?:'PAGE_UNREACHABLE'|'PAGE_EMPTY'}> {
   if(!refresh){
     const cached=productPageFactsCache.get(warehouseProductId)
-    if(cached)return cached
+    if(cached)return {bundle:cached}
   }
   const serverUrl=readServerUrl().replace(/\/+$/,'')
   const pageId=(pageUrl.match(/\/product-pages\/([A-Za-z0-9_-]+)/)||[])[1]||''
@@ -4364,11 +4395,13 @@ async function fetchProductPageFacts(pageUrl:string,warehouseProductId:string,ac
     }catch{ /* 登录态失效或服务器不可达时回落公开页 */ }
   }
   const usable=(value:ProductPageFactBundle|null)=>Boolean(value&&(value.descriptionText||value.specs.length||value.features.length||value.imageAssets.length))
+  let reached=false
   if(!usable(bundle)){
     try{
       const url=/^https?:\/\//i.test(pageUrl)?pageUrl:`${serverUrl}${pageUrl.startsWith('/')?'':'/'}${pageUrl}`
       const response=await fetch(url,{signal:AbortSignal.timeout(20_000)})
       if(response.ok){
+        reached=true
         const parsed=parseProductPageFacts(await response.text())
         bundle={descriptionText:parsed.descriptionText,specs:parsed.specs,features:parsed.features,imageAssets:parsed.imageAssets,videoAssets:parsed.videoAssets}
       }
@@ -4377,9 +4410,14 @@ async function fetchProductPageFacts(pageUrl:string,warehouseProductId:string,ac
   if(usable(bundle)){
     const settled=bundle as ProductPageFactBundle
     productPageFactsCache.set(warehouseProductId,settled)
-    return settled
+    return {bundle:settled}
   }
-  return null
+  return {bundle:null,failure:reached?'PAGE_EMPTY':'PAGE_UNREACHABLE'}
+}
+
+async function fetchProductPageFacts(pageUrl:string,warehouseProductId:string,accessToken:string,refresh=false):Promise<ProductPageFactBundle|null> {
+  const probed=await probeProductPageFacts(pageUrl,warehouseProductId,accessToken,refresh)
+  return probed.bundle
 }
 
 // 本地产品（货盘送入）没有 eBay 详情：事实源回落到中央服务器已下载产品页（我的货盘『查看页面』同源）

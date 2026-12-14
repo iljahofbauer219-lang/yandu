@@ -56,4 +56,22 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     const audit = app.slice(app.indexOf('const selectedTitleAudit='), app.indexOf('const selectedTitleAudit=') + 260)
     expect(audit).toContain('titleAuditVerifiedFacts')
   })
+
+  it('面板显示本次实际事实源与条数，不再只报本地快照', () => {
+    expect(app).toContain('formatEbayTitleFactsSummary(')
+    expect(app).toContain('window.desktop.ebay.titleFactsPreview(')
+    const panel = app.slice(app.indexOf('ebay-title-facts-panel'), app.indexOf('ebay-title-facts-panel') + 2600)
+    expect(panel).toContain('formatEbayTitleFactsSummary(')
+    expect(app).not.toContain('本地快照属性')
+  })
+
+  it('事实源为空或读取失败时禁用生成并给重试入口', () => {
+    expect(app).toContain("titleFactsPreview.source==='NONE'")
+    expect(app).toContain('重试读取')
+    expect(app).toContain('loadTitleFactsPreview(')
+  })
+
+  it('审核区标注本次生成实际采用的事实源', () => {
+    expect(app).toContain('titleResult.factsSource')
+  })
 })

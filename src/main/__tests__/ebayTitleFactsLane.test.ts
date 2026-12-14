@@ -60,4 +60,26 @@ describe('原标优化 · 主进程与契约接线', () => {
   it('审计无市场词时不再要求命中市场词', () => {
     expect(audit).toContain('confirmedTerms.length?confirmedTermHits.length>0:true')
   })
+
+  it('事实源预览 IPC 与来源判定接线', () => {
+    expect(main).toContain("ipcMain.handle('ebay:title:facts-preview'")
+    expect(main).toContain('resolveEbayTitleFactsDetailed(')
+    expect(main).toContain('probeProductPageFacts(')
+    expect(preload).toContain('titleFactsPreview:')
+    expect(globals).toContain('titleFactsPreview(')
+  })
+
+  it('探测区分服务器页不可达与页面解析为空', () => {
+    const fn = main.slice(main.indexOf('async function probeProductPageFacts('), main.indexOf('async function fetchProductPageFacts('))
+    expect(fn).toContain("'PAGE_UNREACHABLE'")
+    expect(fn).toContain("'PAGE_EMPTY'")
+  })
+
+  it('生成前按失败原因分层给全文中文提示，并回传本次实际事实源', () => {
+    const handler = main.slice(main.indexOf("ipcMain.handle('ebay:optimize:title-from-facts'"), main.indexOf('interface ProductPageFactBundle'))
+    expect(handler).toContain('describeEbayTitleFactsFailure(')
+    expect(handler).toContain('factsSource:facts.source')
+    expect(contracts).toContain('factsSource?:EbayTitleFactsSource')
+    expect(contracts).toContain('EbayTitleFactsPreview')
+  })
 })

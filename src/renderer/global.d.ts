@@ -9,6 +9,7 @@ import type { EbayItemSpecificsSection } from '../shared/ebayItemSpecificsModel'
 import type { EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import type { EbayShortlistItem } from '../shared/ebayResearch'
 import type { EbayTitleDecision, EbayTitleDecisionInput, EbayImageStage, EbayStageFactCard, EbayStageGroundingRequest, EbayStageModelRecommendation, EbayStageStoryboardCard, EbayStageStoryboardRequest } from '../shared/contracts'
+import type { EbayTitleFactsPreview } from '../shared/contracts'
 import type { AdvisorDesktopApi } from '../shared/advisor'
 import type { AiEmployeeAskRequest, AiEmployeeChatModelProfile, AiEmployeePickResult } from '../shared/aiEmployee'
 import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowledge'
@@ -467,6 +468,7 @@ declare global {
         confirmCollection(storeId:string):Promise<EbayCollectionImportResult>
         optimizeTitle(request:EbayTitleOptimizationRequest):Promise<EbayTitleOptimizationResult>
         optimizeTitleFromFacts(request:EbayTitleOptimizationRequest,accessToken?:string):Promise<EbayTitleOptimizationResult>
+        titleFactsPreview(input:{storeId?:string;listingId:string},accessToken?:string):Promise<EbayTitleFactsPreview>
         optimizeContent(request:EbayContentOptimizationRequest,accessToken?:string):Promise<EbayContentOptimizationResult>
         contentOptimization(storeId:string,listingId:string):Promise<EbayContentOptimizationRecord|undefined>
         saveContentOptimization(input:EbayContentOptimizationRecordInput):Promise<EbayContentOptimizationRecord>

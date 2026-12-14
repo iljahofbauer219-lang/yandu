@@ -7,6 +7,7 @@ import type { EbayShortlistItem } from '../shared/ebayResearch'
 import type { EbayBusinessPolicyKind, EbayLocalListingRequirements, EbayLocalRevisionPreparationResult, EbayStoreBusinessPolicy } from '../shared/contracts'
 import type { EbayItemSpecificsSection } from '../shared/ebayItemSpecificsModel'
 import type { EbayTitleDecision, EbayTitleDecisionInput } from '../shared/contracts'
+import type { EbayTitleFactsPreview } from '../shared/contracts'
 import type { ImagePackageTextExtractionRequest, ImagePackageTextExtractionResult, LinduoChatModelView, LinduoMemberTierView, LinduoModelTierView, UserLinduoExceptionView } from '../shared/contracts'
 import type { AdvisorApprovalDecision, AdvisorChatEvent, AdvisorChatRequest, AdvisorIncomingDocument, AdvisorIncomingImage, AdvisorPersonalizationSettings, AdvisorRemoteSession } from '../shared/advisor'
 import type { AiEmployeeAskRequest, AiEmployeeChatModelProfile, AiEmployeePickResult } from '../shared/aiEmployee'
@@ -537,6 +538,7 @@ contextBridge.exposeInMainWorld('desktop', {
     confirmCollection: (storeId:string):Promise<EbayCollectionImportResult> => ipcRenderer.invoke('ebay:collection:confirm',storeId),
     optimizeTitle: (request:EbayTitleOptimizationRequest):Promise<EbayTitleOptimizationResult> => ipcRenderer.invoke('ebay:optimize:title',request),
     optimizeTitleFromFacts: (request:EbayTitleOptimizationRequest,accessToken?:string):Promise<EbayTitleOptimizationResult> => ipcRenderer.invoke('ebay:optimize:title-from-facts',request,accessToken),
+    titleFactsPreview: (input:{storeId?:string;listingId:string},accessToken?:string):Promise<EbayTitleFactsPreview> => ipcRenderer.invoke('ebay:title:facts-preview',input,accessToken),
     optimizeContent: (request:EbayContentOptimizationRequest, accessToken?:string):Promise<EbayContentOptimizationResult> => ipcRenderer.invoke('ebay:optimize:content',request,accessToken||''),
     contentOptimization: (storeId:string,listingId:string):Promise<EbayContentOptimizationRecord|undefined> => ipcRenderer.invoke('ebay:content-optimization:get',storeId,listingId),
     saveContentOptimization: (input:EbayContentOptimizationRecordInput):Promise<EbayContentOptimizationRecord> => ipcRenderer.invoke('ebay:content-optimization:save',input),
