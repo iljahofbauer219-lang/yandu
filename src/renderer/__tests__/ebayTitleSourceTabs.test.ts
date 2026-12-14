@@ -90,13 +90,16 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     expect(app).not.toContain('titleResult.factsSource')
   })
 
-  it('原标优化面板右侧提供核心商品词输入，与数据优化共用同一值且不触发检索', () => {
+  it('核心商品词输入与事实源摘要同处第一行，面板不再有第二行', () => {
     const panel = factsPanelSlice()
-    expect(panel).toContain('核心商品词')
-    expect(panel).toContain('value={researchQuery}')
-    expect(panel).toContain('onChange={event=>updateResearchQuery(event.target.value)}')
+    const firstRow = panel.slice(panel.indexOf('<div className="ebay-market-controls">'), panel.indexOf('<div className="ebay-market-actions">'))
+    expect(firstRow).toContain('核心商品词')
+    expect(firstRow).toContain('value={researchQuery}')
+    expect(firstRow).toContain('onChange={event=>updateResearchQuery(event.target.value)}')
     expect(panel).not.toContain('runMarketResearch(')
-    expect(css).toContain('.ebay-title-facts-query')
+    expect(panel).not.toContain('ebay-title-facts-query')
+    expect(css).not.toContain('.ebay-title-facts-query')
+    expect(css).toContain('.ebay-title-facts-panel .ebay-market-controls')
   })
 
   it('原标优化卡不再显示两套策略说明行', () => {
