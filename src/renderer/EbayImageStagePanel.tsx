@@ -119,6 +119,10 @@ interface Props {
   searchTerms: string[]
   /** 每张原图的角色（主图/细节/场景…），简版档排序按类回传下游用 */
   sourceRoles: string[]
+  /** 可选：人工改这张原图的角色；提供时标识胶囊可点开角色选择（首图固定为主图，不参与） */
+  onChangeSourceRole?: (url: string, role: string) => void
+  /** 可选：人工可选的角色列表 */
+  sourceRoleOptions?: Array<{ value: string; label: string }>
   /** 每张原图的合规事实（尺寸+视觉规则），由 App 侧既有快照与缓存报告算出 */
   sourceChecks: EbaySimpleSourceCheck[]
   imageModels: ImageModelProfile[]
@@ -929,6 +933,25 @@ function EbayImageStageSession(props: Props) {
   )
 
   const [lightboxUrl,setLightboxUrl]=useState<string|null>(null)
+  const [rolePickerKey,setRolePickerKey]=useState<string|null>(null)
+  const roleEditable=(index:number)=>Boolean(props.onChangeSourceRole&&props.sourceRoleOptions?.length)&&index!==0
+  const toggleRolePicker=(scope:string,url:string)=>setRolePickerKey(current=>current===`${scope}:${url}`?null:`${scope}:${url}`)
+  const sourceLabelProps=(scope:string,url:string,index:number)=>roleEditable(index)?{
+    role:'button' as const,
+    tabIndex:0,
+    title:'点击修改这张原图的分类',
+    onClick:(event:{stopPropagation:()=>void})=>{event.stopPropagation();toggleRolePicker(scope,url)},
+    onKeyDown:(event:{key:string;preventDefault:()=>void;stopPropagation:()=>void})=>{if(event.key!=='Enter'&&event.key!==' ')return;event.preventDefault();event.stopPropagation();toggleRolePicker(scope,url)}
+  }:{}
+  const renderRolePicker=(scope:string,url:string,index:number)=>rolePickerKey===`${scope}:${url}`&&props.sourceRoleOptions?.length?(
+    <div className="ebay-stage-role-picker" role="group" aria-label={`选择原图 ${index + 1} 的分类`}>
+      {props.sourceRoleOptions.map(option=>(
+        <button type="button" key={option.value} className={option.value===props.sourceRoles[index]?'active':''} onClick={event=>{event.stopPropagation();setRolePickerKey(null);props.onChangeSourceRole?.(url,option.value)}}>{option.label}</button>
+      ))}
+      <button type="button" className="ebay-stage-role-picker-close" onClick={event=>{event.stopPropagation();setRolePickerKey(null)}}>收起</button>
+    </div>
+  ):null
+  useEffect(()=>{if(!rolePickerKey)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setRolePickerKey(null)};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey)},[rolePickerKey])
   const renderThumb = (url: string, alt: string) => usable(url)
     ? <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 ${alt}`} onClick={event => { event.stopPropagation(); setLightboxUrl(url) }}><img src={url} alt={alt} onError={() => imageFailed(url)} /></button>
     : <div className="ebay-stage-placeholder">{renderRecovery(url)}</div>
@@ -945,7 +968,8 @@ function EbayImageStageSession(props: Props) {
         {props.sourceImages.slice(0, 12).map((url, index) => (
           <div className={`ebay-stage-source-item${usable(url) ? ' selected' : ''}`} key={url}>
             {renderThumb(url, `原图 ${index + 1}`)}
-            <span className={`ebay-stage-source-label${props.sourceRoles[index]==='HERO'?' is-hero':''}`}>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
+            <span className={`ebay-stage-source-label${props.sourceRoles[index]==='HERO'?' is-hero':''}`} {...sourceLabelProps('source',url,index)}>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
+            {renderRolePicker('source',url,index)}
           </div>
         ))}
       </div>
@@ -998,7 +1022,8 @@ function EbayImageStageSession(props: Props) {
                 return (
                   <div className={`ebay-stage-source-item${usable(replaced ? replaced.url : url) && (replaced || !regenItem) ? ' selected' : ''}`} key={url}>
                     {renderThumb(replaced ? replaced.url : url, `原图 ${index + 1}`)}
-                    <span className={`ebay-stage-source-label${props.sourceRoles[index]==='HERO'?' is-hero':''}`}>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
+                    <span className={`ebay-stage-source-label${props.sourceRoles[index]==='HERO'?' is-hero':''}`} {...sourceLabelProps('triage',url,index)}>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
+                    {renderRolePicker('triage',url,index)}
                     {check?.extraToPage && <em className="ebay-stage-simple-chip warn" title="该图不在产品下载图文页图集中">非图文页图集</em>}
                     {!usable(replaced ? replaced.url : url) ? null : replaced ? <em className="ebay-stage-simple-chip regen">已重生成</em>
                       : regenItem ? <em className="ebay-stage-simple-chip warn">待整改</em>

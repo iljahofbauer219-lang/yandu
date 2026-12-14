@@ -161,6 +161,10 @@ function readEbayImageSourceTouched(listingId:string):Set<string> {
   } catch { return new Set() }
 }
 
+function saveEbayImageSourceTouched(listingId:string,urls:Set<string>) {
+  if(listingId)writeScopedItem(localStorage,ebayImageSourceTouchedKey(listingId),JSON.stringify([...urls]))
+}
+
 // 用户手动勾选的参考图 URL 列表，按商品持久化；生成分镜时优先使用这些参照
 const ebayImageReferenceSelectionKey=(listingId:string)=>scopedStorageKey('ebay-image-reference-selection:v1',listingId)
 
@@ -1136,6 +1140,14 @@ const readableError = (reason:unknown,fallback:string) => {
   // 会话失效是应用级问题：外显完整中文，不把 SERVER_SESSION_EXPIRED 这类技术码丢给用户
   if(/SERVER_SESSION_EXPIRED|登录会话已过期|会话已过期|登录会话已失效/.test(message))return `${fallback}：应用登录会话已过期，请重新登录砚都跨境后重试。`
   return message
+}
+
+// 自动角色识别的失败原因一律中文化：超时、取消与英文异常串都不外显给用户
+function describeEbayImageRoleRecognitionError(reason:unknown):string {
+  const raw=reason instanceof Error?reason.message:''
+  if(/abort|timeout|timed out/i.test(raw))return '识别服务超过 90 秒没有返回结果'
+  const detail=readableError(reason,'识别服务调用失败')
+  return /[\u4e00-\u9fa5]/.test(detail)?detail:'识别服务返回了无法识别的错误'
 }
 
 function inferCatalog(title: string) {
@@ -3628,6 +3640,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [ebayBrowserRelaunchNonce,setEbayBrowserRelaunchNonce]=useState(0)
   const [ebayErrorAction,setEbayErrorAction]=useState<{label:string;run:()=>void}|null>(null)
   const [ebayErrorActionFor,setEbayErrorActionFor]=useState('')
+  const [noticeAction,setNoticeAction]=useState<{label:string;run:()=>void}|null>(null)
+  const [noticeActionFor,setNoticeActionFor]=useState('')
   const ebayErrorRef=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     const el=ebayErrorRef.current
@@ -5317,6 +5331,21 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     saveEbayImageSourceCuration(selectedListing.listingId,next)
     return applied
   }
+  // 人工改某张原图的角色：写回 curation 并登记 touched，自动识别不再覆盖这张图；首图固定主图、不提供「不使用」
+  const setImageSourceRoleManually=(url:string,role:EbayImageSourceRole)=>{
+    if(!selectedListing||!ebayImageSourceRoles.includes(role)||role==='UNUSED')return
+    if(selectedSourceImages.indexOf(url)<=0)return
+    const normalized=normalizeEbayImageSourceCuration(selectedSourceImages,readEbayImageSourceCuration(selectedListing.listingId))
+    const current=normalized[url]
+    if(!current||current.role===role)return
+    const next={...normalized,[url]:{enabled:true,role}}
+    setImageSourceCuration(next)
+    saveEbayImageSourceCuration(selectedListing.listingId,next)
+    const touched=readEbayImageSourceTouched(selectedListing.listingId)
+    touched.add(url)
+    saveEbayImageSourceTouched(selectedListing.listingId,touched)
+    setNotice(`已把 1 张原图改为「${ebayImageSourceRoleLabels[role]}」，自动识别不会再覆盖这张图。`)
+  }
   // 「02 选择原图」初始化：切换商品或原图列表变化时，恢复已持久化的“确定”选择；从未确定过则默认全选（待用户点“确定”提交）
   useEffect(()=>{
     if(!selectedListing){setConfirmedSourceSelection(null);setSourceDraftSelection([]);setSourceGridExpanded(true);return}
@@ -5340,15 +5369,29 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     if(readEbayImageSourceTouched(selectedListing.listingId).size)return
     ebayImageAutoRoleAttempted.current.add(key)
     let cancelled=false
-    setNotice(`正在自动识别 ${activeImageSourceImages.length} 张图片的分类…`)
+    const identifyingNotice=`正在自动识别 ${activeImageSourceImages.length} 张图片的分类…`
+    const clearIdentifyingNotice=()=>setNotice(current=>current===identifyingNotice?'':current)
+    const reportRoleRecognitionIssue=(message:string)=>{
+      if(cancelled)return
+      setNotice(message)
+      setNoticeActionFor(message)
+      setNoticeAction({label:'去手动标注',run:()=>{document.querySelector<HTMLElement>('.ebay-stage-source-grid')?.scrollIntoView({behavior:'smooth',block:'center'})}})
+    }
+    setNotice(identifyingNotice)
     void window.desktop.image.suggestRoles({sourceImages:activeImageSourceImages,title:selectedTitleEnglish||selectedListing.title}).then(result=>{
       if(cancelled)return
+      if(readEbayImageSourceTouched(selectedListing.listingId).size){clearIdentifyingNotice();return}
       const suggestions=Object.fromEntries(Object.entries(result.suggestions).filter(([,role])=>ebayImageSourceRoles.includes(role))) as Record<string,EbayImageSourceRole>
-      if(!Object.keys(suggestions).length)return
+      if(!Object.keys(suggestions).length){reportRoleRecognitionIssue('自动识别图片分类未完成：识别服务没有返回任何可用分类。原图分类保持不变，你可以点图片下方的标识手动标注。');return}
       const applied=applyImageRoleSuggestions(suggestions,'AUTO')
-      if(applied)setNotice(`已自动分类 ${applied} 张原图，请在图片检查卡片中核对；手动改过分类的图片和首图不会被覆盖。`)
-    }).catch(()=>undefined)
-    return()=>{cancelled=true}
+      if(!applied){reportRoleRecognitionIssue('自动识别已完成，但没有需要更新的分类（识别结果与现有分类一致）。需要调整时，点图片下方的标识手动标注。');return}
+      setNotice(`已自动分类 ${applied} 张原图，请在图片检查卡片中核对；手动改过分类的图片和首图不会被覆盖。`)
+    }).catch(reason=>{
+      if(cancelled)return
+      if(readEbayImageSourceTouched(selectedListing.listingId).size){clearIdentifyingNotice();return}
+      reportRoleRecognitionIssue(`自动识别图片分类未完成：${describeEbayImageRoleRecognitionError(reason)}。原图分类保持不变，你可以点图片下方的标识手动标注。`)
+    })
+    return()=>{cancelled=true;clearIdentifyingNotice()}
   },[activeTab,optimizeMode,selectedListing?.listingId,selectedSourceImagesKey,activeImageSourceImages.length])
   // 手动采纳的草稿地址；与自动通过的草稿一样可进入确认采用与自然化流程
   const manuallyAcceptedImageUrls=new Set(Object.values(manuallyAcceptedShots))
@@ -5661,7 +5704,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const ebayInfoBoxes=<>
       {loginBanner}
   {deadSourceUrlsInListing.length>0&&!ebayFixedPresetOpen&&<div className="ebay-error-notice dead-image-notice" role="alert"><span>{`原图图集中有 ${deadSourceUrlsInListing.length} 张图片地址已失效且本机无法恢复，已自动从最终图集剔除，保存不会再被它卡住。`}</span><div><button type="button" disabled={busy==='remove-dead-images'} onClick={()=>void removeDeadSourceImages()}>{busy==='remove-dead-images'?'移除中…':`从图集中移除这 ${deadSourceUrlsInListing.length} 张失效图`}</button><button type="button" onClick={()=>{setOptimizeMode('image');window.requestAnimationFrame(()=>document.querySelector<HTMLElement>('.ebay-workspace')?.scrollTo({top:0,behavior:'smooth'}))}}>去图片优化重新生成</button></div></div>}
-  {notice&&!ebayFixedPresetOpen&&<div className="ebay-success-notice">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
+  {notice&&!ebayFixedPresetOpen&&<div className="ebay-success-notice">{notice}{noticeAction&&noticeActionFor===notice&&<button type="button" onClick={()=>{const action=noticeAction;setNotice('');setNoticeAction(null);setNoticeActionFor('');action.run()}}>{noticeAction.label}</button>}<button onClick={()=>{setNotice('');setNoticeAction(null);setNoticeActionFor('')}}>×</button></div>}
   {ebayError&&!ebayFixedPresetOpen&&<div ref={ebayErrorRef} className="ebay-error-notice" title={ebayErrorDetail?.text===ebayError?ebayErrorDetail.detail:undefined}>{ebayError}{ebayErrorAction&&ebayErrorActionFor===ebayError&&<button type="button" onClick={()=>{const action=ebayErrorAction;setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('');action.run()}}>{ebayErrorAction.label}</button>}<button onClick={()=>{setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('')}}>×</button></div>}
   {downloadToast&&!ebayFixedPresetOpen&&<div className={`ebay-download-toast ${downloadToast.kind}`} role={downloadToast.kind==='error'?'alert':'status'} aria-live={downloadToast.kind==='error'?'assertive':'polite'}><span aria-hidden="true">{downloadToast.kind==='progress'?'↻':downloadToast.kind==='success'?'✓':downloadToast.kind==='warning'?'!':'×'}</span><div><b>{downloadToast.kind==='progress'?'正在下载':downloadToast.kind==='success'?'下载成功':downloadToast.kind==='warning'?'下载部分完成':'下载失败'}</b><p>{downloadToast.message}</p></div>{downloadToast.kind!=='progress'&&<button type="button" aria-label="关闭下载通知" onClick={()=>setDownloadToast(null)}>×</button>}</div>}
     </>
@@ -5827,6 +5870,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             sourceImages={activeImageSourceImages}
             sourceLabels={activeImageSourceEntries.map(entry=>ebayImageSourceRoleLabels[entry.role])}
             sourceRoles={activeImageSourceEntries.map(entry=>entry.role)}
+            sourceRoleOptions={ebayImageSourceRoles.filter(role=>role!=='UNUSED').map(role=>({value:role,label:ebayImageSourceRoleLabels[role]}))}
+            onChangeSourceRole={(url,role)=>setImageSourceRoleManually(url,role as EbayImageSourceRole)}
             sourceChecks={buildSourceComplianceChecks(activeImageSourceEntries.map(entry=>({url:entry.url,role:entry.role})), selectedLocalProduct?.snapshot.media||[], imageVisualReport, selectedPalletDownload?.imageAssets)}
             title={selectedTitle||selectedOriginalTitle||selectedListing.title}
             description={currentEnglishDescription||''}

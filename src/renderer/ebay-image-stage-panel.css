@@ -1064,3 +1064,12 @@
 /* 原图标识：居中胶囊、单行不换行，主图用主题色强调（只改呈现，角色口径不变） */
 .ebay-stage-source-item .ebay-stage-source-label{display:block;width:fit-content;max-width:calc(100% - 12px);margin:6px auto;padding:3px 9px;border:1px solid var(--border-soft);border-radius:999px;background:var(--panel);color:var(--text-secondary);font-size:11px;line-height:16px;font-weight:500;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ebay-stage-source-item .ebay-stage-source-label.is-hero{border-color:var(--tiffany);background:var(--tiffany-soft);color:var(--accent-contrast);font-weight:600}
+/* 标识可点时给可点反馈；角色选择是浮层：错在缩略图下方、不撑高格子，打开时该格解除裁剪并压在吸底条之上 */
+.ebay-stage-source-item .ebay-stage-source-label[role="button"]{cursor:pointer}
+.ebay-stage-source-item .ebay-stage-source-label[role="button"]:hover{border-color:var(--tiffany);color:var(--accent-contrast)}
+.ebay-stage-source-item:has(.ebay-stage-role-picker){overflow:visible;z-index:40}
+.ebay-stage-role-picker{position:absolute;top:calc(100% + 4px);left:0;z-index:40;display:flex;flex-wrap:wrap;gap:4px;width:max-content;min-width:100%;max-width:260px;padding:6px;border:1px solid var(--border-soft);border-radius:10px;background:var(--panel);box-shadow:var(--shadow-card)}
+.ebay-stage-role-picker button{padding:2px 7px;border:1px solid var(--border-soft);border-radius:999px;background:var(--panel);color:var(--text-secondary);font-size:11px;line-height:16px;cursor:pointer}
+.ebay-stage-role-picker button:hover{border-color:var(--tiffany)}
+.ebay-stage-role-picker button.active{border-color:var(--tiffany);background:var(--tiffany-soft);color:var(--accent-contrast);font-weight:600}
+.ebay-stage-role-picker .ebay-stage-role-picker-close{border-style:dashed}
