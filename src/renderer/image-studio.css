@@ -235,7 +235,6 @@ button.ebay-market-card-media { width:100%; border:0; cursor:pointer; font:inher
 .ebay-selected-product p { color:#747e83; font-size:8px; line-height:12px; }
 .ebay-selected-title-pair { display:grid; gap:3px; min-width:0; }
 .ebay-selected-title-pair .ebay-title-label { margin-top:2px; color:#7d878c; font-size:7px; line-height:10px; }
-.ebay-selected-title-pair .ebay-selected-source-meta { margin-top:4px; padding-top:5px; color:#53736f; border-top:1px solid #d9e8e6; font-size:7px; line-height:11px; }
 .ebay-selected-title-pair b,.ebay-selected-title-pair .ebay-title-translation { overflow-wrap:anywhere; }
 .ebay-selected-title-pair .ebay-title-translation { margin:0 0 1px; color:#263235; font-size:10px; line-height:15px; }
 .ebay-optimize-layout>aside { counter-reset:optimize-step; }

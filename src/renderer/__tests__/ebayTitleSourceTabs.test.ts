@@ -8,6 +8,20 @@ import { describe, expect, it } from 'vitest'
 
 const app = readFileSync('src/renderer/App.tsx', 'utf8')
 const css = readFileSync('src/renderer/ui-readability.css', 'utf8')
+const studioCss = readFileSync('src/renderer/image-studio.css', 'utf8')
+
+const factsPanelSlice = () => {
+  const start = app.indexOf('ebay-title-facts-panel')
+  return app.slice(start, app.indexOf("titleSourceTab==='MARKET'&&<section", start))
+}
+const selectedHeaderSlice = () => {
+  const start = app.indexOf('ebay-selected-title-pair', app.indexOf("activeTab==='optimize'&&"))
+  return app.slice(start, app.indexOf("optimizeMode==='image'&&complianceReport", start))
+}
+const reviewHeaderSlice = () => {
+  const start = app.indexOf('<section className="ebay-title-review"')
+  return app.slice(start, app.indexOf('ebay-title-variants', start))
+}
 
 describe('标题优化 · 原标优化／数据优化选项卡', () => {
   it('选项卡条落在选中商品卡与市场区之间，两卡可切换', () => {
@@ -41,9 +55,9 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     expect(current).toContain('factsKey')
   })
 
-  it('审核区按来源显示市场词口径与来源芯片', () => {
+  it('审核区按来源显示市场词口径，不再挂来源芯片', () => {
     expect(app).toContain('不依赖市场词')
-    expect(app).toContain('来源：')
+    expect(reviewHeaderSlice()).not.toContain('来源：')
   })
 
   it('中文直译按标题累积合并，切卡不重复付费重译', () => {
@@ -71,7 +85,54 @@ describe('标题优化 · 原标优化／数据优化选项卡', () => {
     expect(app).toContain('loadTitleFactsPreview(')
   })
 
-  it('审核区标注本次生成实际采用的事实源', () => {
-    expect(app).toContain('titleResult.factsSource')
+  it('审核区不再标注事实源芯片（用户要求简洁）', () => {
+    expect(reviewHeaderSlice()).not.toContain('ebay-title-source-chip')
+    expect(app).not.toContain('titleResult.factsSource')
+  })
+
+  it('原标优化面板右侧提供核心商品词输入，与数据优化共用同一值且不触发检索', () => {
+    const panel = factsPanelSlice()
+    expect(panel).toContain('核心商品词')
+    expect(panel).toContain('value={researchQuery}')
+    expect(panel).toContain('onChange={event=>updateResearchQuery(event.target.value)}')
+    expect(panel).not.toContain('runMarketResearch(')
+    expect(css).toContain('.ebay-title-facts-query')
+  })
+
+  it('原标优化卡不再显示两套策略说明行', () => {
+    const panel = factsPanelSlice()
+    expect(panel).not.toContain('原标精简型＝')
+    expect(panel).not.toContain('ebay-band-local-note')
+  })
+
+  it('选中商品头不再显示已选优化标题／中文直译标签与本地快照统计行', () => {
+    const header = selectedHeaderSlice()
+    expect(header).not.toContain('已选优化标题')
+    expect(header).not.toContain('<small className="ebay-title-label">中文直译</small>')
+    expect(header).not.toContain('ebay-selected-source-meta')
+    expect(header).not.toContain('完整度')
+    expect(header).toContain('ebay-title-translation')
+    expect(header).toContain('{!selectedTitle&&<small className="ebay-title-label">eBay 原文</small>}')
+  })
+
+  it('审核区头不再显示 PHASE 4 与生成说明', () => {
+    const review = reviewHeaderSlice()
+    expect(review).not.toContain('PHASE 4')
+    expect(review).not.toContain('基于原标题与产品下载页内容生成')
+  })
+
+  it('原标优化卡输入核心商品词不触发付费释义请求', () => {
+    const anchor = app.indexOf('输入词与已检索快照不一致时停稳 0.7s 自动补翻译')
+    const effect = app.slice(anchor, anchor + 400)
+    expect(effect).toContain("if(titleSourceTab!=='MARKET')return")
+  })
+
+  it('删除文案后清掉其专属样式与死代码', () => {
+    expect(css).not.toContain('.ebay-selected-source-meta')
+    expect(css).not.toContain('.ebay-title-source-chip')
+    expect(studioCss).not.toContain('.ebay-selected-source-meta')
+    expect(app).not.toContain('selectedCompliantMedia')
+    expect(app).not.toContain('selectedMinimumLongestEdge')
+    expect(app).not.toContain('selectedReadableMedia')
   })
 })
