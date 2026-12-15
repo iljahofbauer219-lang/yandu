@@ -22,6 +22,16 @@ interface Args {
   fallbackCoreTerm?: string
 }
 
+/**
+ * 平台类目报错只留主进程给出的完整中文原因：Electron IPC 会把主进程错误包一层
+ * 「Error invoking remote method '…': Error: 」英文技术串，直接显示会违反「错误必须是完整中文」。
+ */
+export const readablePlatformCategoryError = (reason: unknown): string => {
+  const raw = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
+  const cleaned = raw.replace(/^Error invoking remote method '[^']*':\s*/, '').replace(/^Error:\s*/, '').trim()
+  return cleaned || '获取平台类目失败'
+}
+
 /** 平台类目选择：按核心商品词拉 eBay 已成交类目候选，默认销量最大者；确定后落库 */
 export function useEbayPlatformCategory({ product, onUpdated, notify, fail, fallbackCoreTerm }: Args): PlatformCategoryController {
   const [options, setOptions] = useState<EbayPlatformCategoryOption[]>([])
@@ -74,7 +84,7 @@ export function useEbayPlatformCategory({ product, onUpdated, notify, fail, fall
         return list[0]?.categoryId || ''
       })
     }).catch(reason => {
-      setError(reason instanceof Error ? reason.message : '获取平台类目失败')
+      setError(readablePlatformCategoryError(reason))
     }).finally(() => setBusy(false))
   }, [product, busy, coreTerm, productId, storeId, savedId])
 
@@ -91,7 +101,7 @@ export function useEbayPlatformCategory({ product, onUpdated, notify, fail, fall
       onUpdated(updated)
       notify(`平台类目已保存为『${chosen?.name || pick}』`)
     }).catch(reason => {
-      fail(reason instanceof Error ? reason.message : '保存平台类目失败')
+      fail(readablePlatformCategoryError(reason))
     }).finally(() => setBusy(false))
   }, [product, busy, pick, options, onUpdated, notify, fail])
 

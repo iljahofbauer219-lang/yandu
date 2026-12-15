@@ -12,6 +12,7 @@ import { GIGA_PAGE_EXPIRED_CODE, buildGigaExpiryMessage, buildGigaSessionRestore
 import { pickSupplyFees } from '../../shared/supplyFeePick'
 import { pickDropshipShippingFee } from '../../shared/supplyDropshipFee'
 import { parseEbayAggregateMetrics, parseEbayResearchRows } from '../../shared/ebayMarketResearchParse'
+import { parseEbayPlatformCategoryRecommendations, toEbayPlatformCategoryOptions } from '../../shared/ebayPlatformCategoryParse'
 import { shouldActivateSupplyView } from '../../shared/supplyAutoEnter'
 import { shouldRetryWithoutProxy } from '../../shared/ebayDirectFallback'
 import { challengeRegexSource, loginRegexSource } from '../../shared/browserChallenge'
@@ -3849,73 +3850,25 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       const clean=value=>(value||'').replace(/\\s+/g,' ').trim();
       const bodyText=clean(document.body?.innerText);
       const verification=${challengeRegexSource('VERIFY')}.test(bodyText+' '+location.href);
-      const options=[];
-
-      // 真叶类目 ID 只存在于页面服务端状态的 CategoryViewModel：{"_type":"CategoryViewModel",...,"value":"33697",...,"text":"eBay Motors > … > Floor Mats, Carpets & Cargo Liners"}
-      // 实测 URL 的 catyIdPath[]/caty 常为空，因此以页面 JSON 为准、URL 仅作兜底
+      // 页面脚本只回传脚本文本片段，候选解析全部留在主进程（src/shared/ebayPlatformCategoryParse.ts）
       const scriptText=[...document.querySelectorAll('script')].map(node=>node.textContent||'').join('\\n');
-      const categoryPairs=[];
-      let jsonCursor=-1;
-      for(;;){
-        jsonCursor=scriptText.indexOf('"CategoryViewModel"',jsonCursor+1);
-        if(jsonCursor<0)break;
-        const chunk=scriptText.slice(jsonCursor,jsonCursor+3000);
-        const idMatch=chunk.match(/"value":"(\\d{2,9})"/);
-        const pathMatch=[...chunk.matchAll(/"text":"([^"]{5,400})"/g)].map(hit=>hit[1]).find(text=>text.includes('>'));
-        if(idMatch&&pathMatch)categoryPairs.push({categoryId:idMatch[1],path:clean(pathMatch)});
-      }
-      
-      // 提取 URL 中的类目 ID 路径
-      const urlParams=new URLSearchParams(location.search);
-      const catyIdPaths=urlParams.getAll('catyIdPath[]');
-      const leafCategoryId=catyIdPaths.length?catyIdPaths[catyIdPaths.length-1]:urlParams.get('caty')||'';
-      
-      // 查找「Find a match」区的类目路径按钮
-      const categoryButtons=document.querySelectorAll('button.category-button.fake-link,[class*="category-button"]');
-      let pairCursor=0;
-      categoryButtons.forEach((button,index)=>{
-        const fullPath=clean(button.textContent);
-        if(!fullPath||!fullPath.includes('>'))return;
-        
-        // 解析路径各层级
-        const parts=fullPath.split('>').map(s=>clean(s)).filter(s=>s.length>0);
-        if(parts.length<2)return;
-        
-        // 叶节点类目 ID：先按面包屑精确配对页面 JSON，再按出现顺序配对，最后回落 URL 参数或合成占位 ID
-        const pair=categoryPairs.find(item=>item.path===fullPath)||categoryPairs[pairCursor];
-        pairCursor+=1;
-        let categoryId=pair&&/^[1-9]\\d{0,8}$/.test(pair.categoryId)?pair.categoryId:'';
-        if(!categoryId)categoryId=index===0&&leafCategoryId?leafCategoryId:\`sug-\${index}-\${Date.now()}\`;
-        
-        // 检查是否有「Best match」或「Recommended」标记（预期在按钮附近）
-        const parentSection=button.closest('[class*="aspects-category"],[class*="find-a-match"]')||button.parentElement;
-        const sectionText=parentSection?clean(parentSection.textContent):'';
-        const isBestMatch=/best match|recommended|suggested/i.test(sectionText)&&index===0;
-        
-        options.push({
-          categoryId,
-          name:fullPath,
-          soldCount:isBestMatch?999999:0
-        });
-      });
-      
-      // 按 soldCount 降序（Best match 置顶），其余保持原始顺序
-      options.sort((a,b)=>b.soldCount-a.soldCount);
-      
-      return {options:options.slice(0,40),ready:options.length>0,verification,login:Boolean(document.querySelector('#userid,#pass,input[type="password"]'))||${loginRegexSource('EBAY_PATH')}.test(location.pathname.toLowerCase()),bodyText:bodyText.slice(0,200)};
+      const recIndex=scriptText.indexOf('"categoryRecommendation"');
+      const legacyIndex=scriptText.indexOf('"CategoryViewModel"');
+      const known=[recIndex,legacyIndex].filter(index=>index>=0);
+      const recommendationChunk=known.length?scriptText.slice(Math.min(...known),Math.max(...known)+200000):'';
+      return {recommendationChunk,verification,login:Boolean(document.querySelector('#userid,#pass,input[type="password"]'))||${loginRegexSource('EBAY_PATH')}.test(location.pathname.toLowerCase())};
     })()`
     try {
       await view.webContents.loadURL(url.toString())
-      let lastBody=''
       for(let attempt=0;attempt<20;attempt+=1){
-        const result=await view.webContents.executeJavaScript(extractScript) as {options:EbayPlatformCategoryOption[];ready:boolean;login:boolean;verification:boolean;bodyText:string}
-        lastBody=result.bodyText
+        const result=await view.webContents.executeJavaScript(extractScript) as {recommendationChunk:string;login:boolean;verification:boolean}
         if(result.login)throw new Error('eBay登录会话已失效，请先返回店铺采集完成登录')
         if(result.verification)throw new Error('eBay要求安全验证，请先在店铺采集浏览器中完成人工验证')
-        if(result.ready)return result.options
+        const options=toEbayPlatformCategoryOptions(parseEbayPlatformCategoryRecommendations(result.recommendationChunk))
+        if(options.length)return options
         await this.sleep(750)
       }
-      throw new Error(`eBay prelist 页面未返回任何平台类目候选（页面摘要：${lastBody||'空'}），请更换更通用的核心商品词后重试`)
+      throw new Error('未能从 eBay 识别出可用的推荐类目。请点「重新获取」重试。')
     } finally {
       if(!view.webContents.isDestroyed())view.webContents.close()
     }
