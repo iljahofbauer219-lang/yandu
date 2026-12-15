@@ -2168,14 +2168,8 @@ export class BrowserWorkspace {
     const target=resolveEbayListingTarget({itemId:listingId,categoryId})
     if(target.kind==='prelist')throw new Error(`读取刊登规则前还缺开页载体：${target.note}`)
     const reviseUrl=target.url
-    const tabId=await this.newEbayTab(accountId,`${title.slice(0,42)} · 读取刊登规则`,reviseUrl)
-    const tab=this.detailTabs.get(tabId)
-    if(!tab)throw new Error('未能创建 Seller Hub 修改页面')
     const script=this.buildInspectRequirementsScript()
-
-    let result:{url:string;login:boolean;verification:boolean;ready:boolean;categorySpecifics:EbayCategorySpecificRequirement[];policyOptions:Array<{kind:string;raw:string;selected:boolean}>;policyModels:Record<string,string>;attributeGroups:EbayItemSpecificsRaw['groups'];attributeRows:EbayItemSpecificsRaw['rows'];attributeToggles:Array<{text:string}>;attributeCustomAction:string;attributeCollapsedRows:EbayItemSpecificsRaw['rows'];attributeCollapsedToggles:Array<{text:string}>;attributeCard:EbayItemSpecificsCardRaw}={url:reviseUrl,login:false,verification:false,ready:false,categorySpecifics:[],policyOptions:[],policyModels:{paymentPolicy:'',shippingPolicy:'',returnPolicy:''},attributeGroups:[],attributeRows:[],attributeToggles:[],attributeCustomAction:'',attributeCollapsedRows:[],attributeCollapsedToggles:[],attributeCard:{text:'',options:[],buttons:[]}}
-    for(let attempt=0;attempt<20;attempt+=1){result=await tab.view.webContents.executeJavaScript(script,true) as typeof result;if(result.login)throw new Error('eBay 登录会话已失效，请先完成登录');if(result.verification)throw new Error('eBay 要求安全验证，请人工完成后重试');if(result.ready)break;await this.sleep(750)}
-    if(!result.ready)throw new Error('Seller Hub 修改页尚未加载完成，请确认商品仍在线后重试')
+    const result=await this.readEbayRequirementsInBackgroundView(accountId,reviseUrl,script)
     // 解析全留在 TS：页内脚本只回下拉的原始文本与选中态、三段模型对象原文，编号与在架数一律在这里解出，
     // 这样这一段映射可以离线跑现网 fixtures（src/shared/__tests__/ebayPolicyModel.test.ts）。
     const selectPolicies:EbayScrapedPolicyOption[]=result.policyOptions.flatMap(item=>{
@@ -2211,6 +2205,33 @@ export class BrowserWorkspace {
       ...(policies.length?[]:['页面未读取到付款/运输/退货政策；本地政策保持上一次抓取的结果，请在 Seller Hub 修改页确认政策区块已加载后重试']),
       ...stalePolicyWarnings
     ]}
+  }
+
+  /**
+   * 读取刊登规则与类目属性：只走不附着窗口的后台视图，读完即关（2026-12-15 用户拍板）。
+   * 原先无条件开可见页签且全程不关，进发布编辑器时的自动静默读因此在用户眼前多弹一个空白刊登页签。
+   */
+  private async readEbayRequirementsInBackgroundView(accountId:string,url:string,script:string){
+    const base=this.detailTabs.get(`login-${accountId}`)
+    if(!base||base.view.webContents.isDestroyed())throw ebayStoreViewError('请先打开当前eBay店铺浏览器')
+    const domains=EBAY_SITE_ROOT_DOMAINS
+    const view=new WebContentsView({webPreferences:{partition:`persist:login:${accountId}`,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}})
+    view.setBackgroundColor('#ffffff')
+    // 未附着的视图默认 0×0，eBay 表单不渲染字段；给足尺寸并关掉后台节流（脱离窗口的视图会被降频）
+    view.setBounds({x:0,y:0,width:1280,height:900})
+    view.webContents.setUserAgent(base.view.webContents.getUserAgent())
+    const allowed=(rawUrl:string)=>{try{const next=new URL(rawUrl);return next.protocol==='https:'&&domains.some(domain=>next.hostname===domain||next.hostname.endsWith(`.${domain}`))}catch{return false}}
+    view.webContents.setWindowOpenHandler(({url:next})=>{if(allowed(next))void view.webContents.loadURL(next);return{action:'deny'}})
+    view.webContents.on('will-navigate',(event,next)=>{if(!allowed(next))event.preventDefault()})
+    try{
+      await this.loadEbayWithDirectFallback(view.webContents,url,'读取刊登规则')
+      let result:{url:string;login:boolean;verification:boolean;ready:boolean;categorySpecifics:EbayCategorySpecificRequirement[];policyOptions:Array<{kind:string;raw:string;selected:boolean}>;policyModels:Record<string,string>;attributeGroups:EbayItemSpecificsRaw['groups'];attributeRows:EbayItemSpecificsRaw['rows'];attributeToggles:Array<{text:string}>;attributeCustomAction:string;attributeCollapsedRows:EbayItemSpecificsRaw['rows'];attributeCollapsedToggles:Array<{text:string}>;attributeCard:EbayItemSpecificsCardRaw}={url,login:false,verification:false,ready:false,categorySpecifics:[],policyOptions:[],policyModels:{paymentPolicy:'',shippingPolicy:'',returnPolicy:''},attributeGroups:[],attributeRows:[],attributeToggles:[],attributeCustomAction:'',attributeCollapsedRows:[],attributeCollapsedToggles:[],attributeCard:{text:'',options:[],buttons:[]}}
+      for(let attempt=0;attempt<20;attempt+=1){result=await view.webContents.executeJavaScript(script,true) as typeof result;if(result.login)throw new Error('eBay 登录会话已失效，请先完成登录');if(result.verification)throw new Error('eBay 要求安全验证，请人工完成后重试');if(result.ready)break;await this.sleep(750)}
+      if(!result.ready)throw new Error('Seller Hub 修改页尚未加载完成，请确认商品仍在线后重试')
+      return result
+    }finally{
+      if(!view.webContents.isDestroyed())view.webContents.close()
+    }
   }
 
   private buildInspectRequirementsScript():string{

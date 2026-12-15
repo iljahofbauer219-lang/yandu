@@ -11,10 +11,13 @@ import { describe, expect, it, vi } from 'vitest'
  * 下面「真机待验（Task 9）」那一条列出的是 fixtures 无法证明、必须回到 Seller Hub 真实页面复验的假设。
  */
 
+const backgroundView = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }))
+
 vi.mock('electron', () => ({
   BaseWindow: class {},
   BrowserWindow: class {},
-  WebContentsView: class {},
+  // 读取现在只走不附着窗口的后台视图：构造出来的视图由 makeHost 提供的假视图顶替
+  WebContentsView: class { constructor(_options?: unknown) { Object.assign(this, backgroundView.current ?? {}) } },
   WebContents: class {},
   clipboard: { readText: () => '', writeText: () => undefined }
 }))
@@ -108,13 +111,32 @@ function makeHost(page: PageResult = {}) {
       policyModels: { paymentPolicy: '', shippingPolicy: '', returnPolicy: '', ...(page.policyModels ?? {}) }
     }
   })
-  const host: Host = {
-    newEbayTab: vi.fn(async () => 'tab-1'),
-    detailTabs: new Map([['tab-1', { view: { webContents: { executeJavaScript } } }]]),
-    sleep: async () => undefined,
-    buildInspectRequirementsScript: (BrowserWorkspace.prototype as unknown as Record<string, unknown>).buildInspectRequirementsScript
+  const loadedUrls: string[] = []
+  const loadEbayWithDirectFallback = vi.fn(async (_contents: unknown, url: string) => { loadedUrls.push(url) })
+  const close = vi.fn()
+  const view = {
+    webContents: {
+      executeJavaScript,
+      setUserAgent: vi.fn(),
+      getUserAgent: () => 'Mozilla/5.0',
+      setWindowOpenHandler: vi.fn(),
+      on: vi.fn(),
+      isDestroyed: () => false,
+      close
+    },
+    setBackgroundColor: vi.fn(),
+    setBounds: vi.fn()
   }
-  return { host, executeJavaScript, scripts }
+  backgroundView.current = view
+  const prototype = BrowserWorkspace.prototype as unknown as Record<string, unknown>
+  const host: Host = {
+    detailTabs: new Map([['login-ebay:s1', { view: { webContents: { isDestroyed: () => false, getUserAgent: () => 'Mozilla/5.0' } } }]]),
+    sleep: async () => undefined,
+    buildInspectRequirementsScript: prototype.buildInspectRequirementsScript,
+    readEbayRequirementsInBackgroundView: prototype.readEbayRequirementsInBackgroundView,
+    loadEbayWithDirectFallback
+  }
+  return { host, executeJavaScript, scripts, loadedUrls, loadEbayWithDirectFallback, close, view }
 }
 
 const inspect = (page: PageResult = {}) => inspectMethod.call(makeHost(page).host, 'ebay:s1', '189035181453', 'Bracket')
@@ -274,7 +296,8 @@ describe('ReviseItem 政策抓取 · 页内脚本边界', () => {
     const { host, executeJavaScript } = makeHost({ policyOptions: [{ kind: 'RETURN', raw: '退货 (19007008009)', selected: true }] })
     const requirements = await inspectMethod.call(host, 'ebay:s1', '189035181453', 'Bracket')
     expect(executeJavaScript).toHaveBeenCalledTimes(1)
-    expect(host.newEbayTab).toHaveBeenCalledTimes(1)
+    expect(host.loadEbayWithDirectFallback).toHaveBeenCalledTimes(1)
+    expect(host.newEbayTab).toBeUndefined()
     expect(requirements.sourceUrl).toContain('mode=ReviseItem')
     expect(requirements.policies).toHaveLength(1)
   })
@@ -370,7 +393,8 @@ describe('ReviseItem 类目属性段抓取 · 槽位清单（R5 现网 ITEM SPEC
     const { host, executeJavaScript } = makeHost({ attributeRows: ATTRIBUTE_ROWS })
     await inspectMethod.call(host, 'ebay:s1', '189035181453', 'Bracket')
     expect(executeJavaScript).toHaveBeenCalledTimes(1)
-    expect(host.newEbayTab).toHaveBeenCalledTimes(1)
+    expect(host.loadEbayWithDirectFallback).toHaveBeenCalledTimes(1)
+    expect(host.newEbayTab).toBeUndefined()
   })
 
   it('页内脚本只抄原文：分组/必填/控件类型判据一律不在属性采样这一段里做', async () => {
@@ -563,24 +587,41 @@ describe('读取刊登规则 · 开页路由（C5：载体优先 revise，缺载
   it('产品自身编号不是 eBay 在架编号时按平台类目直入首次刊登页，不再硬拼 ReviseItem', async () => {
     const made = makeHost({ attributeRows: [], attributeGroups: [] })
     await inspectMethod.call(made.host, 'ebay:s1', 'PALLET-W1739S00002', 'Bracket', '33701')
-    const opened = (made.host.newEbayTab as ReturnType<typeof vi.fn>).mock.calls[0]
-    expect(String(opened[2])).toContain('mode=AddItem')
-    expect(String(opened[2])).toContain('categoryId=33701')
-    expect(String(opened[2])).not.toContain('mode=ReviseItem')
+    const opened = made.loadEbayWithDirectFallback.mock.calls[0]
+    expect(String(opened[1])).toContain('mode=AddItem')
+    expect(String(opened[1])).toContain('categoryId=33701')
+    expect(String(opened[1])).not.toContain('mode=ReviseItem')
   })
 
   it('在架编号合法时照旧开修改页', async () => {
     const made = makeHost({ attributeRows: [], attributeGroups: [] })
     await inspectMethod.call(made.host, 'ebay:s1', '189035181453', 'Bracket', '')
-    const opened = (made.host.newEbayTab as ReturnType<typeof vi.fn>).mock.calls[0]
-    expect(String(opened[2])).toContain('mode=ReviseItem&itemId=189035181453')
+    const opened = made.loadEbayWithDirectFallback.mock.calls[0]
+    expect(String(opened[1])).toContain('mode=ReviseItem&itemId=189035181453')
   })
 
   it('既无在架编号也无合格类目时不开页：把路由点名原句抛给操作员', async () => {
     const made = makeHost({ attributeRows: [], attributeGroups: [] })
     await expect(inspectMethod.call(made.host, 'ebay:s1', 'PALLET-X', 'Bracket', 'not-a-category'))
       .rejects.toThrow(/List an item|新建刊登/)
-    expect((made.host.newEbayTab as ReturnType<typeof vi.fn>).mock.calls.length).toBe(0)
+    expect(made.loadEbayWithDirectFallback.mock.calls.length).toBe(0)
+  })
+})
+
+describe('读取刊登规则 · 后台视图读完即关（2026-12-15 用户拍板）', () => {
+  it('读取全程不开可见页签：视图不附着窗口、detailTabs 不留条目、读完关一次', async () => {
+    const made = makeHost({ attributeRows: [], attributeGroups: [] })
+    await inspectMethod.call(made.host, 'ebay:s1', '189035181453', 'Bracket')
+    expect(made.host.newEbayTab).toBeUndefined()
+    expect((made.host.detailTabs as Map<string, unknown>).size).toBe(1)
+    expect(made.view.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1280, height: 900 })
+    expect(made.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('读取中途抛错也照样关视图（finally 兜底，绝不留后台视图占着店铺登录分区）', async () => {
+    const made = makeHost({ ready: false })
+    await expect(inspectMethod.call(made.host, 'ebay:s1', '189035181453', 'Bracket')).rejects.toThrow(/尚未加载完成/)
+    expect(made.close).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -42,6 +42,7 @@ import { DEFAULT_SCHEDULE_PLAN, dueScheduledPublish, markScheduleFailure, normal
 import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
 import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
 import { buildEbayDraftContinueUrl, type EbayPublishRef } from '../shared/ebayListingTarget'
+import { redundantEbayFlowTabIds } from '../shared/ebayFlowTabs'
 import { adapterForCode } from '../shared/collectorAdapters'
 import { planStaleDraftHeal } from '../shared/staleDraftHeal'
 import { planOrphanPublishDrafts } from '../shared/ebayOrphanDrafts'
@@ -3852,6 +3853,9 @@ async function prepareLocalProductRevisionOnce(localProductId:string) {
     const retryIdentity=await resolveEbayDraftIdentity({...ready,publishRef:null})
     const retry=await workspace.prepareEbayLocalProductRevision(`ebay:${product.storeId}`,retryIdentity.product,section,result.tabId)
     if(retry.publishRef)database.setEbayLocalProductPublishRef(product.id,withEbayDraftUrl({...retry.publishRef,at:new Date().toISOString()},retryIdentity.product.publishRef))
+    // 重建若没能复用第一张页签（页签已毁/店铺不符）就会另起一张：本次流程自己开出的多余刊登页签一律关掉，
+    // 用户手动开的页签永不进这个清单（清单入参只有本次流程自己返回的页签号）。
+    for(const tabId of redundantEbayFlowTabIds([result.tabId,retry.tabId],retry.tabId))workspace!.closeTab(tabId)
     return retry
   }
   if(result.publishRef)database.setEbayLocalProductPublishRef(product.id,withEbayDraftUrl({...result.publishRef,at:new Date().toISOString()},identity.product.publishRef))
