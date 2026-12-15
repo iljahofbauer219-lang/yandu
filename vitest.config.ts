@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    globalSetup: ['./src/main/__tests__/tempDirSweep.ts'],
     include: [
       'src/main/**/__tests__/**/*.test.ts',
       'src/shared/**/__tests__/**/*.test.ts',
