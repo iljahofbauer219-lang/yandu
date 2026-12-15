@@ -307,4 +307,32 @@ describe('AI asset recovery in the real panel', () => {
     await click('重试转存')
     expect(notify).not.toHaveBeenCalled()
   })
+
+  /**
+   * 方案 B 配套：持有方把原图地址换成转存地址后，面板收到的原图清单不再有旧地址。
+   * 面板自有的原图分诊结论（待整改/沿用）也是按地址存的，清单一变就会被「不在原图清单里」的裁剪
+   * 当成过期条目删掉，待整改会静默变成沿用并混进最终图集；按转存记录搬到新地址才算保住结论。
+   */
+  it('keeps the triage verdict when the owner swaps a source address to its stored copy', async () => {
+    const source = 'https://original.test/e.jpg'
+    const copy = 'https://assets.test/ai-assets/copy/02.jpg'
+    const id = 'e'
+    localStorage.setItem(key(id), JSON.stringify({
+      lane: 'simple', simpleGenerated: [], generated: [], simpleRegen: {}, simpleOrder: [source], simpleDeleted: [],
+      keptByCategory: {}, preConfirmKept: null,
+      simpleTriage: { keep: [], regen: [{ url: source, reasons: ['主图非白底'] }], checkedAt: '' },
+      assetRecovery: { [source]: { sourceUrl: source, url: source, status: 'MISSING' } }
+    }))
+    recover.mockResolvedValue({ items: [{ sourceUrl: source, url: copy, status: 'STORED' }] })
+    const render = async (images: string[]) => {
+      await act(async () => { root.render(<EbayImageStagePanel {...props(id)} sourceImages={images} sourceLabels={['主图']} sourceRoles={['HERO']} />) })
+    }
+    await render([source])
+    await click('重试转存')
+    // 持有方回写后的效果：原图清单换成转存地址
+    await render([copy])
+    expect(state(id).simpleTriage.regen).toEqual([{ url: copy, reasons: ['主图非白底'] }])
+    expect([...host.querySelectorAll('.ebay-stage-simple-chip')].some(chip => chip.textContent === '待整改')).toBe(true)
+    expect([...host.querySelectorAll('.ebay-stage-simple-chip')].some(chip => chip.textContent === '沿用')).toBe(false)
+  })
 })

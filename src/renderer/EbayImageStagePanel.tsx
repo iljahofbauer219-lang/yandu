@@ -221,11 +221,21 @@ function EbayImageStageSession(props: Props) {
     const generatedUrls = new Set(simpleGenerated.map(image => image.url))
     const regenUrls = new Set(Object.values(simpleRegen).map(entry => entry.url))
     let changed = false
+    // 持有方把原图地址换成转存地址后清单里不再有旧地址：分诊结论按转存记录搬到新地址，而不是当成过期条目删掉
+    const triageUrl = (url: string) => {
+      if (sourceSet.has(url)) return url
+      const stored = resolveAssetUrl(url)
+      return stored !== url && usable(url) && sourceSet.has(stored) ? stored : ''
+    }
+    let nextTriage: EbaySimpleTriage | null = simpleTriage
     if (simpleTriage) {
-      const nextKeep = simpleTriage.keep.filter(url => sourceSet.has(url))
-      const nextRegen = simpleTriage.regen.filter(item => sourceSet.has(item.url))
-      if (nextKeep.length !== simpleTriage.keep.length || nextRegen.length !== simpleTriage.regen.length) {
-        setSimpleTriage({ ...simpleTriage, keep: nextKeep, regen: nextRegen, checkedAt: new Date().toISOString() })
+      const nextKeep = simpleTriage.keep.map(triageUrl).filter(Boolean)
+      const nextRegen = simpleTriage.regen.map(item => ({ ...item, url: triageUrl(item.url) })).filter(item => item.url)
+      const moved = nextKeep.length !== simpleTriage.keep.length || nextRegen.length !== simpleTriage.regen.length
+        || nextKeep.some((url, index) => url !== simpleTriage.keep[index]) || nextRegen.some((item, index) => item.url !== simpleTriage.regen[index]?.url)
+      if (moved) {
+        nextTriage = { ...simpleTriage, keep: nextKeep, regen: nextRegen, checkedAt: new Date().toISOString() }
+        setSimpleTriage(nextTriage)
         changed = true
       }
     }
@@ -240,7 +250,7 @@ function EbayImageStageSession(props: Props) {
       changed = true
     }
     const nextRegenKeys = Object.keys(simpleRegen)
-    if (changed) persist({ simpleTriage: simpleTriage ? { ...simpleTriage, keep: simpleTriage.keep.filter(url => sourceSet.has(url)), regen: simpleTriage.regen.filter(item => sourceSet.has(item.url)) } : simpleTriage, simpleOrder: nextOrder, simpleDeleted: nextDeleted, simpleRegen: Object.fromEntries(nextRegenKeys.map(url => [url, simpleRegen[url]])) })
+    if (changed) persist({ simpleTriage: nextTriage, simpleOrder: nextOrder, simpleDeleted: nextDeleted, simpleRegen: Object.fromEntries(nextRegenKeys.map(url => [url, simpleRegen[url]])) })
   }, [lane, props.listingId, props.sourceImages])
 
   const [assetRecovery, setAssetRecovery] = useState<Record<string, AssetRecovery>>(persisted.current?.assetRecovery || {})
