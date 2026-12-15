@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 const app = readFileSync(path.resolve(process.cwd(), 'src/renderer/App.tsx'), 'utf8')
 
 describe('线上发布环节互斥 · 候选与调度', () => {
-  it('scheduledCandidates 只接纳远端核实成功的同源草稿，未核实仍留优品', () => {
+  it('scheduledCandidates 只接纳远端核实成功的同源草稿；优品按核验落定切换证据让位与真相', () => {
     const candidates = app.match(/  const publishDraftsReady=[\s\S]*?\n  \}\):\[\]/)?.[0]
     const premium = app.match(/  const premiumStageDrafts=[^\n]+/)?.[0]
     expect(candidates).toBeTruthy()
@@ -38,11 +38,16 @@ describe('线上发布环节互斥 · 候选与调度', () => {
       `${candidates};\n${premium};\n({ scheduledCandidates, premiumStageDrafts })`,
       { localProducts, localProductsReady: true, optimizationDrafts, activeStore: { id: 'store' }, publishDraftInputKey: 'current', publishDraftVerification: { storeId, inputKey, status, rows: verifiedRows } },
     )
-    // 2026-12-10 用户拍板：已有本地行（已进线上发布环节）的草稿任何核验态都不得列优品（修首帧闪现）；
-    // 无本地行的优品草稿不受核验态影响仍留优品
-    for (const result of [evaluate('checking'), evaluate('failed'), evaluate('ready', []), evaluate('ready', rows, 'other-store'), evaluate('ready', rows, 'store', 'stale')]) {
+    // 2026-12-15 用户拍板：只有真正进了 eBay 后台（线上发布当前列出）才从优品仓库消失；
+    // 核验未落定（进行中/结果过期/别的店铺）期间按「本地行已进过 eBay 后台」的证据让位防闪现，
+    // 落定（读成功或读失败）后一律以真相为准：后台查不到就回优品仓库，不动任何数据。
+    for (const result of [evaluate('checking'), evaluate('ready', rows, 'other-store'), evaluate('ready', rows, 'store', 'stale')]) {
       expect(result.scheduledCandidates).toEqual([])
       expect(result.premiumStageDrafts).toEqual([optimizationDrafts[3]])
+    }
+    for (const result of [evaluate('failed'), evaluate('ready', [])]) {
+      expect(result.scheduledCandidates).toEqual([])
+      expect(result.premiumStageDrafts).toEqual([optimizationDrafts[0], optimizationDrafts[3]])
     }
     const verified = evaluate('ready')
     expect(verified.scheduledCandidates).toEqual([{ ...localProducts[0], publishRef: ref }])

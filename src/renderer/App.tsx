@@ -4834,6 +4834,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     return()=>{cancelled=true;window.clearInterval(timer)}
   },[active,activeTab,activeStore?.id,publishDraftInputKey,publishDraftCheckVersion])
   const publishDraftsReady=publishDraftVerification.storeId===activeStore?.id&&publishDraftVerification.inputKey===publishDraftInputKey&&publishDraftVerification.status==='ready'
+  // 核验落定＝结果对得上当前店铺与当前输入（读成功或读失败都算落定）：未落定期间优品仓库只能按本地行证据让位，落定后一律以 eBay 后台真相为准。
+  const publishDraftSettled=publishDraftVerification.storeId===activeStore?.id&&publishDraftVerification.inputKey===publishDraftInputKey&&publishDraftVerification.status!=='checking'
   const scheduledCandidates=publishDraftsReady?localProducts.flatMap(product=>{
     const verified=publishDraftVerification.rows.find(row=>row.localProductId===product.id)
     return verified&&product.publishRef?.kind!=='listing'&&optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId)?[{...product,publishRef:verified.ref}]:[]
@@ -4856,7 +4858,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     setEbayError(text)
     if(/会话已过期/.test(text)){setEbayErrorActionFor(text);setEbayErrorAction({label:'重新登录砚都跨境',run:()=>window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT))})}
   }
-  // 打回优品=退出本地定时发布、回到优品仓库：优品列表按现口径排除「已有本地产品」的草稿（premiumStageDrafts），
+  // 打回优品=退出本地定时发布、回到优品仓库：优品仓库只移出「线上发布当前列出」的产品，而带后台证据的本地行在核验未落定期间会让位，
   // 所以先把当前本地内容写进优品草稿（保留合规快照、图用服务器原 URL），再移除本地产品行（其本地媒体目录随之清理，不可逆）。
   const sendBackToPremium=async(product:EbayLocalProduct)=>{
     const locate=(listingId:string)=>{setActiveTab('premium');window.requestAnimationFrame(()=>{const card=[...document.querySelectorAll('.ebay-premium-card')].find(node=>(node.textContent||'').includes(`Item ID ${listingId}`));card?.scrollIntoView({block:'center',behavior:'smooth'})})}
@@ -5643,7 +5645,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const draftPublishAdvisories=(draft:EbayOptimizationDraft)=>[
     (()=>{const product=localProducts.find(item=>item.listingId===draft.listing.listingId);if(!product)return '';const gaps=requiredFormGaps([],product.snapshot.details,ebayHardRequiredFieldsForRoute(resolveEbayListingTargetForProduct(product).kind));return gaps.length?`eBay 必填待补齐：${formatFormGaps(gaps)}`:''})()
   ].filter(Boolean)
-  const premiumStageDrafts=localProductsReady?optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!localProducts.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId)&&!scheduledCandidates.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId)):[]
+  const premiumStageDrafts=localProductsReady?optimizationDrafts.filter(draft=>!draft.returnedAt&&draft.publishRef?.kind!=='listing'&&!scheduledCandidates.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId)&&(publishDraftSettled||!localProducts.some(product=>Boolean(product.listingId)&&product.listingId===draft.listing.listingId&&Boolean(product.publishRef||product.draftSavedAt)))):[]
   const publishReadyDrafts=premiumStageDrafts.filter(draft=>draftPublishIssues(draft).length===0)
   const premiumListings=premiumStageDrafts.map(draft=>draft.listing)
   const premiumSelectedCategoryIds=(()=>{
