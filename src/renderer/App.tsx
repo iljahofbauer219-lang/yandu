@@ -60,6 +60,7 @@ import gigaCatalog from './gigaCatalog.json'
 import EbayLocalListingEditor from './EbayLocalListingEditor'
 import EbayVideoStudio from './EbayVideoStudio'
 import EbayImageStagePanel from './EbayImageStagePanel'
+import { mergeStoredSourceUrls, originalSourceUrl, swapCurationKeys, swapSourceUrls, type StoredSourceUrlPair } from './ebayImageSourceRemap'
 import SystemAdmin from './SystemAdmin'
 import Dashboard from './Dashboard'
 import { LlmApiKeysPage } from './LlmApiKeysPage'
@@ -195,6 +196,26 @@ function readEbaySourceSelection(listingId:string):string[]|null {
 
 function saveEbaySourceSelection(listingId:string,urls:string[]) {
   if(listingId)writeScopedItem(localStorage,ebaySourceSelectionKey(listingId),JSON.stringify(urls))
+}
+
+// 原图转存地址映射：面板回写不了原图列表（props.sourceImages 由 App 持有），转存成功后由 App 自己把原图地址换成转存地址；按商品持久化，重启后仍生效
+const ebayStoredSourceUrlKey=(listingId:string)=>scopedStorageKey('ebay-image-source-stored:v1',listingId)
+
+function readEbayStoredSourceUrls(listingId:string):Record<string,string> {
+  if(!listingId)return {}
+  try {
+    const value=JSON.parse(readScopedItem(localStorage,ebayStoredSourceUrlKey(listingId))||'{}')
+    if(!value||typeof value!=='object'||Array.isArray(value))return {}
+    const remap:Record<string,string>={}
+    for(const [source,url] of Object.entries(value as Record<string,unknown>)){
+      if(source&&typeof url==='string'&&url&&source!==url)remap[source]=url
+    }
+    return remap
+  } catch { return {} }
+}
+
+function saveEbayStoredSourceUrls(listingId:string,remap:Record<string,string>) {
+  if(listingId)writeScopedItem(localStorage,ebayStoredSourceUrlKey(listingId),JSON.stringify(remap))
 }
 
 function normalizeEbayImageSourceCuration(images:string[],saved:EbayImageSourceCuration):EbayImageSourceCuration {
@@ -4320,7 +4341,15 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const remoteUrlToSizeMap=new Map<string,{width:number;height:number}>(
     (selectedLocalProduct?.snapshot.media||[]).map(media=>[media.remoteUrl,{width:media.width,height:media.height}])
   )
-  const selectedSourceImagesRaw=selectedListing?[...(selectedListing.imageUrls||[]),selectedListing.imageUrl].filter((value,index,array)=>value&&array.indexOf(value)===index):[]
+  // 原图转存地址映射按商品即时重读：换商品时在提交前就换成该商品的映射，避免上一商品的映射串到当前商品
+  const [storedSourceUrls,setStoredSourceUrls]=useState<Record<string,string>>({})
+  const [storedSourceUrlsListingId,setStoredSourceUrlsListingId]=useState('')
+  if(storedSourceUrlsListingId!==(selectedListing?.listingId||'')){
+    setStoredSourceUrlsListingId(selectedListing?.listingId||'')
+    setStoredSourceUrls(selectedListing?readEbayStoredSourceUrls(selectedListing.listingId):{})
+  }
+  const remapStoredSourceUrl=(url:string)=>storedSourceUrls[url]||url
+  const selectedSourceImagesRaw=selectedListing?[...(selectedListing.imageUrls||[]).map(remapStoredSourceUrl),remapStoredSourceUrl(selectedListing.imageUrl)].filter((value,index,array)=>value&&array.indexOf(value)===index):[]
   const deadSourceUrlSet=new Set(deadSourceUrls)
   // 过滤掉尺寸过小的图片（最长边<500px）：URL 声明尺寸优先（尺寸表记的是原图尺寸），保持与「查看页面」口径一致
   const selectedSourceImages=selectedSourceImagesRaw.filter(url=>{
@@ -5346,6 +5375,27 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     saveEbayImageSourceTouched(selectedListing.listingId,touched)
     setNotice(`已把 1 张原图改为「${ebayImageSourceRoleLabels[role]}」，自动识别不会再覆盖这张图。`)
   }
+  // 原图转存成功后面板回传新地址：App 自己把原图集合换成转存地址，并把按地址保存的选区、角色、参考图勾选与手动标注同一批次一起搬
+  const applyStoredSourceUrls=(pairs:StoredSourceUrlPair[])=>{
+    if(!selectedListing||!pairs.length)return
+    const listingId=selectedListing.listingId
+    const rawUrls=[...(selectedListing.imageUrls||[]),selectedListing.imageUrl].filter(Boolean)
+    const {remap,applied}=mergeStoredSourceUrls(rawUrls,pairs,storedSourceUrls)
+    if(!applied)return
+    const swap=(urls:string[])=>swapSourceUrls(urls,remap)
+    saveEbayStoredSourceUrls(listingId,remap)
+    saveEbayImageSourceCuration(listingId,swapCurationKeys(readEbayImageSourceCuration(listingId),remap))
+    const savedSelection=readEbaySourceSelection(listingId)
+    if(savedSelection!==null)saveEbaySourceSelection(listingId,swap(savedSelection))
+    saveEbayImageReferenceSelection(listingId,swap(readEbayImageReferenceSelection(listingId)))
+    saveEbayImageSourceTouched(listingId,new Set(swap([...readEbayImageSourceTouched(listingId)])))
+    setStoredSourceUrls(remap)
+    setImageSourceCuration(current=>swapCurationKeys(current,remap))
+    setSourceDraftSelection(swap)
+    setConfirmedSourceSelection(current=>current?swap(current):null)
+    setSelectedReferenceUrls(swap)
+    setNotice(`已把 ${applied} 张原图换成转存后的地址，原图选择与角色标注保持不变。`)
+  }
   // 「02 选择原图」初始化：切换商品或原图列表变化时，恢复已持久化的“确定”选择；从未确定过则默认全选（待用户点“确定”提交）
   useEffect(()=>{
     if(!selectedListing){setConfirmedSourceSelection(null);setSourceDraftSelection([]);setSourceGridExpanded(true);return}
@@ -5872,7 +5922,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             sourceRoles={activeImageSourceEntries.map(entry=>entry.role)}
             sourceRoleOptions={ebayImageSourceRoles.filter(role=>role!=='UNUSED').map(role=>({value:role,label:ebayImageSourceRoleLabels[role]}))}
             onChangeSourceRole={(url,role)=>setImageSourceRoleManually(url,role as EbayImageSourceRole)}
-            sourceChecks={buildSourceComplianceChecks(activeImageSourceEntries.map(entry=>({url:entry.url,role:entry.role})), selectedLocalProduct?.snapshot.media||[], imageVisualReport, selectedPalletDownload?.imageAssets)}
+            sourceChecks={buildSourceComplianceChecks(activeImageSourceEntries.map(entry=>({url:originalSourceUrl(entry.url,storedSourceUrls),role:entry.role})), selectedLocalProduct?.snapshot.media||[], imageVisualReport, selectedPalletDownload?.imageAssets).map((check,index)=>({...check,url:activeImageSourceEntries[index].url}))}
             title={selectedTitle||selectedOriginalTitle||selectedListing.title}
             description={currentEnglishDescription||''}
             itemSpecifics={selectedListing.itemSpecifics||[]}
@@ -5881,6 +5931,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             imageModels={imageModels}
             listingId={selectedListing.listingId}
             onRemoveFromSelection={removeFromSourceSelection}
+            onAssetsStored={(items)=>applyStoredSourceUrls(items)}
             onAllStagesConfirmed={(images)=>{
               const mapped:Partial<Record<EbayImagePurpose,string[]>>={}
               const manual:Record<string,string>={}

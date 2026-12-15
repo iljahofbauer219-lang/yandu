@@ -104,7 +104,7 @@ describe('尺寸映射与源图去重口径不变', () => {
 
   it('源图仍为 imageUrls＋imageUrl 去重，不因过滤修复改变去重口径', () => {
     expect(source).toContain(
-      "const selectedSourceImagesRaw=selectedListing?[...(selectedListing.imageUrls||[]),selectedListing.imageUrl].filter((value,index,array)=>value&&array.indexOf(value)===index):[]"
+      "const selectedSourceImagesRaw=selectedListing?[...(selectedListing.imageUrls||[]).map(remapStoredSourceUrl),remapStoredSourceUrl(selectedListing.imageUrl)].filter((value,index,array)=>value&&array.indexOf(value)===index):[]"
     )
   })
 })

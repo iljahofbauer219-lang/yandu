@@ -131,6 +131,8 @@ interface Props {
   onAllStagesConfirmed: (images: Record<string, string[]>) => void
   /** 可选：从原图选区剔除某张（简版档「非图文页图集」或尺寸不合格时提供） */
   onRemoveFromSelection?: (url: string) => void
+  /** 可选：原图转存成功后把新地址回传给持有原图列表的一方（面板回写不了 props.sourceImages） */
+  onAssetsStored?: (items: Array<{ sourceUrl: string; url: string }>) => void
 }
 
 async function mapWithLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>, onProgress?: (done: number, total: number) => void): Promise<R[]> {
@@ -280,6 +282,8 @@ function EbayImageStageSession(props: Props) {
   const applyRecovery = (items: AssetRecovery[]) => {
     if (!alive.current) return
     const current = latest.current
+    const generatedBefore = generatedUrlsOf(current)
+    const sourceSet = new Set(props.sourceImages)
     const recovery = { ...current.assetRecovery }
     const replacements = new Map<string, string>()
     for (const item of items) {
@@ -306,6 +310,11 @@ function EbayImageStageSession(props: Props) {
     setGenerated(next.generated); setSimpleGenerated(next.simpleGenerated); setSimpleRegen(next.simpleRegen)
     setKeptByCategory(next.keptByCategory); setPreConfirmKept(next.preConfirmKept)
     setSimpleOrder(next.simpleOrder); setSimpleDeleted(next.simpleDeleted); setAssetRecovery(recovery)
+    // 只把「本商品原图、地址确实变了、且新地址不是生成图」的转存结果回传给持有原图列表的一方
+    const generatedAfter = generatedUrlsOf({ ...current, ...next })
+    const stored = items.filter(item => item.status === 'STORED' && Boolean(item.url) && item.url !== item.sourceUrl
+      && sourceSet.has(item.sourceUrl) && !generatedBefore.includes(item.url) && !generatedAfter.includes(item.url))
+    if (stored.length) props.onAssetsStored?.(stored.map(item => ({ sourceUrl: item.sourceUrl, url: item.url })))
   }
   const inFlightRecovery = useRef(new Set<string>())
   const recoverAssets = async (urls: string[]) => {

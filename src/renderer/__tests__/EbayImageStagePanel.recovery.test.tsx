@@ -269,4 +269,42 @@ describe('AI asset recovery in the real panel', () => {
     expect(item.querySelector('.ebay-stage-placeholder')).toBeTruthy()
     expect(latestUrls()).not.toContain(source)
   })
+
+  /**
+   * 方案 B（用户 2026-12-15 追加）：面板回写不了 props.sourceImages，原图地址只能由持有方自己换。
+   * 面板只需把「原图 → 转存后地址」如实回传；生成图、地址没变的、以及记录指向生成图的转存结果一律不回传，
+   * 否则 App 会把生成图当成原图、或把原图换成已被生成图取代的地址。
+   */
+  it('hands stored source addresses back to the owner and never reports generated images', async () => {
+    const notify = vi.fn()
+    seed({ simpleGenerated: [], generated: [], simpleRegen: {}, assetRecovery: { [old]: missing } })
+    recover.mockResolvedValue({ items: [recovered] })
+    await act(async () => { root.render(<EbayImageStagePanel {...props()} onAssetsStored={notify} />) })
+    await click('重试转存')
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith([{ sourceUrl: old, url: stored }])
+  })
+
+  it('never reports a stored record that points at a generated image', async () => {
+    const notify = vi.fn()
+    const generatedUrl = 'https://assets.test/ai-assets/gen/01.png'
+    seed({
+      simpleGenerated: [{ ...image, url: generatedUrl }], generated: [], simpleRegen: {},
+      assetRecovery: { [old]: { sourceUrl: old, url: generatedUrl, status: 'MISSING' } }
+    })
+    recover.mockResolvedValue({ items: [{ sourceUrl: old, url: generatedUrl, status: 'STORED' }] })
+    await act(async () => { root.render(<EbayImageStagePanel {...props()} onAssetsStored={notify} />) })
+    await click('重试转存')
+    expect(notify).not.toHaveBeenCalled()
+    expect(host.querySelector(`img[src="${old}"]`)).toBeNull()
+  })
+
+  it('never reports a source image whose stored address is unchanged', async () => {
+    const notify = vi.fn()
+    seed({ simpleGenerated: [], generated: [], simpleRegen: {}, assetRecovery: { [old]: missing } })
+    recover.mockResolvedValue({ items: [{ sourceUrl: old, url: old, status: 'STORED' }] })
+    await act(async () => { root.render(<EbayImageStagePanel {...props()} onAssetsStored={notify} />) })
+    await click('重试转存')
+    expect(notify).not.toHaveBeenCalled()
+  })
 })
