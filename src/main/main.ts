@@ -44,6 +44,7 @@ import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFligh
 import { buildEbayDraftContinueUrl, type EbayPublishRef } from '../shared/ebayListingTarget'
 import { adapterForCode } from '../shared/collectorAdapters'
 import { planStaleDraftHeal } from '../shared/staleDraftHeal'
+import { planOrphanPublishDrafts } from '../shared/ebayOrphanDrafts'
 import { planPalletSendDraft } from '../shared/palletSendDraftReturn'
 import type { EbayItemSpecificSlot } from '../shared/ebayItemSpecificsModel'
 import { PUBLIC_IP_PROBE_TIMEOUT_MS, PUBLIC_IP_PROBE_URL, PUBLIC_IP_TRANSPORTS, parsePublicIpBody, type PublicIpInfo } from '../shared/publicIpProbe'
@@ -4084,14 +4085,21 @@ ipcMain.handle('ebay:local-products:migrate-published', async (_event, storeId:s
   return {migrated:true,title:product.title,itemId}
 })
 const publishDraftVerificationFlight=createEbaySingleFlight<Awaited<ReturnType<BrowserWorkspace['readEbayDraftRowsBackground']>>>()
+// 刚核实过的草稿栏读取结果：孤儿草稿查询直接复用，不再多刮一次草稿栏
+const lastPublishDraftRead=new Map<string,{at:number;read:Awaited<ReturnType<BrowserWorkspace['readEbayDraftRowsBackground']>>}>()
+async function readPublishDraftRows(storeId:string){
+  const read=await publishDraftVerificationFlight.run(storeId,()=>workspace!.readEbayDraftRowsBackground(`ebay:${storeId}`))
+  lastPublishDraftRead.set(storeId,{at:Date.now(),read})
+  return read
+}
 async function verifyStorePublishDrafts(storeId:string){
   if(!database||!workspace)throw new Error('数据库或应用内浏览器尚未初始化')
-  const read=await publishDraftVerificationFlight.run(storeId,()=>workspace!.readEbayDraftRowsBackground(`ebay:${storeId}`))
+  const read=await readPublishDraftRows(storeId)
   const products=database.getEbayLocalProducts(storeId)
   const drafts=database.getEbayOptimizationDrafts(storeId)
   // eBay 后台草稿被人工删除且未上架：先把本地内容写回优品草稿（图用 remoteUrl），再删本地行回优品仓库；
-  // 读取失败（pageOk=false）绝不 heal，避免误删仍在后台的草稿对应本地行
-  const healPlan=planStaleDraftHeal({readOk:read.pageOk,draftRows:read.rows,listings:database.getEbayListings(storeId),localProducts:products,drafts})
+  // 读取失败（pageOk=false）或草稿栏没读完（complete=false）绝不 heal，避免误删仍在后台的草稿对应本地行
+  const healPlan=planStaleDraftHeal({readOk:read.pageOk,readComplete:read.pageOk&&read.complete,draftRows:read.rows,listings:database.getEbayListings(storeId),localProducts:products,drafts})
   if(healPlan.staleLocalIds.length)console.info('[stale-draft-heal]',JSON.stringify({pageOk:read.pageOk,rows:read.rows.length,stale:healPlan.staleLocalIds}))
   for(const localId of healPlan.staleLocalIds){
     const product=products.find(entry=>entry.id===localId)
@@ -4110,6 +4118,23 @@ async function verifyStorePublishDrafts(storeId:string){
   })
 }
 ipcMain.handle('ebay:local-products:verify-publish-drafts', (_event, storeId:string) => verifyStorePublishDrafts(storeId))
+// 孤儿草稿：优品草稿未打回、本地已无对应行，但 eBay 后台草稿栏里确实还有同标题草稿。
+// 这类商品不会进「线上发布」（候选只从本地行派生），这里只负责如实点名，恢复走既有「进入发布」复用原草稿。
+ipcMain.handle('ebay:local-products:orphan-publish-drafts', async (_event, storeId:string) => {
+  if(!database||!workspace)throw new Error('数据库或应用内浏览器尚未初始化')
+  const cached=lastPublishDraftRead.get(storeId)
+  const read=cached&&Date.now()-cached.at<120000?cached.read:await readPublishDraftRows(storeId)
+  if(!read.pageOk)return []
+  const products=database.getEbayLocalProducts(storeId)
+  const drafts=database.getEbayOptimizationDrafts(storeId)
+  const claimed=await verifyEbayPublishDrafts(products,async()=>read)
+  return planOrphanPublishDrafts({
+    rows:read.rows,
+    drafts:drafts.map(draft=>({id:draft.id,listingId:draft.listing?.listingId||draft.listingId,title:draft.selectedTitle||draft.listing?.title||'',altTitle:draft.listing?.title||'',returnedAt:draft.returnedAt,publishRef:draft.publishRef})),
+    localListingIds:products.map(product=>product.listingId),
+    claimedDraftIds:claimed.map(row=>row.ref.id)
+  })
+})
 const reconcileInFlight=new Set<string>()
 ipcMain.handle('ebay:local-products:reconcile-published', async (_event, storeId:string, excludeIds?:string[]) => {
   if(!database)throw new Error('数据库尚未初始化')

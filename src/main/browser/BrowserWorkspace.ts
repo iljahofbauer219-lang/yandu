@@ -3720,28 +3720,95 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
           push(title,qtyMatch?parseInt(qtyMatch[1],10):null,'',row);
         }
       }
-      const listReady=Boolean(document.querySelector('table'))||/drafts|草稿/i.test(clean(document.title)+' '+bodyText.slice(0,600));
-      return JSON.stringify({rows,login,verification,errorPage,listReady,url:location.href});
+      const table=document.querySelector('table');
+      const headText=clean(table?((table.querySelector('thead')||table).textContent||''):'').slice(0,400);
+      const emptyText=/没有草稿|暂无草稿|没有任何草稿|尚无草稿|you have no drafts|no drafts|0\s*个草稿/i.test(bodyText);
+      const emptyTable=Boolean(table)&&!rows.length&&/标题|商品标题|名称|title|item name/i.test(headText);
+      const isDisabled=el=>Boolean(el.disabled)||el.getAttribute('aria-disabled')==='true'||/\bdisabled\b/i.test(String(el.className||''));
+      const label=el=>clean((el.textContent||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||''));
+      const pageControls=[...document.querySelectorAll('[class*="pagin" i] a,[class*="pagin" i] button,nav[aria-label*="分页"] a,nav[aria-label*="分页"] button,nav[aria-label*="pagin" i] a,nav[aria-label*="pagin" i] button')]
+        .filter(el=>!/ipp|size|per-?page|每页/i.test(String(el.className||'')+' '+(el.getAttribute('aria-label')||'')));
+      const nextControl=pageControls.find(el=>/下一页|下页|next|›|»|→/i.test(label(el)));
+      const hasNext=Boolean(nextControl&&!isDisabled(nextControl));
+      // 有分页控件却认不出「下一页」：无法判断是否还有下一页，一律算没读完
+      const unknownPaging=pageControls.length>0&&!nextControl;
+      // 骨架/转圈还在渲染时不能当空列表：只有可见的加载标记才算加载中
+      const loading=Boolean([...document.querySelectorAll('[aria-busy="true"],[class*="loading" i],[class*="spinner" i],[class*="skeleton" i]')].find(el=>el.getClientRects().length>0));
+      const pageShell=/drafts|草稿/i.test(clean(document.title)+' '+bodyText.slice(0,600));
+      // 空列表要有据可依才算读到：明确空态文案、空表格、或草稿栏外壳已渲染且没有分页可翻；
+      // 读成空时自愈一律不动数据（见 planStaleDraftHeal），不会因此误删任何本地行
+      const emptyState=!rows.length&&!loading&&(emptyText||emptyTable||(pageShell&&!pageControls.length));
+      const listReady=rows.length>0||emptyState;
+      return JSON.stringify({rows,login,verification,errorPage,listReady,emptyState,hasNext,unknownPaging,url:location.href});
     })()`
   }
-  /** 草稿栏后台读回：逐行取标题/草稿号/续作原链接/库存数量；隐藏视图，不拉走用户可见页签 */
-  async readEbayDraftRowsBackground(accountId:string):Promise<{rows:EbayDraftRow[];pageOk:boolean;reason:string;url:string}> {
+  /** 草稿栏翻页：只点分页区里认得出的「下一页」，认不出就不点（由调用方判为没读完） */
+  private ebayDraftNextPageScript():string {
+    return String.raw`(() => {
+      const clean=v=>(v||'').replace(/\s+/g,' ').trim();
+      const isDisabled=el=>Boolean(el.disabled)||el.getAttribute('aria-disabled')==='true'||/\bdisabled\b/i.test(String(el.className||''));
+      const label=el=>clean((el.textContent||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||''));
+      const controls=[...document.querySelectorAll('[class*="pagin" i] a,[class*="pagin" i] button,nav[aria-label*="分页"] a,nav[aria-label*="分页"] button,nav[aria-label*="pagin" i] a,nav[aria-label*="pagin" i] button')]
+        .filter(el=>!/ipp|size|per-?page|每页/i.test(String(el.className||'')+' '+(el.getAttribute('aria-label')||'')));
+      const next=controls.find(el=>/下一页|下页|next|›|»|→/i.test(label(el))&&!isDisabled(el));
+      if(!next)return false;
+      next.click();
+      return true;
+    })()`
+  }
+  /** 草稿栏后台读回：逐页取标题/草稿号/续作原链接/库存数量；隐藏视图，不拉走用户可见页签。
+   *  complete＝确认逐页读完：翻不动、翻页后没有新行、分页控件看不懂、页数超上限一律为 false，调用方据此不做任何删除。 */
+  async readEbayDraftRowsBackground(accountId:string):Promise<{rows:EbayDraftRow[];pageOk:boolean;reason:string;url:string;complete:boolean}> {
     return this.runEbayBackgroundScrape(accountId, async()=>{
       const contents=this.ensureEbayBackgroundView(accountId).webContents
       await contents.loadURL('https://www.ebay.com/sh/lst/drafts').catch(()=>undefined)
-      let parsed:{rows?:EbayDraftRow[];login?:boolean;verification?:boolean;errorPage?:boolean;listReady?:boolean;url?:string}={}
-      for(let attempt=0;attempt<8;attempt+=1){
-        await this.sleep(900)
-        const raw=await contents.executeJavaScript(this.ebayDraftRowsScript(),true).catch(()=>'') as string
-        try{parsed=JSON.parse(raw||'{}')}catch{parsed={}}
-        if(parsed.login||parsed.verification||parsed.errorPage)break
-        if((parsed.rows||[]).length)break
-        if(parsed.listReady)break
+      type DraftPage={rows?:EbayDraftRow[];login?:boolean;verification?:boolean;errorPage?:boolean;listReady?:boolean;emptyState?:boolean;hasNext?:boolean;unknownPaging?:boolean;url?:string}
+      const keyOf=(row:EbayDraftRow)=>row.draftId||`${row.title}|${row.quantity}`
+      const readPage=async():Promise<DraftPage>=>{
+        let parsed:DraftPage={}
+        let signature=''
+        let stable=0
+        for(let attempt=0;attempt<10;attempt+=1){
+          await this.sleep(900)
+          const raw=await contents.executeJavaScript(this.ebayDraftRowsScript(),true).catch(()=>'') as string
+          try{parsed=JSON.parse(raw||'{}')}catch{parsed={}}
+          if(parsed.login||parsed.verification||parsed.errorPage)break
+          const pageRows=parsed.rows||[]
+          // 行或空态连续两次读数一致才认定渲染完成：骨架刚加载完的那一轮不算
+          if(pageRows.length||parsed.emptyState){
+            const next=pageRows.map(row=>`${row.draftId}|${row.title}|${row.quantity}`).join('~')+(parsed.emptyState?'#empty':'')
+            stable=next===signature?stable+1:0
+            signature=next
+            if(stable>=1)break
+          }
+        }
+        return parsed
       }
-      const rows=parsed.rows||[]
-      const pageOk=Boolean(!parsed.login&&!parsed.verification&&!parsed.errorPage&&(parsed.listReady||rows.length))
-      const reason=parsed.login?'eBay 店铺登录会话已失效':parsed.verification?'eBay 要求安全验证':parsed.errorPage?'eBay 草稿栏返回错误页':pageOk?'':'eBay 草稿栏未加载出草稿列表'
-      return {rows,pageOk,reason,url:parsed.url||contents.getURL()}
+      const first=await readPage()
+      if(first.login||first.verification||first.errorPage||!first.listReady){
+        const reason=first.login?'eBay 店铺登录会话已失效':first.verification?'eBay 要求安全验证':first.errorPage?'eBay 草稿栏返回错误页':'eBay 草稿栏未加载出草稿列表'
+        return {rows:[],pageOk:false,reason,url:first.url||contents.getURL(),complete:false}
+      }
+      const rows:EbayDraftRow[]=[...(first.rows||[])]
+      const seen=new Set(rows.map(keyOf))
+      let current=first
+      let complete=!current.hasNext&&!current.unknownPaging
+      let pages=1
+      while(current.hasNext&&pages<20){
+        const clicked=await contents.executeJavaScript(this.ebayDraftNextPageScript(),true).catch(()=>false) as boolean
+        if(!clicked){complete=false;break}
+        const next=await readPage()
+        if(next.login||next.verification||next.errorPage||!next.listReady){complete=false;break}
+        const fresh=(next.rows||[]).filter(row=>{const key=keyOf(row);if(seen.has(key))return false;seen.add(key);return true})
+        // 翻页后一条新行都没有：分页没真的翻动，不能当作读完
+        if(!fresh.length){complete=false;break}
+        for(const row of fresh)rows.push({...row,order:rows.length})
+        current=next
+        pages+=1
+        complete=!current.hasNext&&!current.unknownPaging
+      }
+      if(current.hasNext)complete=false
+      return {rows,pageOk:true,reason:'',url:current.url||contents.getURL(),complete}
     })
   }
   /** 后台库存读回：隐藏视图刮草稿栏「库存数量」列，不附着不拉走用户页签；用完即关 */

@@ -31,6 +31,13 @@ describe('线上发布必须核实远端草稿', () => {
     const tracked = { ...product, title: 'New Title', publishRef: { kind: 'draft' as const, id: remote.draftId } }
     expect((await verifyEbayPublishDrafts([tracked], async () => ({ pageOk: true, rows: [remote], reason: '' })))[0]?.localProductId).toBe('p1')
   })
+  it('未跟踪草稿号时按 eBay 列表截断的标题前缀命中（截断不等于草稿没了）', async () => {
+    const longTitle = 'Heavy Duty Folding Spare Tire Carrier RV Trailer Mount 4 Square Bumpers 15 16'
+    const truncated = row({ draftId: '5280843373201', title: longTitle.slice(0, 60), href: 'https://www.ebay.com/lstng?draftId=5280843373201' })
+    expect(await verifyEbayPublishDrafts([{ id: 'p9', title: longTitle, publishRef: null }], async () => ({ pageOk: true, rows: [truncated], reason: '' }))).toEqual([
+      { localProductId: 'p9', ref: { kind: 'draft', id: '5280843373201', url: truncated.href } }
+    ])
+  })
   it('只有相似标题或缺少草稿号时不能关联', async () => {
     expect(await verifyEbayPublishDrafts([product], async () => ({ pageOk: true, rows: [row({ title: product.title }), { ...remote, title: 'Tailgate' }], reason: '' }))).toEqual([])
   })

@@ -4807,6 +4807,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   scheduledPublishRef.current=scheduledPublish
   const [publishDraftVerification,setPublishDraftVerification]=useState<{storeId:string;inputKey:string;status:'checking'|'ready'|'failed';rows:import('../shared/ebayDraftDedup').EbayVerifiedPublishDraft[];error:string}>({storeId:'',inputKey:'',status:'checking',rows:[],error:''})
   const [publishDraftCheckVersion,setPublishDraftCheckVersion]=useState(0)
+  // 孤儿草稿按店铺存：eBay 后台确有草稿、却因本地没有对应行而进不了「线上发布」的优品草稿
+  const [orphanDraftsByStore,setOrphanDraftsByStore]=useState<Record<string,import('../shared/ebayOrphanDrafts').OrphanPublishDraft[]>>({})
   const publishDraftInputKey=JSON.stringify([localProducts.map(product=>[product.id,product.title,product.publishRef]),optimizationDrafts.map(draft=>[draft.id,draft.listing.listingId,draft.returnedAt])])
   useEffect(()=>{
     if(!active||!activeStore||(activeTab!=='publish'&&activeTab!=='premium'&&activeTab!=='local'))return
@@ -4822,8 +4824,9 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         if(!cancelled)setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'ready',rows,error:''})
         void window.desktop.ebay.localProducts(storeId).then(setLocalProducts).catch(()=>undefined)
         void window.desktop.ebay.optimizationDrafts(storeId).then(setOptimizationDrafts).catch(()=>undefined)
+        void window.desktop.ebay.orphanPublishDrafts(storeId).then(list=>{if(!cancelled)setOrphanDraftsByStore(current=>({...current,[storeId]:list}))}).catch(()=>undefined)
       }catch(reason){
-        if(!cancelled)setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'failed',rows:[],error:readableError(reason,'无法核实 eBay 后台草稿，本地内容已保留，未推进线上发布')})
+        if(!cancelled){setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'failed',rows:[],error:readableError(reason,'无法核实 eBay 后台草稿，本地内容已保留，未推进线上发布')});setOrphanDraftsByStore(current=>({...current,[storeId]:[]}))}
       }finally{running=false}
     }
     void check()
@@ -4835,6 +4838,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     const verified=publishDraftVerification.rows.find(row=>row.localProductId===product.id)
     return verified&&product.publishRef?.kind!=='listing'&&optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId)?[{...product,publishRef:verified.ref}]:[]
   }):[]
+  const orphanDrafts=activeStore?orphanDraftsByStore[activeStore.id]||[]:[]
   useEffect(()=>{if(!activeStore){setScheduledPublish({});setSchedulePlan(DEFAULT_SCHEDULE_PLAN);return}try{const loaded=normalizeScheduledPublish(JSON.parse(readScopedItem(localStorage,scopedStorageKey('ebay-scheduled-publish:v1',activeStore.id))||'null'));const migKey=scopedStorageKey('ebay-sched-status-v2',activeStore.id);if(!readScopedItem(localStorage,migKey)){const cleaned=Object.fromEntries(Object.entries(loaded).map(([k,v])=>{const c={...v};delete c.lastFailedAt;delete c.lastError;return [k,c]}));writeScopedItem(localStorage,scopedStorageKey('ebay-scheduled-publish:v1',activeStore.id),JSON.stringify(cleaned));writeScopedItem(localStorage,migKey,'1');setScheduledPublish(cleaned)}else setScheduledPublish(loaded)}catch{setScheduledPublish({})}try{setSchedulePlan(normalizeSchedulePlan(JSON.parse(readScopedItem(localStorage,scopedStorageKey('ebay-schedule-plan:v1',activeStore.id))||'null')))}catch{setSchedulePlan(DEFAULT_SCHEDULE_PLAN)}},[activeStore?.id])
   const writeScheduledPublish=(next:EbayScheduledPublishMap)=>{setScheduledPublish(next);if(activeStore){writeScopedItem(localStorage,scopedStorageKey('ebay-scheduled-publish:v1',activeStore.id),JSON.stringify(next));void window.desktop.ebay.schedulerPutConfig(activeStore.id,next,schedulePlanRef.current,readEbayFixedPreset()).catch(()=>undefined)}}
   const writeSchedulePlan=(next:EbaySchedulePlan)=>{setSchedulePlan(next);if(activeStore){writeScopedItem(localStorage,scopedStorageKey('ebay-schedule-plan:v1',activeStore.id),JSON.stringify(next));void window.desktop.ebay.schedulerPutConfig(activeStore.id,scheduledPublishRef.current,next,readEbayFixedPreset()).catch(()=>undefined)}}
@@ -6057,6 +6061,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
                   <div><dt>中文产品</dt><dd title={palletItem.coreTermZh||''}>{palletItem.coreTermZh||'—'}</dd></div>
                   <div><dt>英文产品</dt><dd title={palletItem.coreTermEn||''}>{palletItem.coreTermEn||'—'}</dd></div>
                 </dl>})()}
+                {(()=>{const orphan=orphanDrafts.find(item=>item.listingId===draft.listing.listingId);if(!orphan)return null;return <div className="ebay-premium-orphan-notice"><span>eBay 后台已有该商品的草稿（草稿号 {orphan.ebayDraftId}，上次更新 {orphan.updatedText||'—'}），但它没有出现在「线上发布」里。点下面的按钮会按优品草稿重建本地版本并继续编辑这条草稿，不会重复新建。</span><button onClick={()=>{void openPublishEditorFromDraft(draft)}}>继续编辑这条 eBay 草稿</button></div>})()}
                 <div className="ebay-premium-card-actions"><button className={fullyReady?'ebay-premium-ok':'ebay-premium-redo'} disabled={busy==='publish-localize-media'||busy===`premium-return:${draft.id}`} onClick={()=>openOptimizedVersion(draft)}>{fullyReady?'优化成功':'重新优化'}</button><button className="ebay-premium-return" disabled={busy==='publish-localize-media'||busy===`premium-return:${draft.id}`} onClick={()=>void sendPremiumBackToLocal(draft)}>打回本地</button><button disabled={busy==='publish-localize-media'||busy===`premium-return:${draft.id}`} onClick={()=>{void openPublishEditorFromDraft(draft)}}>{busy==='publish-localize-media'?'正在保存图片到本地…':'进入发布'}</button></div>
               </div>
             </article>

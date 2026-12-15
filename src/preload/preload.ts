@@ -514,6 +514,7 @@ contextBridge.exposeInMainWorld('desktop', {
     removeLocalProductFromStage: (localProductId:string):Promise<boolean> => ipcRenderer.invoke('ebay:local-products:remove-from-stage',localProductId),
     migratePublished: (storeId:string, localProductId:string, itemId:string):Promise<{migrated:boolean;title:string;itemId:string}> => ipcRenderer.invoke('ebay:local-products:migrate-published',storeId,localProductId,itemId),
     verifyPublishDrafts: (storeId:string):Promise<import('../shared/ebayDraftDedup').EbayVerifiedPublishDraft[]> => ipcRenderer.invoke('ebay:local-products:verify-publish-drafts',storeId),
+    orphanPublishDrafts: (storeId:string):Promise<import('../shared/ebayOrphanDrafts').OrphanPublishDraft[]> => ipcRenderer.invoke('ebay:local-products:orphan-publish-drafts',storeId),
     reconcilePublished: (storeId:string,excludeIds?:string[]):Promise<Array<{localProductId:string;title:string;itemId:string}>> => ipcRenderer.invoke('ebay:local-products:reconcile-published',storeId,excludeIds),
     removeLocalListing: (storeId:string,listingId:string):Promise<boolean> => ipcRenderer.invoke('ebay:listings:remove-local',storeId,listingId),
     updateListingCategory: (storeId:string,listingId:string,categoryId:string):Promise<EbayListing> => ipcRenderer.invoke('ebay:listings:category:update',storeId,listingId,categoryId),

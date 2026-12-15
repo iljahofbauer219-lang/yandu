@@ -56,12 +56,12 @@ export async function verifyEbayPublishDrafts(
   for (const product of products) {
     if (product.publishRef?.kind === 'listing') continue
     const trackedId = product.publishRef?.kind === 'draft' ? product.publishRef.id : ''
-    const title = normalizeEbayDraftTitle(product.title)
-    const candidates = rows.filter(row => trackedId ? row.draftId === trackedId : Boolean(title) && normalizeEbayDraftTitle(row.title) === title)
+    // 未跟踪草稿号时按标题认：eBay 列表会截断标题，严格相等会把「还在的草稿」认成没有
+    const candidates = rows.filter(row => trackedId ? row.draftId === trackedId : ebayDraftTitleMatches(row.title, product.title))
     if (candidates.length !== 1) continue
     const match = candidates[0]
     const owners = products.filter(item => item.publishRef?.kind === 'draft' && item.publishRef.id === match.draftId)
-    if (trackedId ? owners.length !== 1 : owners.length || products.filter(item => item.publishRef?.kind !== 'listing' && normalizeEbayDraftTitle(item.title) === title).length !== 1) continue
+    if (trackedId ? owners.length !== 1 : owners.length || products.filter(item => item.publishRef?.kind !== 'listing' && ebayDraftTitleMatches(match.title, item.title)).length !== 1) continue
     verified.push({localProductId: product.id, ref: {kind: 'draft', id: match.draftId, url: match.href}})
   }
   return verified

@@ -24,6 +24,15 @@ describe('eBay 草稿去重 · 草稿栏后台读回', () => {
     expect(ws).toContain('pageOk')
     expect(ws).toContain('reason:')
   })
+  it('逐页读完草稿栏：翻页累积行、翻不动/看不懂分页一律算没读完', () => {
+    expect(ws).toContain('ebayDraftNextPageScript')
+    expect(ws).toContain('complete:boolean')
+    expect(ws).toContain('hasNext')
+    expect(ws).toContain('unknownPaging')
+  })
+  it('空列表要有明确空态才算读到，骨架没渲染完不算读成功', () => {
+    expect(ws).toContain('emptyState')
+  })
 })
 
 describe('eBay 草稿去重 · 保存后回写真实草稿号', () => {
