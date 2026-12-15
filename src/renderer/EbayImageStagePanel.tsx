@@ -249,10 +249,16 @@ function EbayImageStageSession(props: Props) {
     ...state.generated.map(image => image.url), ...(state.simpleGenerated || []).map(image => image.url),
     ...Object.values(state.simpleRegen || {}).map(image => image.url)
   ])]
+  /** 转存成功的记录自带可显示地址；显示与回传一律走它，避免原地址失效后反复破图 */
+  const resolveAssetUrl = (url: string) => {
+    const asset = latest.current.assetRecovery?.[url]
+    return asset && asset.status === 'STORED' && asset.url ? asset.url : url
+  }
   const usable = (url: string) => {
     const state = latest.current
     const asset = state.assetRecovery?.[url]
-    if (asset) return asset.status === 'STORED' && asset.url === url
+    // 记录指向生成图地址时，说明该地址已被生成图取代、不能复活；其余转存成功即视为可用（原图列表由 App 持有、面板回写不了）
+    if (asset) return asset.status === 'STORED' && Boolean(asset.url) && (asset.url === url || !generatedUrlsOf(state).includes(asset.url))
     return !generatedUrlsOf(state).includes(url)
   }
   const isGeneratedSource = (url: string) => {
@@ -338,7 +344,7 @@ function EbayImageStageSession(props: Props) {
   const emit = (kept: Partial<Record<EbayImageCategory, string[]>>) => {
     const mapped: Record<string, string[]> = {}
     for (const category of CATEGORIES) {
-      const urls = (kept[category] || []).filter(url => Boolean(url) && usable(url))
+      const urls = (kept[category] || []).filter(url => Boolean(url) && usable(url)).map(resolveAssetUrl)
       if (urls.length) mapped[category] = urls
     }
     props.onAllStagesConfirmed(mapped)
@@ -956,7 +962,7 @@ function EbayImageStageSession(props: Props) {
   ):null
   useEffect(()=>{if(!rolePickerKey)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setRolePickerKey(null)};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey)},[rolePickerKey])
   const renderThumb = (url: string, alt: string) => usable(url)
-    ? <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 ${alt}`} onClick={event => { event.stopPropagation(); setLightboxUrl(url) }}><img src={url} alt={alt} onError={() => imageFailed(url)} /></button>
+    ? <button type="button" className="ebay-stage-thumb" aria-label={`查看原大 ${alt}`} onClick={event => { event.stopPropagation(); setLightboxUrl(url) }}><img src={resolveAssetUrl(url)} alt={alt} onError={() => imageFailed(url)} /></button>
     : <div className="ebay-stage-placeholder">{renderRecovery(url)}</div>
   useEffect(()=>{if(!lightboxUrl)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setLightboxUrl(null)};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey)},[lightboxUrl])
   return <div className="ebay-stage-panel" onClick={event=>{const target=event.target as HTMLElement;if(target.tagName==='IMG'){const img=target as HTMLImageElement;const src=img.currentSrc||img.src;if(src)setLightboxUrl(src)}}}>

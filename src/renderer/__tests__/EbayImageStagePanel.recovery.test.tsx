@@ -229,4 +229,44 @@ describe('AI asset recovery in the real panel', () => {
     expect(latestUrls()).not.toContain(stored)
     expect(state().assetRecovery[stored].status).toBe('MISSING')
   })
+
+  /**
+   * 用户口径（2026-12-15 截图红框）：同一张原图在上方「02 选择原图」正常显示，下方「① 产品原图」却是「待转存」。
+   * 根因＝原图转存成功后记录里换了地址，usable 判「地址不同＝不可用」，而原图列表由 App 持有、面板从不回写，
+   * 于是这张图被永久打成占位，点「重试转存」也只会写回同一条记录。修复后：转存成功即视为可用并显示转存后的地址。
+   */
+  it('keeps a source image usable once its stored copy is recorded and shows the stored address', async () => {
+    const source = 'https://original.test/c.jpg'
+    const copy = 'https://assets.test/ai-assets/copy/01.jpg'
+    const id = 'c'
+    localStorage.setItem(key(id), JSON.stringify({
+      lane: 'model', simpleGenerated: [], generated: [], simpleRegen: {}, simpleOrder: [], simpleDeleted: [],
+      keptByCategory: { HERO: [source] }, preConfirmKept: null,
+      assetRecovery: { [source]: { sourceUrl: source, url: copy, status: 'STORED' }, [copy]: { sourceUrl: copy, url: copy, status: 'STORED' } }
+    }))
+    await act(async () => { root.render(<EbayImageStagePanel {...props(id)} sourceImages={[source]} sourceLabels={['细节']} sourceRoles={['DETAIL']} />) })
+    const item = host.querySelector('.ebay-stage-source-item')!
+    expect(item.querySelector('img')?.getAttribute('src')).toBe(copy)
+    expect(item.className).toContain('selected')
+    expect(host.textContent).not.toContain('待转存')
+    expect([...item.querySelectorAll('button')].some(button => button.textContent === '重试转存')).toBe(false)
+    expect(latestUrls()).toEqual([copy])
+  })
+
+  it('never revives a source URL whose stored record points at a generated image', async () => {
+    const source = 'https://original.test/d.jpg'
+    const generatedUrl = 'https://assets.test/ai-assets/gen/01.png'
+    const id = 'd'
+    localStorage.setItem(key(id), JSON.stringify({
+      lane: 'model', simpleGenerated: [], generated: [{ ...image, url: generatedUrl }], simpleRegen: {}, simpleOrder: [], simpleDeleted: [],
+      keptByCategory: { HERO: [generatedUrl] }, preConfirmKept: null,
+      assetRecovery: { [source]: { sourceUrl: source, url: generatedUrl, status: 'STORED' }, [generatedUrl]: { sourceUrl: generatedUrl, url: generatedUrl, status: 'STORED' } }
+    }))
+    recover.mockResolvedValue({ items: [{ sourceUrl: generatedUrl, url: generatedUrl, status: 'STORED' }] })
+    await act(async () => { root.render(<EbayImageStagePanel {...props(id)} sourceImages={[source]} sourceLabels={['细节']} sourceRoles={['DETAIL']} />) })
+    const item = host.querySelector('.ebay-stage-source-item')!
+    expect(item.querySelector('img')).toBeNull()
+    expect(item.querySelector('.ebay-stage-placeholder')).toBeTruthy()
+    expect(latestUrls()).not.toContain(source)
+  })
 })
