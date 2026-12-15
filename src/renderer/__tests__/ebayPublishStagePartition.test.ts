@@ -75,8 +75,8 @@ describe('线上发布环节互斥 · 表头与 chip 同源', () => {
     expect(app).toContain("className={scheduledCandidates.length&&scheduledCandidates.every(p=>scheduledPublish[p.id]?.enabled)?'primary':''}")
     expect(app).toContain('applyScheduleConfigToAll(scheduledPublish,scheduledCandidates.map(p=>p.id)')
   })
-  it('chip 批次分配只统计候选内 enabled', () => {
-    expect(app).toContain('allocateBatches(scheduledCandidates.filter(p=>scheduledPublish[p.id]?.enabled).map(p=>p.id)')
+  it('chip 批次分配只统计候选内 enabled（单设产品有自己的时间设置，不占全店批次名额）', () => {
+    expect(app).toContain('allocateBatches(scheduledCandidates.filter(p=>scheduledPublish[p.id]?.enabled&&!scheduledPublish[p.id]?.ownPlan).map(p=>p.id)')
     expect(app).not.toContain('allocateBatches(localProducts.filter(p=>scheduledPublish[p.id]?.enabled)')
   })
 })

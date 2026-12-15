@@ -1,6 +1,7 @@
 // 本地定时发布：每商品一条 {enabled, at} 调度记录；纯函数供渲染器持久化/到点判定复用。
 // 双模式：once=自选一次性（at 为本地墙钟）；daily=固定时间（店铺级统一目标时区+当地窗口，IANA 换算 DST 自适应）。
-export type EbayScheduledPublishEntry = { enabled: boolean; at: string; mode?: 'once' | 'daily'; tz?: string; start?: string; end?: string; lastRunAt?: string; lastSkippedAt?: string; lastFailedAt?: string; lastError?: string }
+// ownPlan＝该产品自己的时间设置（单产品「自动发布」单独弹窗确认后才写）：到点按自己的行判定，且不占全店批次名额。
+export type EbayScheduledPublishEntry = { enabled: boolean; at: string; mode?: 'once' | 'daily'; tz?: string; start?: string; end?: string; ownPlan?: EbaySchedulePlan; lastRunAt?: string; lastSkippedAt?: string; lastFailedAt?: string; lastError?: string }
 export type EbayScheduledPublishMap = Record<string, EbayScheduledPublishEntry>
 
 export const SCHEDULE_TZ_OPTIONS: Array<{ tz: string; label: string }> = [
@@ -17,13 +18,14 @@ export const normalizeScheduledPublish = (raw: unknown): EbayScheduledPublishMap
   const out: EbayScheduledPublishMap = {}
   for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!value || typeof value !== 'object') continue
-    const entry = value as { enabled?: unknown; at?: unknown; mode?: unknown; tz?: unknown; start?: unknown; end?: unknown; lastRunAt?: unknown; lastSkippedAt?: unknown; lastFailedAt?: unknown; lastError?: unknown }
+    const entry = value as { enabled?: unknown; at?: unknown; mode?: unknown; tz?: unknown; start?: unknown; end?: unknown; ownPlan?: unknown; lastRunAt?: unknown; lastSkippedAt?: unknown; lastFailedAt?: unknown; lastError?: unknown }
     if (typeof entry.enabled !== 'boolean' || typeof entry.at !== 'string') continue
     const next: EbayScheduledPublishEntry = { enabled: entry.enabled, at: entry.at }
     if (entry.mode === 'daily' || entry.mode === 'once') next.mode = entry.mode
     if (typeof entry.tz === 'string' && entry.tz) next.tz = entry.tz
     if (typeof entry.start === 'string' && entry.start) next.start = entry.start
     if (typeof entry.end === 'string' && entry.end) next.end = entry.end
+    if (entry.ownPlan && typeof entry.ownPlan === 'object' && Array.isArray((entry.ownPlan as { rows?: unknown }).rows) && (entry.ownPlan as { rows: unknown[] }).rows.length) next.ownPlan = normalizeSchedulePlan(entry.ownPlan)
     if (typeof entry.lastRunAt === 'string' && entry.lastRunAt) next.lastRunAt = entry.lastRunAt
     if (typeof entry.lastSkippedAt === 'string' && entry.lastSkippedAt) next.lastSkippedAt = entry.lastSkippedAt
     if (typeof entry.lastFailedAt === 'string' && entry.lastFailedAt) next.lastFailedAt = entry.lastFailedAt
@@ -143,12 +145,14 @@ export const clearScheduleRunTraces = (map: EbayScheduledPublishMap, ids: string
 
 export const dueScheduledPublish = (map: EbayScheduledPublishMap, nowIso: string, plan?: EbaySchedulePlan): string[] => {
   const now = new Date(nowIso).getTime()
-  const enabledIds = Object.entries(map).filter(([, e]) => e.enabled).map(([id]) => id)
-  const allocation = plan ? allocateBatches(enabledIds, plan, nowIso.slice(0, 10)) : {}
+  const dayKey = nowIso.slice(0, 10)
+  // 单设产品（ownPlan）不占全店批次名额：全店计划只分配给没单设的产品
+  const enabledIds = Object.entries(map).filter(([, e]) => e.enabled && !e.ownPlan).map(([id]) => id)
+  const allocation = plan ? allocateBatches(enabledIds, plan, dayKey) : {}
   return Object.entries(map)
     .filter(([id, e]) => {
       if (!e.enabled) return false
-      const row = allocation[id]
+      const row = e.ownPlan ? allocateBatches([id], e.ownPlan, dayKey)[id] : allocation[id]
       const tz = row?.tz || e.tz
       const start = row?.start || e.start
       const end = row?.end || e.end
@@ -235,7 +239,7 @@ export const schedulePreviewText = (tz: string, start: string, end: string, nowI
   return `${label} ${start}–${end} → 北京 ${scheduleBeijingText(tz, start, end, nowIso)}`
 }
 
-// 全店统一写回时间配置（保留各商品 enabled 与 once 的 at 兜底）
+// 全店统一写回（保留各商品 enabled 与 once 的 at 兜底）；全店统一写回即单产品单设作废
 export const applyScheduleConfigToAll = (
   map: EbayScheduledPublishMap, ids: string[],
   cfg: { mode: 'once' | 'daily'; at?: string; tz?: string; start?: string; end?: string; enabled?: boolean }, nowIso: string
@@ -243,7 +247,7 @@ export const applyScheduleConfigToAll = (
   const next = { ...map }
   for (const id of ids) {
     const prev = next[id] || { enabled: false, at: '' }
-    next[id] = {
+    const entry: EbayScheduledPublishEntry = {
       ...prev,
       ...(cfg.enabled === undefined ? {} : { enabled: cfg.enabled }),
       mode: cfg.mode,
@@ -251,8 +255,30 @@ export const applyScheduleConfigToAll = (
       tz: cfg.tz, start: cfg.start, end: cfg.end,
       ...(cfg.mode === 'daily' ? { lastRunAt: '' } : {}),
     }
+    delete entry.ownPlan
+    next[id] = entry
   }
   return next
+}
+
+// 单产品自动发布：只写这一条调度记录（ownPlan＝该产品自己的时间设置），其它产品与全店计划原样不动
+export const applyOwnScheduleToProduct = (
+  map: EbayScheduledPublishMap, id: string, plan: EbaySchedulePlan, nowIso: string
+): EbayScheduledPublishMap => {
+  const prev = map[id] || { enabled: false, at: '' }
+  const ownPlan = normalizeSchedulePlan(plan)
+  const custom = Boolean(ownPlan.custom?.selected)
+  return {
+    ...map,
+    [id]: {
+      ...prev,
+      enabled: true,
+      mode: custom ? 'once' : 'daily',
+      at: custom ? customRunIso(ownPlan.custom?.minutes || 0, nowIso) : prev.at,
+      ownPlan,
+      ...(custom ? {} : { lastRunAt: '' }),
+    },
+  }
 }
 
 // —— 固定时间三行批次计划：选取 + 目标时区 + 当地时间 + 北京时间预览 + 发布% ——

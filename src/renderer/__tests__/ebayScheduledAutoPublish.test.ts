@@ -57,9 +57,12 @@ describe('自动发布 · 调度到点链与全选', () => {
     expect(run).toContain('草稿标题与本地不符')
     expect(run.indexOf('readDraftTitle()')).toBeLessThan(run.indexOf('deps.publish()'))
   })
-  it('全选自动发布＝全部产品 enabled（时间配置为店铺级批次计划，统一作用于所有产品）', () => {
+  it('全选自动发布＝另弹时间设置，确认后当前全部候选 enabled（时间配置为店铺级批次计划）', () => {
     const head = app.split('全选自动发布</button>')[0]?.split('ebay-scheduled-head-actions')[1] ?? ''
-    expect(head).toContain('toggleScheduledPublish(m,p.id,true')
+    expect(head, '表头按钮只开弹窗').toContain("setScheduleScope({kind:'select'})")
+    const confirm = app.split('const confirmSelectSchedule=')[1]?.split('\n')[0] ?? ''
+    expect(confirm, '确认才套用到当前全部候选并全部启用').toContain('applyScheduleConfigToAll(scheduledPublish,scheduledCandidates.map(p=>p.id)')
+    expect(confirm).toContain('enabled:true')
     expect(main).toContain('dueScheduledPublish(map,new Date().toISOString(),plan)')
   })
 })
@@ -70,7 +73,7 @@ describe('自动发布 · chip 状态机与 once 到点放行', () => {
   it('确认新计划（含 custom）与行内开关清除失败+跳过留痕，chip 回到 waiting 显示下次北京时间', () => {
     expect(sched, '清运行留痕纯函数').toContain('export const clearScheduleRunTraces')
     expect(app, '确认弹窗两分支都清留痕').toContain('clearScheduleRunTraces(applyScheduleConfigToAll(')
-    expect(app.split('clearScheduleRunTraces(applyScheduleConfigToAll(').length - 1, 'custom 与 daily 两分支各一处').toBe(2)
+    expect(app.split('clearScheduleRunTraces(applyScheduleConfigToAll(').length - 1, '时间设置两分支＋全选两分支各一处').toBe(4)
     expect(app, '行内开关清留痕').toContain('clearScheduleRunTraces(toggleScheduledPublish(')
     expect(sched, '状态优先级 failed>skipped>waiting>idle 不变').toMatch(/lastFailedAt\) return 'failed'[\s\S]*lastSkippedAt\) return 'skipped'[\s\S]*enabled\) return 'waiting'/)
     expect(sched, 'once 的下次时间用 at').toContain("instant = new Date(opts.at || '').getTime()")
