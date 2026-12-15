@@ -1,5 +1,13 @@
 // 平台详情页数据（自建内容，不依赖 amz123 详情页）
-// 本次先落地 amazon 样本；结构预留批量扩展。
+// amazon 样本在本文件；其余平台按分区分文件维护，见 ./pd/*。
+
+import { PD_HOT } from './pd/pd-hot'
+import { PD_NA } from './pd/pd-na'
+import { PD_EU } from './pd/pd-eu'
+import { PD_JK, PD_SEA, PD_LATAM } from './pd/pd-jk-sea-latam'
+import { PD_AU } from './pd/pd-au'
+import { PD_MEAF } from './pd/pd-meaf'
+import { PD_SA_B2B } from './pd/pd-sa-b2b'
 
 export interface PlatformSite {
   /** 站点显示名，如「美国站」 */
@@ -23,6 +31,8 @@ export interface PlatformDetail {
   slug: string
   /** 与 _sites.ts 中 name 对应，用于首页卡片跳转匹配 */
   matchName: string
+  /** 同平台其他分站名变体（如「亚马逊欧洲站」），用于首页卡片匹配，合并为一个详情页 */
+  aliases?: string[]
   name: string
   /** 本地 logo 路径（复用 public/logos/） */
   logo: string
@@ -49,6 +59,18 @@ export const PLATFORM_DETAILS: PlatformDetail[] = [
   {
     slug: 'amazon',
     matchName: '亚马逊',
+    aliases: [
+      '亚马逊欧洲站',
+      '亚马逊日本站',
+      '亚马逊巴西站',
+      '亚马逊澳洲站',
+      '亚马逊沙特站',
+      '亚马逊阿联酋站',
+      '亚马逊土耳其站',
+      '亚马逊埃及站',
+      '亚马逊印度站',
+      '亚马逊企业购',
+    ],
     name: '亚马逊',
     logo: './logos/ac87a5a0f31a2951.jpeg',
     tagline: '亚马逊（Amazon），是美国最大的一家电商企业，位于华盛顿州的西雅图，它是最早开始运营电商业务的公司之一',
@@ -157,11 +179,24 @@ export const PLATFORM_DETAILS: PlatformDetail[] = [
       ],
     },
   },
+  ...PD_HOT,
+  ...PD_NA,
+  ...PD_EU,
+  ...PD_JK,
+  ...PD_SEA,
+  ...PD_LATAM,
+  ...PD_AU,
+  ...PD_MEAF,
+  ...PD_SA_B2B,
 ]
 
-/** 首页卡片 → 详情页 slug 匹配；未收录的平台返回 null（仍跳原链接） */
+/** 首页卡片 → 详情页 slug 匹配（先精确名、再别名）；未收录的平台返回 null（仍跳原链接） */
 export function findDetailBySiteName(name: string): PlatformDetail | null {
-  return PLATFORM_DETAILS.find((d) => d.matchName === name) ?? null
+  return (
+    PLATFORM_DETAILS.find((d) => d.matchName === name) ??
+    PLATFORM_DETAILS.find((d) => d.aliases?.includes(name)) ??
+    null
+  )
 }
 
 export function findDetailBySlug(slug: string): PlatformDetail | null {

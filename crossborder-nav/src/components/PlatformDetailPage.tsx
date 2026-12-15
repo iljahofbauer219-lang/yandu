@@ -24,7 +24,7 @@ export function PlatformDetailPage({ detail, base, onBack }: Props) {
           </button>
           <div className="pd-banner-row">
             <div className="pd-logo-card">
-              <img src={asset(detail.logo, base)} alt={detail.name} />
+              <img src={asset(detail.logo, base)} alt={detail.name} onError={(e) => { e.currentTarget.style.display = 'none' }} />
             </div>
             <div className="pd-banner-info">
               <h1>{detail.name}</h1>
@@ -47,7 +47,7 @@ export function PlatformDetailPage({ detail, base, onBack }: Props) {
           {detail.sites.map((s) => (
             <li key={s.name + s.url}>
               <a href={s.url} target="_blank" rel="noopener noreferrer" title={s.url}>
-                <img className="pd-flag" src={asset(s.flag, base)} alt={s.name} loading="lazy" />
+                <img className="pd-flag" src={asset(s.flag, base)} alt={s.name} loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none' }} />
                 <span>{s.name}</span>
               </a>
             </li>
@@ -59,7 +59,7 @@ export function PlatformDetailPage({ detail, base, onBack }: Props) {
       <section className="pd-section">
         <h2 className="pd-section-title">平台介绍</h2>
         {detail.intro.image && (
-          <img className="pd-shot" src={asset(detail.intro.image, base)} alt={`${detail.name} 平台截图`} loading="lazy" />
+          <img className="pd-shot" src={asset(detail.intro.image, base)} alt={`${detail.name} 平台截图`} loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none' }} />
         )}
         <h3 className="pd-intro-heading">{detail.intro.heading}</h3>
         {detail.intro.sections.map((sec) => (
