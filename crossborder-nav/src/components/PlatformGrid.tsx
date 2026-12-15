@@ -4,7 +4,7 @@ import { findDetailBySiteName } from '../data/_platformDetails'
 interface Props {
   regions: Region[]
   query: string
-  /** 已建详情页的平台 → 站内路由跳转；未建 → 仍走原 <a target=_blank> */
+  /** 已建详情页的平台 → 站内路由跳转；未建 → 不输出链接 */
   onOpenDetail: (slug: string) => void
   onClearQuery: () => void
 }
@@ -49,9 +49,7 @@ export function PlatformGrid({ regions, query, onOpenDetail, onClearQuery }: Pro
                 <li key={s.name}>
                   <a
                     className="yd-card"
-                    href={detail ? `platform/${detail.slug}` : s.href || '#'}
-                    target={detail ? undefined : '_blank'}
-                    rel={detail ? undefined : 'noopener noreferrer'}
+                    href={detail ? `platform/${detail.slug}` : undefined}
                     title={s.desc || s.name}
                     onClick={detail
                       ? (e) => {

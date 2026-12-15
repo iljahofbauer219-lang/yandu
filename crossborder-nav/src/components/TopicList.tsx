@@ -15,8 +15,12 @@ export function TopicList({ topics }: Props) {
             <h3 className="topics-group-title">{g.group}</h3>
             <ul className="topics-list">
               {g.items.map((it) => (
-                <li key={it.href + it.text}>
-                  <a href={it.href} target="_blank" rel="noopener noreferrer">
+                <li key={it.text}>
+                  <a
+                    href={it.href || undefined}
+                    target={it.href ? '_blank' : undefined}
+                    rel={it.href ? 'noopener noreferrer' : undefined}
+                  >
                     {it.text}
                   </a>
                 </li>

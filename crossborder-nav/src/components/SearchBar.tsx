@@ -1,5 +1,3 @@
-import type { FormEvent } from 'react'
-
 interface Props {
   value: string
   onChange: (v: string) => void
@@ -16,17 +14,9 @@ function SearchIcon() {
 }
 
 export function SearchBar({ value, onChange, hotSearch }: Props) {
-  // 搜索跳转 amz123 站内搜索（保持 1:1 体验）
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault()
-    if (!value.trim()) return
-    const url = `https://www.amz123.com/search?keyword=${encodeURIComponent(value.trim())}`
-    window.open(url, '_blank', 'noopener,noreferrer')
-  }
-
   return (
     <>
-      <form id="search" className="yd-search" role="search" onSubmit={handleSubmit}>
+      <form id="search" className="yd-search" role="search" onSubmit={(e) => e.preventDefault()}>
         <SearchIcon />
         <input
           id="search-input"
