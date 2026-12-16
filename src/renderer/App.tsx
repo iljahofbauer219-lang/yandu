@@ -100,6 +100,7 @@ import logoKjds from './assets/logos/kjds.png'
 import logoBigbuy from './assets/logos/bigbuy.png'
 import logoAliexpress from './assets/logos/aliexpress.png'
 import logo1688 from './assets/logos/1688.png'
+import logoEbay from './assets/logos/ebay.svg'
 
 type AppPage = 'dashboard' | 'ebay' | 'ebay-search-collect' | 'ai-crossborder' | 'compliance-knowledge' | 'ops-knowledge' | 'system-admin' | 'warehouse-dashboard' | 'tasks' | 'ozon' | 'sourcing' | 'comparison' | 'eliminated' | 'review' | 'catalog' | 'image-studio' | 'realshift' | 'publishing' | 'procurement' | 'finance' | 'ai-support' | 'feishu' | 'ai-advisor' | 'online-advisor' | 'ai-collect' | 'ai-search-collect' | 'ai-art' | 'ai-video' | 'ai-video-watch' | 'ai-video-resource' | 'ai-tasks' | 'ai-employee' | 'ai-employee-workspace' | 'ai-employee-listing' | 'ai-employee-guardian' | 'ai-planet' | 'ai-hq' | 'amazon-data-source' | 'llm-keys' | 'linduo-mall' | 'bailian-mall' | 'ai-sample-library' | 'cb-news' | 'ie-browser' | 'ai-hub-warehouse' | 'ai-hub-my-pallet' | 'article-crawler' | 'erp-collect'
 type EbayWorkspaceTab = 'browser' | 'library' | 'local' | 'optimize' | 'premium' | 'publish'
@@ -3889,7 +3890,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [storeDraft,setStoreDraft]=useState({name:'',username:'',password:''})
   const [ebayBrowserState,setEbayBrowserState]=useState<BrowserState|null>(null)
   const [ebayBrowserTabs,setEbayBrowserTabs]=useState<BrowserTab[]>([])
-  const [ebayPlatformLogo,setEbayPlatformLogo]=useState('')
+  const [ebayPlatformLogo,setEbayPlatformLogo]=useState(logoEbay)
   const [ebayAddress,setEbayAddress]=useState('https://www.ebay.com/')
   // 地址栏跟随基准：用户敲了还没回车的网址是草稿，状态推送不得覆盖（见 addressDraft）
   const ebayAddressPushedUrl=useRef<string|null>(null)
@@ -3940,12 +3941,6 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   useEffect(()=>{if(!active)return;return window.desktop.browser.onState(next=>{if(next.platform==='web'){setEbayBrowserState(next);const basis=ebayAddressPushedUrl.current;ebayAddressPushedUrl.current=next.url;setEbayAddress(prev=>addressAfterPush(prev,basis,next.url));void syncEbayDeliveryLanguageRef.current();const prevRef=ebayPublishRefFromUrl(ebayPrevWebUrlRef.current);ebayPrevWebUrlRef.current=next.url;const landing=readEbayPublishedLanding(next.url);if(prevRef?.kind==='draft'&&landing.published&&/^\d{6,}$/.test(landing.itemId)){const row=localProductsRef.current.find(item=>item.publishRef?.kind==='draft'&&item.publishRef.id===prevRef.id);if(row)void migratePublishedRowRef.current(row,landing.itemId)}}})},[active])
   useEffect(()=>{if(!active)return;return window.desktop.browser.onTabs(next=>{const mine=next.filter(tab=>tab.scopeId===`ebay:${activeStore?.id||''}`);setEbayBrowserTabs(mine);const tabId=activeTabIdOf(mine);if(tabId)ebayOwnTabId.current=tabId;void syncEbayDeliveryLanguageRef.current()})},[active,activeStore?.id])
   useEffect(()=>window.desktop.ebay.onDirectorySyncProgress(progress=>{if(progress.storeId!==activeStore?.id)return;setDirectoryProductSyncProgress(progress);setDirectoryProductSyncPhase(progress.message);setDirectoryProductSyncPaused(progress.status==='PAUSED')}),[activeStore?.id])
-  useEffect(()=>{
-    const active=ebayBrowserTabs.find(tab=>tab.active)
-    const logo=active?.siteLogoUrl||active?.faviconUrl||ebayBrowserTabs.find(tab=>tab.siteLogoUrl)?.siteLogoUrl||ebayBrowserTabs.find(tab=>tab.faviconUrl)?.faviconUrl
-    if(logo)setEbayPlatformLogo(logo)
-  },[ebayBrowserTabs])
-  useEffect(()=>setEbayPlatformLogo(''),[activeStore?.id])
   // 评审 Important-3（其一）：政策是店铺级资产，切换店铺立刻清空下拉数据源，别家店的历史行绝不能再被选中；
   // 同时把最新店铺 id 交给 ref，供读取政策链路跨 await 自检（其二在 readBusinessPoliciesFor 里）。
   useEffect(()=>{activeStoreIdRef.current=activeStore?.id||'';setPublishEditorPolicies([]);setAttributeSlots({});setPolicyCarrierItemId(readPolicyCarrierItemId(activeStore?.id||''))},[activeStore?.id])
