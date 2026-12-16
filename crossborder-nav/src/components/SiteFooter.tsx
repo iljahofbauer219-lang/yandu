@@ -31,7 +31,7 @@ export function SiteFooter({ footer }: Props) {
       </div>
       <div className="footer-bottom">
         <p>
-          本站为「砚都跨境」导航聚合页 · 数据来源于 amz123.com · 本地化部署仅供内部使用
+          本站为「砚都跨境」导航聚合页 · 本地化部署仅供内部使用
         </p>
       </div>
     </footer>
