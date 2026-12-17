@@ -133,6 +133,11 @@ export function specificValueIssue(slot: EbayItemSpecificSlot, rawValue: string)
 export function planEbaySpecificsFill(slots: EbayItemSpecificSlot[], input: EbaySpecificsFillInput, existing: EbaySpecificsFillFact[] = []): EbaySpecificsFillPlan {
   const fills: EbaySpecificsFillRow[] = []
   const skipped: Array<{ name: string; reason: string }> = []
+  const fillUnbranded = (slot: EbayItemSpecificSlot) => {
+    const issue = specificValueIssue(slot, 'Unbranded')
+    if (issue) skipped.push({ name: slot.name, reason: issue })
+    else fills.push({ name: slot.name, value: normalizeSpecificValue(slot, 'Unbranded'), source: 'ENUM_MATCH' })
+  }
   for (const slot of slots) {
     const manual = existing.find(item => sameName(item.name, slot.name) && item.source === 'MANUAL')
     if (manual) {
@@ -141,12 +146,14 @@ export function planEbaySpecificsFill(slots: EbayItemSpecificSlot[], input: Ebay
     }
     const fact = factForSlot(input.local, slot.name)
     if (!fact || !fact.value.trim()) {
-      skipped.push({ name: slot.name, reason: fact ? '值为空' : '本地没有该属性的记录' })
+      if (sameName(slot.name, 'Brand')) fillUnbranded(slot)
+      else skipped.push({ name: slot.name, reason: fact ? '值为空' : '本地没有该属性的记录' })
       continue
     }
     const issue = specificValueIssue(slot, fact.value)
     if (issue) {
-      skipped.push({ name: slot.name, reason: issue })
+      if (sameName(slot.name, 'Brand')) fillUnbranded(slot)
+      else skipped.push({ name: slot.name, reason: issue })
       continue
     }
     fills.push({ name: slot.name, value: normalizeSpecificValue(slot, fact.value), source: 'ENUM_MATCH' })

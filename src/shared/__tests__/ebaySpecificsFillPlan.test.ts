@@ -65,15 +65,15 @@ describe('ebaySpecificsFillPlan · 按产品真实内容出填写计划', () => 
     expect(plan.skipped[0].reason).toContain('本地没有')
   })
 
-  it('人工值不覆盖、白名单外与空值不进计划，逐条点名原因', () => {
+  it('人工值不覆盖、白名单外不收；本地品牌为空时按 Unbranded 兜底', () => {
     const plan = planEbaySpecificsFill(SLOTS, {
       title: '', descriptionText: '',
       local: local(['Brand', ''], ['Color', 'Blue'], ['Universal Fitment', 'No'])
     }, local(['Universal Fitment', 'Yes', 'MANUAL']))
-    expect(plan.fills).toEqual([])
+    expect(plan.fills).toEqual([{ name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' }])
     const reasons = Object.fromEntries(plan.skipped.map(item => [item.name, item.reason]))
     expect(reasons['Universal Fitment']).toContain('人工')
-    expect(reasons['Brand']).toContain('空')
+    expect(reasons['Brand']).toBeUndefined()
     expect(reasons['Color']).toContain('白名单')
   })
 })
@@ -185,7 +185,7 @@ describe('planEbaySpecificsFill · 图文页中文键规格事实按别名进槽
 
   it('别名值不在闭合候选内照拒并点名，绝不换个相近候选冒充', () => {
     const plan = planEbaySpecificsFill(seats, { title: '', descriptionText: '', local: local(['材质', 'PVC']) })
-    expect(plan.fills).toEqual([])
+    expect(plan.fills).toEqual([{ name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' }])
     expect(plan.skipped.find(item => item.name === 'Material')?.reason).toContain('白名单')
   })
 
@@ -193,14 +193,17 @@ describe('planEbaySpecificsFill · 图文页中文键规格事实按别名进槽
     const plan = planEbaySpecificsFill(seats, {
       title: '', descriptionText: '', local: local(['颜色', 'Black'], ['型号', 'W1739S00002'])
     }, local(['Color', 'Red', 'MANUAL']))
-    expect(plan.fills).toEqual([])
+    expect(plan.fills).toEqual([{ name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' }])
     expect(plan.skipped.find(item => item.name === 'Color')?.reason).toContain('人工')
     expect(plan.fills.map(item => item.name)).not.toContain('Model')
   })
 
   it('英文同名直填不受别名影响（回归）', () => {
     const plan = planEbaySpecificsFill(seats, { title: '', descriptionText: '', local: local(['Color', 'Blue']) })
-    expect(plan.fills).toEqual([{ name: 'Color', value: 'Blue', source: 'ENUM_MATCH' }])
+    expect(plan.fills).toEqual([
+      { name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' },
+      { name: 'Color', value: 'Blue', source: 'ENUM_MATCH' }
+    ])
   })
 })
 
@@ -223,6 +226,34 @@ describe('planEbaySpecificsFill · MPN 只匹配明确同义键', () => {
     const plan = planEbaySpecificsFill([mpn], { title: '', descriptionText: '', local: local(['Item Code', 'W3611P339822']) })
     expect(plan.fills).toEqual([])
     expect(plan.skipped).toEqual([{ name: 'Manufacturer Part Number', reason: '本地没有该属性的记录' }])
+  })
+})
+
+describe('planEbaySpecificsFill · 必填 Brand 无真值时安全兜底', () => {
+  it('没有品牌证据时填 Unbranded，Item Code 不会被当成品牌', () => {
+    const brand = slot({ name: 'Brand', required: true, menuOptions: ['Unbranded'], menuOptionsTotal: 1, menuOptionsComplete: true })
+    const plan = planEbaySpecificsFill([brand], {
+      title: 'Running Boards Side Steps 4PCS for Toyota Tacoma', descriptionText: '',
+      local: local(['Item Code', 'W3611P339822'])
+    })
+    expect(plan.fills).toEqual([{ name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' }])
+    expect(plan.skipped).toEqual([])
+  })
+
+  it('真实品牌在候选内优先，真实品牌无法采用时才落 Unbranded', () => {
+    const allowed = slot({ name: 'Brand', required: true, menuOptions: ['XINHUIYING', 'Unbranded'], menuOptionsTotal: 2, menuOptionsComplete: true })
+    expect(planEbaySpecificsFill([allowed], { title: '', descriptionText: '', local: local(['Brand', 'XINHUIYING']) }).fills)
+      .toEqual([{ name: 'Brand', value: 'XINHUIYING', source: 'ENUM_MATCH' }])
+    const rejected = slot({ name: 'Brand', required: true, menuOptions: ['Unbranded', 'ACME'], menuOptionsTotal: 2, menuOptionsComplete: true })
+    expect(planEbaySpecificsFill([rejected], { title: '', descriptionText: '', local: local(['Brand', 'XINHUIYING']) }).fills)
+      .toEqual([{ name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' }])
+  })
+
+  it('Unbranded 不在闭合候选中时仍拒收并保留完整中文原因', () => {
+    const brand = slot({ name: 'Brand', required: true, menuOptions: ['ACME'], menuOptionsTotal: 1, menuOptionsComplete: true })
+    const plan = planEbaySpecificsFill([brand], { title: '', descriptionText: '', local: [] })
+    expect(plan.fills).toEqual([])
+    expect(plan.skipped).toEqual([{ name: 'Brand', reason: '不在现网候选值白名单内' }])
   })
 })
 
