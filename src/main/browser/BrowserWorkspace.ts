@@ -15,6 +15,7 @@ import { parseEbayAggregateMetrics, parseEbayResearchRows } from '../../shared/e
 import { parseEbayPlatformCategoryRecommendations, toEbayPlatformCategoryOptions } from '../../shared/ebayPlatformCategoryParse'
 import { shouldActivateSupplyView } from '../../shared/supplyAutoEnter'
 import { shouldRetryWithoutProxy } from '../../shared/ebayDirectFallback'
+import { EBAY_CLEAR_CHALLENGE_HASH, buildEbayBlockedNoticeScript, isEbayBlockedStatus, pickEbayChallengeCookies } from '../../shared/ebayBlockedPageNotice'
 import { challengeRegexSource, loginRegexSource } from '../../shared/browserChallenge'
 import { pollUntil } from '../../shared/pageReadyPoll'
 import { decideEbayReadOutcome, ebayReadFailureMessage } from '../../shared/ebayReadOutcome'
@@ -1868,6 +1869,7 @@ export class BrowserWorkspace {
     view.webContents.on('did-navigate',emit)
     view.webContents.on('did-navigate-in-page',()=>{emit();if(this.builtInCollectorActive)void this.injectBuiltInCollector(view).catch(()=>undefined);if(this.ebayPluginActive)void this.injectEbayPlugin(view).catch(()=>undefined)})
     this.bindLoadingSignal(view,emit)
+    if(ebayAccount)this.bindEbayBlockedNotice(view)
     view.webContents.on('dom-ready',()=>{if(ebayAccount)void this.injectEbayScrollbars(view).catch(()=>undefined);if(this.builtInCollectorActive)void this.injectBuiltInCollector(view).catch(()=>undefined);if(this.ebayPluginActive)void this.injectEbayPlugin(view).catch(()=>undefined)})
     view.webContents.on('did-stop-loading',()=>{if(ebayAccount)void this.injectEbayScrollbars(view).catch(()=>undefined);if(this.builtInCollectorActive)void this.injectBuiltInCollector(view).catch(()=>undefined);if(this.ebayPluginActive)void this.injectEbayPlugin(view).catch(()=>undefined)})
     this.active='web';this.activeTabId=id;this.credentialDomains=domains;this.attachView(view);this.emitTabs();loadInBackground(view);return id
@@ -1894,6 +1896,7 @@ export class BrowserWorkspace {
     view.webContents.on('did-navigate',()=>{emit();const url=view.webContents.getURL();if(url){try{tab.title=new URL(url).hostname.replace(/^www\./,'')||tab.title}catch{/* 保留标题 */}}this.emitTabs();if(this.ebayPluginActive)void this.injectEbayPlugin(view).catch(()=>undefined)})
     view.webContents.on('did-navigate-in-page',()=>{emit();if(this.ebayPluginActive)void this.injectEbayPlugin(view).catch(()=>undefined)})
     this.bindLoadingSignal(view,emit)
+    this.bindEbayBlockedNotice(view)
     view.webContents.on('dom-ready',()=>{void this.injectEbayScrollbars(view).catch(()=>undefined);if(this.ebayPluginActive)void this.injectEbayPlugin(view).catch(()=>undefined)})
     view.webContents.on('did-stop-loading',()=>{void this.injectEbayScrollbars(view).catch(()=>undefined);if(this.ebayPluginActive)void this.injectEbayPlugin(view).catch(()=>undefined)})
     view.webContents.on('page-title-updated',(_event,pageTitle)=>{tab.title=pageTitle||title||tab.title;this.emitTabs()})
@@ -4065,6 +4068,46 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     return view.webContents.executeJavaScript(`(()=>{document.body.innerHTML='<div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#ffffff;font:14px/1.6 -apple-system,PingFang SC,sans-serif;color:#5f6b70"><div style="width:34px;height:34px;border:3px solid #d8e6e4;border-top-color:#0f766e;border-radius:50%;animation:ebSpin .9s linear infinite"></div><div>正在打开 eBay 店铺…</div><style>@keyframes ebSpin{to{transform:rotate(360deg)}}</style></div>';return true})()`,true).catch(()=>undefined)
   }
 
+  /** eBay 主框架被风控拦截（4xx/5xx 且文档为空）时在页面内出完整中文诊断卡，避免 431 空文档被静默渲染成「一片空白」 */
+  private bindEbayBlockedNotice(view:WebContentsView){
+    const contents=view.webContents
+    contents.on('did-navigate', (_event, _url, httpStatusCode) => { this.ebayMainFrameStatus.set(contents, httpStatusCode) })
+    contents.on('did-stop-loading', () => { void this.showEbayBlockedNotice(contents) })
+    contents.on('did-navigate-in-page', (_event, url) => { this.handleEbayBlockedAction(contents, url) })
+  }
+
+  private async showEbayBlockedNotice(contents:WebContents){
+    const status=this.ebayMainFrameStatus.get(contents)
+    if(!status||!isEbayBlockedStatus(status)||contents.isDestroyed())return
+    try { await contents.executeJavaScript(buildEbayBlockedNoticeScript(status),true) } catch { /* 页面已销毁或正在导航，本次不注入 */ }
+  }
+
+  private handleEbayBlockedAction(contents:WebContents,url:string){
+    if(!url.includes(EBAY_CLEAR_CHALLENGE_HASH))return
+    void this.clearEbayChallengeCookiesAndReload(contents)
+  }
+
+  private async clearEbayChallengeCookiesAndReload(contents:WebContents){
+    if(contents.isDestroyed())return
+    try {
+      const removed=await this.clearEbayChallengeCookies(contents.session)
+      console.info(`[ebay-blocked] 已清理 ${removed} 个 eBay 风控验证 Cookie，正在重新加载`)
+    } catch(error) {
+      console.error('[ebay-blocked] 清理 eBay 风控验证 Cookie 失败：', error)
+    }
+    if(!contents.isDestroyed())contents.reload()
+  }
+
+  private async clearEbayChallengeCookies(session:Session){
+    const cookies=await session.cookies.get({})
+    const removals=pickEbayChallengeCookies(cookies)
+    let removed=0
+    for(const item of removals){
+      try { await session.cookies.remove(item.url,item.name); removed+=1 } catch { /* 单条删除失败不阻断其余清理 */ }
+    }
+    return removed
+  }
+
   private async waitEbayViewReady(view:WebContentsView){
     const failure=this.credentialLoadFailures.get(view)
     if(failure&&view.webContents.getURL()==='about:blank')return failure
@@ -5278,6 +5321,8 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   }
 
   private readonly viewLoading=new WeakMap<object,boolean>()
+  /** eBay 主框架最近一次导航的 HTTP 状态码（did-navigate 口径；原地导航不覆盖） */
+  private readonly ebayMainFrameStatus=new WeakMap<WebContents,number>()
 
   // 加载芯片信号：isLoading() 会被挂起的子框架/子资源拖成长真（现网取证：内容已可见、readyState complete 仍转圈整天）。
   // 改为主框架生命周期口径：仅主框架非原地导航置真（did-start-loading 含子框架启动噪声会复置），dom-ready/finish/stop/fail 清假并立即发射。
