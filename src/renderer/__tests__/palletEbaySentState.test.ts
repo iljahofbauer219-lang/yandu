@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import ts from 'typescript'
 import { collectSentPalletIds, palletWarehouseIdFromListingId } from '../../shared/palletToEbayLocal'
 import { planPalletSendDraft } from '../../shared/palletSendDraftReturn'
+import { mergeMissingItemSpecifics } from '../../shared/contentPlanSource'
 
 /**
  * 用户口径（2026-11-19 截图）：我的货盘「送eBay」按钮对已送商品变灰改文字「已送eBay」，
@@ -71,25 +72,27 @@ describe('抄送等待与并发', () => {
   const main = readFileSync('src/main/main.ts', 'utf8')
   const source = main.match(/async function sendMyPalletToEbay\([\s\S]*?\n\}/)![0]
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  function setup(existing = false, drafts: Array<Record<string, unknown>> = []) {
+  function setup(existing = false, drafts: Array<Record<string, unknown>> = [], fixture: { record?: { status: string; pageUrl: string }; bundle?: { specs: Array<{ key: string; value: string }> } | null } = {}) {
     let resolveCategory!: (value: { categoryId: string; categoryName: string }) => void
     const classify = vi.fn(() => new Promise(resolve => { resolveCategory = resolve }))
     const saved = vi.fn(value => value)
     const savedDraft = vi.fn(value => value)
     const product = { listingId: 'PALLET-p' }
-    const database = { getEbayStores: () => [{ id: 's' }], listMyPalletItems: () => [{ warehouseProductId: 'p' }], getEbayLocalProducts: () => existing ? [product] : [], getEbayOptimizationDrafts: () => drafts, saveEbayOptimizationDraft: savedDraft, candidateDescription: () => '描述', getEbayCategoryWorkspace: () => ({ categories: [] }), saveEbayLocalProductSnapshot: saved }
+    const database = { getEbayStores: () => [{ id: 's' }], listMyPalletItems: () => [{ warehouseProductId: 'p' }], getEbayLocalProducts: () => existing ? [product] : [], getEbayOptimizationDrafts: () => drafts, saveEbayOptimizationDraft: savedDraft, candidateDescription: () => '描述', getSupplyDownload: () => fixture.record ?? null, getEbayCategoryWorkspace: () => ({ categories: [] }), saveEbayLocalProductSnapshot: saved }
     const fetch = vi.fn(async () => { throw new Error('图片不可用') })
-    const send = new Function('database', 'classifyAgainstStoreTree', 'palletItemToEbayLocalInput', 'completeEbayLocalSnapshot', 'app', 'path', 'safeLocalSegment', 'fs', 'crypto', 'fetch', 'planPalletSendDraft', `${compiled}; return sendMyPalletToEbay`)(database, classify, () => ({ listing: { ...product, imageUrl: 'https://example.test/image.jpg' }, details: {} }), (value: unknown) => value, { getPath: () => '/tmp' }, path, (s: string) => s, { mkdirSync: vi.fn() }, { randomUUID: () => 'media-id' }, fetch, planPalletSendDraft)
-    return { send, classify, fetch, saved, savedDraft, product, resolve: () => resolveCategory({ categoryId: 'cat', categoryName: '类目' }) }
+    const fetchProductPageFacts = vi.fn(async () => fixture.bundle ?? null)
+    const send = new Function('database', 'classifyAgainstStoreTree', 'palletItemToEbayLocalInput', 'completeEbayLocalSnapshot', 'app', 'path', 'safeLocalSegment', 'fs', 'crypto', 'fetch', 'planPalletSendDraft', 'fetchProductPageFacts', 'mergeMissingItemSpecifics', `${compiled}; return sendMyPalletToEbay`)(database, classify, () => ({ listing: { ...product, imageUrl: 'https://example.test/image.jpg' }, details: {} }), (value: unknown) => value, { getPath: () => '/tmp' }, path, (s: string) => s, { mkdirSync: vi.fn() }, { randomUUID: () => 'media-id' }, fetch, planPalletSendDraft, fetchProductPageFacts, mergeMissingItemSpecifics)
+    return { send, classify, fetch, fetchProductPageFacts, saved, savedDraft, product, resolve: () => resolveCategory({ categoryId: 'cat', categoryName: '类目' }) }
   }
-  it('已有产品不再等待分类或下载且不重复保存', async () => {
-    const h = setup(true)
+  it('已有产品不再等待分类、读取产品页或下载且不重复保存', async () => {
+    const h = setup(true, [], { record: { status: 'DOWNLOADED', pageUrl: '/product-pages/p1' }, bundle: { specs: [{ key: 'Brand', value: 'X' }] } })
     const task = h.send('s', 'p')
     const calls = h.classify.mock.calls.length
     if (calls) h.resolve()
     expect(await task).toBe(h.product)
     expect(calls).toBe(0)
     expect(h.fetch).not.toHaveBeenCalled()
+    expect(h.fetchProductPageFacts).not.toHaveBeenCalled()
     expect(h.saved).not.toHaveBeenCalled()
   })
   it('新产品分类等待时已启动图片下载，全部结束才保存', async () => {
@@ -104,6 +107,46 @@ describe('抄送等待与并发', () => {
     expect(result.listing.categoryId).toBe('cat')
     expect(result.details.descriptionText).toBe('描述')
     expect(result.media[0].downloadStatus).toBe('FAILED')
+    expect(h.saved).toHaveBeenCalledTimes(1)
+  })
+  it('首次送入把已下载产品页规格写进首个快照，并与分类和图片下载并行', async () => {
+    const h = setup(false, [], {
+      record: { status: 'DOWNLOADED', pageUrl: '/product-pages/p1' },
+      bundle: { specs: [{ key: 'Brand', value: 'XINHUIYING' }, { key: 'Color', value: 'Black' }] }
+    })
+    const task = h.send('s', 'p')
+    await Promise.resolve()
+    const factsCalls = h.fetchProductPageFacts.mock.calls.length
+    const imageCalls = h.fetch.mock.calls.length
+    const savesBeforeCategory = h.saved.mock.calls.length
+    h.resolve()
+    const result = await task
+    expect(h.fetchProductPageFacts).toHaveBeenCalledWith('/product-pages/p1', 'p', '')
+    expect(factsCalls).toBe(1)
+    expect(imageCalls).toBe(1)
+    expect(savesBeforeCategory).toBe(0)
+    expect(result.details.itemSpecifics).toEqual([{ name: 'Brand', value: 'XINHUIYING' }, { name: 'Color', value: 'Black' }])
+  })
+  it('Item Code 只按原键保存，绝不生成 MPN 或 Manufacturer Part Number', async () => {
+    const h = setup(false, [], {
+      record: { status: 'DOWNLOADED', pageUrl: '/product-pages/p1' },
+      bundle: { specs: [{ key: 'Item Code', value: 'W3611P339822' }] }
+    })
+    const task = h.send('s', 'p')
+    await Promise.resolve()
+    h.resolve()
+    const result = await task
+    expect(result.details.itemSpecifics).toEqual([{ name: 'Item Code', value: 'W3611P339822' }])
+    expect(result.details.itemSpecifics.some((item: { name: string }) => ['mpn', 'manufacturer part number'].includes(item.name.toLowerCase()))).toBe(false)
+  })
+  it('产品页没有可用规格时不阻断首次送入', async () => {
+    const h = setup(false, [], { record: { status: 'DOWNLOADED', pageUrl: '/product-pages/p1' }, bundle: null })
+    const task = h.send('s', 'p')
+    await Promise.resolve()
+    h.resolve()
+    const result = await task
+    expect(h.fetchProductPageFacts).toHaveBeenCalledTimes(1)
+    expect(result.details.itemSpecifics ?? []).toEqual([])
     expect(h.saved).toHaveBeenCalledTimes(1)
   })
   it('未打回优品草稿且未进 eBay 后台：标记草稿已打回后落本地产品', async () => {

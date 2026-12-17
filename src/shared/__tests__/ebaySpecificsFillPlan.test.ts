@@ -208,6 +208,24 @@ describe('planEbaySpecificsFill · 图文页中文键规格事实按别名进槽
  * K1：真机通知曾把「规则档跳过」当成「最终未填」上屏——Brand/Seat Type 明明被 AI 填上了，
  * 通知仍点名它们「本地没有该属性的记录」。未填清单必须按最终 fills 反推，逐行给真实原因。
  */
+describe('planEbaySpecificsFill · MPN 只匹配明确同义键', () => {
+  it('MPN、英文全称与中文制造商零件编号可双向匹配', () => {
+    const fullName = slot({ name: 'Manufacturer Part Number', control: 'TEXT' })
+    const shortName = slot({ name: 'MPN', control: 'TEXT' })
+    expect(planEbaySpecificsFill([fullName], { title: '', descriptionText: '', local: local(['制造商零件编号', 'MPN-001']) }).fills)
+      .toEqual([{ name: 'Manufacturer Part Number', value: 'MPN-001', source: 'ENUM_MATCH' }])
+    expect(planEbaySpecificsFill([shortName], { title: '', descriptionText: '', local: local(['Manufacturer Part Number', 'MPN-002']) }).fills)
+      .toEqual([{ name: 'MPN', value: 'MPN-002', source: 'ENUM_MATCH' }])
+  })
+
+  it('Item Code 不等同 MPN，未经确认不得自动填值', () => {
+    const mpn = slot({ name: 'Manufacturer Part Number', control: 'TEXT' })
+    const plan = planEbaySpecificsFill([mpn], { title: '', descriptionText: '', local: local(['Item Code', 'W3611P339822']) })
+    expect(plan.fills).toEqual([])
+    expect(plan.skipped).toEqual([{ name: 'Manufacturer Part Number', reason: '本地没有该属性的记录' }])
+  })
+})
+
 describe('ebaySpecificsUnfilledRows · 未填清单按最终结果反推（K1）', () => {
   const slots = [
     slot({ name: 'Brand', required: true }),

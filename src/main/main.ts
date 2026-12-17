@@ -160,7 +160,7 @@ import { reloadLinduoChatModels, shutdownAdvisorRuntime } from './advisor/Adviso
 import { auditEbayTitle } from '../shared/ebayTitleAudit'
 import { confirmedEbayMarketTerms } from '../shared/ebayMarketDecision'
 import { cleanPageDescriptionText, parseProductPageFacts } from '../shared/productPageFacts'
-import { resolveContentPlanSource } from '../shared/contentPlanSource'
+import { mergeMissingItemSpecifics, resolveContentPlanSource } from '../shared/contentPlanSource'
 import type { BrowserBounds, BrowserTranslationMode, CandidateUpdateRequest, CollectedOzonProduct, CollectedSupplyProduct, CollectionPreviewConfirmRequest, CollectionPreviewResult, CollectorPluginImportResult, CollectorPluginProduct, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonUpdateRequest, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceDocumentDraft, ComplianceEnforcementStatus, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReviewStatus, ComplianceRuleDraft, ComplianceSourceChangeDecision, ComplianceTaskStatus, EbayAcceptanceBatch, EbayAcceptanceCheck, EbayAcceptanceItemResult, EbayAcceptanceRunRequest, EbayAcceptanceScenarioResult, EbayBusinessPolicyKind, EbayContentOptimizationRecordInput, EbayContentOptimizationRequest, EbayContentTranslationRequest, EbayContentTranslationResult, EbayDirectoryProductSyncRequest, EbayDirectoryProductSyncResult, EbayImageCandidateReviewRequest, EbayImageGroundingRequest, EbayImageInspection, EbayImageInspectionReport, EbayImageRoleSuggestionRequest, EbayImageStage, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductMedia, EbayLocalProductMediaUploadInput, EbayLocalProductSnapshotInput, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayMarketKeywordStat, EbayMarketResearchDecisionRequest, EbayMarketResearchFinding, EbayMarketResearchRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayOptimizationExportInput, EbayProductDetails, EbayPublishAuditEvent, EbayPublishComparisonItem, EbayPublishTask, EbaySellerHubAcceptanceSnapshot, EbayStageGroundingRequest, EbayStageStoryboardRequest, EbayTitleDecisionInput, EbayTitleOptimizationRequest, EbayTitleStageDraftInput, EbayVideoStudioRequest, EliminateRequest, ImageGenerationRequest, ImageGenerationResult, ImageModelProfile, ImportedProductImage, ImportedProductSource, InboundErpIntakeInput, InboundSnapshot, MarketplaceCredentialInput, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePublishDraftUpdate, NetworkStrategy, Platform, RealShiftRequest, SelectionDecision, SelectionImportRequest, SelectionTask, SelectionTaskDraft, SupplyPlatformCode, TaskProgress } from '../shared/contracts'
 
 import type { EbayDeliveryCountry, EbayStore, EbayStoreCategory, EbayVideoCapabilityVerificationRequest } from '../shared/contracts'
@@ -1007,8 +1007,9 @@ async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductI
   if (existing) return existing
   const description = database.candidateDescription(item.sourceUrl)
   if (description) details.descriptionText = description
+  const download = database.getSupplyDownload(warehouseProductId)
   const media: EbayLocalProductMedia[] = []
-  const [match] = await Promise.all([
+  const [match,,bundle] = await Promise.all([
     classifyAgainstStoreTree({ title: item.title, sourceCategory: item.category || '', description, tree: database.getEbayCategoryWorkspace(store.id).categories, subcategory: item.subcategory || '', tertiaryCategory: item.tertiaryCategory || '' }),
     (async () => {
   if (listing.imageUrl) {
@@ -1032,8 +1033,12 @@ async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductI
       media.push({ id, mediaType: 'IMAGE', sortOrder: 0, remoteUrl: listing.imageUrl, localPath: '', mimeType: '', width: 0, height: 0, fileSize: 0, sha256: '', downloadStatus: 'FAILED' })
     }
   }
-    })()
+    })(),
+    download?.status==='DOWNLOADED'&&download.pageUrl?fetchProductPageFacts(download.pageUrl,warehouseProductId,''):null
   ])
+  if(bundle?.specs.length){
+    details.itemSpecifics=mergeMissingItemSpecifics(details.itemSpecifics||[],bundle.specs.map(item=>({name:item.key,value:item.value}))).items
+  }
   if (match.categoryId) {
     listing.categoryId = match.categoryId
     listing.categoryName = match.categoryName
@@ -4471,11 +4476,14 @@ async function enrichContentRequestWithProductPageFacts(request:EbayContentOptim
   if(!descriptionText&&!specifics.length)return {request,palletFactsMissing:!hasFacts}
   const resolved=resolveContentPlanSource({sourceDescription:request.sourceDescription||'',itemSpecifics:request.itemSpecifics},{sourceDescription:descriptionText,itemSpecifics:specifics})
   const local=database.getEbayLocalProducts().find(item=>item.listingId===request.listingId)
-  if(local&&resolved.refreshed&&local.snapshot.details.descriptionText!==descriptionText){
-    const mergedDetails={...local.snapshot.details,descriptionText,itemSpecifics:local.snapshot.details.itemSpecifics?.length?local.snapshot.details.itemSpecifics:specifics}
-    // 描述换成服务器产品页原文后，原先标在描述上的兜底来源就不成立了
-    mergedDetails.semanticFallback=pruneSemanticFallbackMark(local.snapshot.details.semanticFallback,mergedDetails,local.snapshot.details)
-    database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({listing:local.snapshot.sourceListing,details:mergedDetails,media:local.snapshot.media,capturedAt:new Date().toISOString()}))
+  if(local){
+    const specificsMerge=mergeMissingItemSpecifics(local.snapshot.details.itemSpecifics||[],specifics)
+    if(resolved.refreshed&&(local.snapshot.details.descriptionText!==descriptionText||specificsMerge.changed)){
+      const mergedDetails={...local.snapshot.details,descriptionText,itemSpecifics:specificsMerge.items}
+      // 描述换成服务器产品页原文后，原先标在描述上的兜底来源就不成立了
+      mergedDetails.semanticFallback=pruneSemanticFallbackMark(local.snapshot.details.semanticFallback,mergedDetails,local.snapshot.details)
+      database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({listing:local.snapshot.sourceListing,details:mergedDetails,media:local.snapshot.media,capturedAt:new Date().toISOString()}))
+    }
   }
   return {request:{...request,...resolved.source,sourceDescriptionLabel:'服务器产品页原始详情'},palletFactsMissing:false}
 }

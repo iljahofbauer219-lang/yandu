@@ -35,6 +35,9 @@ export interface EbaySpecificsFillPlan {
 
 const sameName = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase()
 
+const MPN_NAMES = new Set(['mpn', 'manufacturer part number', 'manufacturerpartnumber', 'part number', '制造商零件编号', '制造商部件编号', '原厂零件编号', '原厂编号'])
+const isMpnName = (name: string) => MPN_NAMES.has(name.trim().toLowerCase())
+
 /**
  * K1：喂给模型的候选必须是现网真捕获。slot.options 只装 Yes/No pill，菜单行的候选在 menuOptions 里；
  * 拿 options 当菜单候选会让每个菜单行都变成「无（自由填写）」，模型自创的值再被闭合白名单全拒。
@@ -71,6 +74,7 @@ const factForSlot = (local: EbaySpecificsFillFact[], slotName: string): EbaySpec
   const direct = local.find(item => sameName(item.name, slotName))
   if (direct) return direct
   return local.find(item => {
+    if (isMpnName(item.name) && isMpnName(slotName)) return true
     const mapped = LOCAL_NAME_ALIASES[item.name.trim()]
     return mapped !== undefined && sameName(mapped, slotName)
   })

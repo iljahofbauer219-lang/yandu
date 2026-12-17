@@ -70,3 +70,14 @@ describe('K1 · 填写键喂给模型的候选与证据源接线', () => {
     expect(fill).not.toContain('rulePlan.skipped.slice(0,6)')
   })
 })
+
+describe('产品页规格回填 · 本地已有属性时仍逐项补缺', () => {
+  it('主进程调用共享合并函数，并在仅规格有新增时保存新快照', () => {
+    expect(mainSource).toContain('mergeMissingItemSpecifics')
+    const enrich = slice(mainSource, 'async function enrichContentRequestWithProductPageFacts(', "ipcMain.handle('ebay:optimize:content'")
+    expect(enrich).toContain('mergeMissingItemSpecifics(local.snapshot.details.itemSpecifics||[],specifics)')
+    expect(enrich).toContain('specificsMerge.changed')
+    expect(enrich).toContain('itemSpecifics:specificsMerge.items')
+    expect(enrich).not.toContain('itemSpecifics:local.snapshot.details.itemSpecifics?.length?local.snapshot.details.itemSpecifics:specifics')
+  })
+})
