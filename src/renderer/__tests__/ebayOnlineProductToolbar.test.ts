@@ -53,9 +53,9 @@ describe('线上产品工具条 · 删红框与黄框排版', () => {
     expect(css).toContain('.ebay-toolbar.ebay-toolbar-report .ebay-library-sync-status em { margin:0; padding:2px 6px; font-size:8px; line-height:12px; border-radius:6px; }')
   })
 
-  it('窄窗口折行时目录同步组整行铺开，API同步按钮不被挤成孤行', () => {
+  it('窄窗口折行时目录同步组整行铺开，API同步按钮不被挤成孤行也不被撑宽', () => {
     expect(css).toContain('.ebay-toolbar.ebay-toolbar-report { grid-template-columns:minmax(160px,320px) 150px auto; }')
-    expect(css).toContain('.ebay-toolbar.ebay-toolbar-report>button { grid-column:auto; }')
+    expect(css).toContain('.ebay-toolbar.ebay-toolbar-report>button { grid-column:auto; justify-self:start; }')
     expect(css).toContain('.ebay-toolbar.ebay-toolbar-report>.ebay-library-sync { grid-column:1/-1; }')
   })
 })
