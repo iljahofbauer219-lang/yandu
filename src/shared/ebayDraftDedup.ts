@@ -137,3 +137,44 @@ export function createEbaySingleFlight<T>() {
     }
   }
 }
+
+export function createEbayDraftReadCache<T>(now: () => number = Date.now) {
+  const entries = new Map<string, { at: number; read: T }>()
+  return {
+    get(key: string, maxAgeMs: number): { read: T; fresh: false } | undefined {
+      const entry = entries.get(key)
+      const at = now()
+      if (!entry || maxAgeMs <= 0 || at < entry.at || at - entry.at >= maxAgeMs) return undefined
+      return { read: entry.read, fresh: false }
+    },
+    set(key: string, read: T): { read: T; fresh: true } {
+      entries.set(key, { at: now(), read })
+      return { read, fresh: true }
+    }
+  }
+}
+
+export interface EbayPublishDraftVerificationState<T> {
+  storeId: string
+  inputKey: string
+  status: 'checking' | 'refreshing' | 'ready' | 'failed'
+  rows: T[]
+  error: string
+}
+
+export function beginEbayPublishDraftCheck<T>(
+  current: EbayPublishDraftVerificationState<T>,
+  next: { storeId: string; inputKey: string }
+): EbayPublishDraftVerificationState<T> {
+  const retain = current.storeId === next.storeId && current.inputKey === next.inputKey && (current.status === 'ready' || current.status === 'refreshing')
+  return { ...next, status: retain ? 'refreshing' : 'checking', rows: retain ? current.rows : [], error: '' }
+}
+
+export function failEbayPublishDraftCheck<T>(
+  current: EbayPublishDraftVerificationState<T>,
+  next: { storeId: string; inputKey: string },
+  error: string
+): EbayPublishDraftVerificationState<T> {
+  const retain = current.storeId === next.storeId && current.inputKey === next.inputKey && current.status === 'refreshing'
+  return { ...next, status: retain ? 'ready' : 'failed', rows: retain ? current.rows : [], error }
+}

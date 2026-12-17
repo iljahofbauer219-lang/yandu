@@ -46,6 +46,7 @@ import { ebayMarketResearchChannelLabel, ebayMarketResearchChannelShortLabel } f
 import { EBAY_SITE_ALLOWED_MESSAGE, isEbaySiteUrl } from '../shared/ebaySites'
 import { ebayHardRequiredFieldsForRoute, formatFormGaps, formValuesFromInput, isEbayPolicyId, requiredFormGaps } from '../shared/ebayListingForm'
 import { resolveEbayListingTarget, resolveEbayListingTargetForProduct, ebayPublishRefFromUrl, buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../shared/ebayListingTarget'
+import { beginEbayPublishDraftCheck, failEbayPublishDraftCheck, type EbayPublishDraftVerificationState, type EbayVerifiedPublishDraft } from '../shared/ebayDraftDedup'
 import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilledRows, planEbaySpecificsFill } from '../shared/ebaySpecificsFillPlan'
 import { defaultEbayFixedFillPreset, migrateEbayFixedFillPresetV1, normalizeEbayFixedFillPreset, type EbayFixedFillPreset } from '../shared/ebayAutoFillPlan'
 import type { EbayProfitAutoFill } from '../shared/ebayPricingAutoFill'
@@ -4800,7 +4801,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   schedulePlanRef.current=schedulePlan
   const scheduledPublishRef=useRef(scheduledPublish)
   scheduledPublishRef.current=scheduledPublish
-  const [publishDraftVerification,setPublishDraftVerification]=useState<{storeId:string;inputKey:string;status:'checking'|'ready'|'failed';rows:import('../shared/ebayDraftDedup').EbayVerifiedPublishDraft[];error:string}>({storeId:'',inputKey:'',status:'checking',rows:[],error:''})
+  const [publishDraftVerification,setPublishDraftVerification]=useState<EbayPublishDraftVerificationState<EbayVerifiedPublishDraft>>({storeId:'',inputKey:'',status:'checking',rows:[],error:''})
   const [publishDraftCheckVersion,setPublishDraftCheckVersion]=useState(0)
   // 孤儿草稿按店铺存：eBay 后台确有草稿、却因本地没有对应行而进不了「线上发布」的优品草稿
   const [orphanDraftsByStore,setOrphanDraftsByStore]=useState<Record<string,import('../shared/ebayOrphanDrafts').OrphanPublishDraft[]>>({})
@@ -4813,7 +4814,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     const check=async()=>{
       if(running)return
       running=true
-      setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'checking',rows:[],error:''})
+      setPublishDraftVerification(current=>beginEbayPublishDraftCheck(current,{storeId,inputKey:publishDraftInputKey}))
       try{
         const rows=await window.desktop.ebay.verifyPublishDrafts(storeId)
         if(!cancelled)setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'ready',rows,error:''})
@@ -4821,14 +4822,18 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         void window.desktop.ebay.optimizationDrafts(storeId).then(setOptimizationDrafts).catch(()=>undefined)
         void window.desktop.ebay.orphanPublishDrafts(storeId).then(list=>{if(!cancelled)setOrphanDraftsByStore(current=>({...current,[storeId]:list}))}).catch(()=>undefined)
       }catch(reason){
-        if(!cancelled){setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'failed',rows:[],error:readableError(reason,'无法核实 eBay 后台草稿，本地内容已保留，未推进线上发布')});setOrphanDraftsByStore(current=>({...current,[storeId]:[]}))}
+        if(!cancelled){
+          const error=readableError(reason,'无法核实 eBay 后台草稿，本地内容已保留，未推进线上发布')
+          setPublishDraftVerification(current=>failEbayPublishDraftCheck(current,{storeId,inputKey:publishDraftInputKey},error))
+          setOrphanDraftsByStore(current=>({...current,[storeId]:[]}))
+        }
       }finally{running=false}
     }
     void check()
     const timer=window.setInterval(()=>void check(),60000)
     return()=>{cancelled=true;window.clearInterval(timer)}
   },[active,activeTab,activeStore?.id,publishDraftInputKey,publishDraftCheckVersion])
-  const publishDraftsReady=publishDraftVerification.storeId===activeStore?.id&&publishDraftVerification.inputKey===publishDraftInputKey&&publishDraftVerification.status==='ready'
+  const publishDraftsReady=publishDraftVerification.storeId===activeStore?.id&&publishDraftVerification.inputKey===publishDraftInputKey&&(publishDraftVerification.status==='ready'||publishDraftVerification.status==='refreshing')
   // 核验落定＝结果对得上当前店铺与当前输入（读成功或读失败都算落定）：未落定期间优品仓库只能按本地行证据让位，落定后一律以 eBay 后台真相为准。
   const publishDraftSettled=publishDraftVerification.storeId===activeStore?.id&&publishDraftVerification.inputKey===publishDraftInputKey&&publishDraftVerification.status!=='checking'
   const scheduledCandidates=publishDraftsReady?localProducts.flatMap(product=>{
@@ -6078,6 +6083,8 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         {ebayError&&<div className="ebay-error-notice">{ebayError}{ebayErrorAction&&ebayErrorActionFor===ebayError&&<button onClick={()=>{const action=ebayErrorAction;setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('');action.run()}}>{ebayErrorAction.label}</button>}<button onClick={()=>{setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('')}}>×</button></div>}
         {publishEditorDraftId&&publishEditorProduct&&publishEditorDraft?<EbayLocalListingEditor inline mode="core" nativeChinese={ebayDeliveryCountry==='CN'} product={publishEditorProduct} draft={publishEditorDraft} uploading={busy===`publish-media:${publishEditorProduct?.id}`} preparing={busy===`publish-prepare:${publishEditorProduct?.id}`} categories={categoryWorkspace.categories} platformCategory={inlinePlatformCategory} palletCoreTerms={palletCoreTermsForListing(publishEditorProduct.listingId,localPalletByWp)} retryingMedia={busy===`local-retry-media:${publishEditorProduct.id}`} onRetryMedia={()=>void retryLocalEditorMedia(publishEditorProduct)} onChange={setPublishEditorDraft} onClose={()=>{publishEditorSession.current='';setPublishEditorDraftId('');setPublishEditorProduct(null);setPublishEditorDraft(null)}} onUpload={files=>void uploadPublishEditorMedia(files)} onPrepare={()=>{void preparePublishEditorInSellerHub()}} onSetCategory={(categoryId,categoryName)=>void setLocalCategory(categoryId,categoryName,publishEditorProduct?.id)} onAutoClassify={()=>void autoClassifyLocal(publishEditorProduct?.id)} gaps={publishEditorDraft?requiredFormGaps([],formValuesFromInput(publishEditorDraft),ebayHardRequiredFieldsForRoute(publishEditorRouteKind)):[]} routeKind={publishEditorRouteKind} businessPolicies={publishEditorPolicies} attributeSection={attributeSlotsByProduct[publishEditorProduct.id]?.section} attributeSlotsAt={attributeSlotsByProduct[publishEditorProduct.id]?.at||''} suggestedCard={attributeSlotsByProduct[publishEditorProduct.id]?.card??null} readingPolicies={busy==='publish-read-policies'} onReadPolicies={()=>{void readBusinessPoliciesFor(publishEditorProduct,'publish-read-policies')}} readingSpecifics={busy.startsWith('publish-read-specifics')} fillingSpecifics={busy.startsWith('publish-fill-specifics')} onReadSpecifics={()=>readSpecificsFor(publishEditorProduct,'publish')} onFillSpecifics={()=>void fillSpecificsFor(publishEditorProduct,publishEditorDraft,setPublishEditorDraft,`publish-fill-specifics:${publishEditorProduct?.id||''}`)} specificsFilledAt={publishEditorProduct?specificsFilledAtByProduct[publishEditorProduct.id]||'':''} policyCarrierItemId={policyCarrierItemId} onPolicyCarrierItemIdChange={setPolicyCarrierForActiveStore}/>:<>
         <section className="ebay-scheduled-publish">
+          {publishDraftVerification.status==='refreshing'&&<p className="ebay-scheduled-refresh-note" role="status">正在后台更新 eBay 草稿核实结果，当前商品可继续操作。</p>}
+          {publishDraftVerification.status==='ready'&&publishDraftVerification.error&&<div className="ebay-error-notice" role="status">后台更新失败，当前保留上次成功核实结果：{publishDraftVerification.error}</div>}
           <header><b>本地定时发布</b><small>产品图 · 英中标题 · 重新优化 · 本地版本 · 手动发布 · 自动发布 · 发布时间</small><div className="ebay-scheduled-head-actions"><button type="button" className={scheduledCandidates.length&&scheduledCandidates.every(p=>scheduledPublish[p.id]?.enabled)?'primary':''} onClick={()=>{setSchedulePlanError('');setScheduleScope({kind:'select'});setSchedulePlanDraft({rows:schedulePlan.rows.map(r=>({...r}))})}}>全选自动发布</button><button type="button" onClick={()=>{setSchedulePlanError('');setScheduleScope({kind:'plan'});setSchedulePlanDraft({rows:schedulePlan.rows.map(r=>({...r}))})}}>时间设置</button></div></header>
           {scheduledCandidates.length?scheduledCandidates.map(product=>{const sch=scheduledPublish[product.id]||{enabled:false,at:''};const m=product.snapshot.media.find(item=>item.mediaType==='IMAGE');const img=m?(m.localPath?`cross-media://local/${encodeURIComponent(m.localPath)}`:m.remoteUrl):'';const onlineQty=listings.find(l=>l.listingId===product.listingId&&l.status==='ACTIVE')?.quantity;const palletCore=palletCoreTermsForListing(product.listingId,localPalletByWp);return (
             <article key={product.id} className="ebay-scheduled-row">
@@ -6093,7 +6100,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
               {(()=>{const st=scheduleStatus(sch);const ownRow=sch.ownPlan?allocateBatches([product.id],sch.ownPlan,new Date().toISOString().slice(0,10))[product.id]:undefined;const row=ownRow||allocateBatches(scheduledCandidates.filter(p=>scheduledPublish[p.id]?.enabled&&!scheduledPublish[p.id]?.ownPlan).map(p=>p.id),schedulePlan,new Date().toISOString().slice(0,10))[product.id];return sch.lastFailedAt&&st==='failed'?<span className="ebay-scheduled-fail" title={sch.lastError||''}>发布失败</span>:st==='skipped'?<span className="ebay-scheduled-skip" title="已在 eBay 草稿栏，本次到点跳过重复发布">已在草稿·跳过</span>:st==='waiting'?<span className="ebay-scheduled-wait" title="下一次自动发布（北京时间）">{nextRunBeijingText({...sch,tz:row?.tz||sch.tz,start:row?.start||sch.start,end:row?.end||sch.end,productId:product.id},new Date().toISOString())}</span>:null})()}
               </div>
               {sch.lastFailedAt&&scheduleStatus(sch)==='failed'?<div className="ebay-scheduled-fail-detail"><b>发布失败</b><em>{sch.lastError||'自动发布失败但未取得原因，请到 eBay 页面人工核对'}</em><button type="button" onClick={()=>void viewPublishDraft(product)}>打开 eBay 核对</button></div>:null}
-            </article>) }):<p className="ebay-scheduled-empty">{publishDraftVerification.storeId!==activeStore?.id||publishDraftVerification.status==='checking'?'正在核实 eBay 后台草稿，核实完成后显示可发布商品。':publishDraftVerification.status==='failed'?publishDraftVerification.error:'暂无已核实存在 eBay 后台草稿的商品；本地编辑内容仍保留在优品仓库。'} <button type="button" onClick={()=>setPublishDraftCheckVersion(value=>value+1)}>重新核实草稿</button> <button type="button" onClick={()=>setActiveTab('premium')}>返回优品仓库</button></p>}
+            </article>) }):<p className="ebay-scheduled-empty">{publishDraftVerification.storeId!==activeStore?.id||publishDraftVerification.status==='checking'?'正在核实 eBay 后台草稿，核实完成后显示可发布商品。':publishDraftVerification.status==='refreshing'?'正在后台更新 eBay 草稿核实结果。':publishDraftVerification.status==='failed'?publishDraftVerification.error:'暂无已核实存在 eBay 后台草稿的商品；本地编辑内容仍保留在优品仓库。'} <button type="button" onClick={()=>setPublishDraftCheckVersion(value=>value+1)}>重新核实草稿</button> <button type="button" onClick={()=>setActiveTab('premium')}>返回优品仓库</button></p>}
         </section></>}
       </div>}
     </div>

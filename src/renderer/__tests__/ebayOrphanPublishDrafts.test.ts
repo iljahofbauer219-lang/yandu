@@ -14,9 +14,10 @@ const globalSource = readFileSync(path.join(ROOT, 'src/renderer/global.d.ts'), '
 
 describe('草稿栏没读完/读到空列表时，自愈一律不动数据', () => {
   it('heal 只在读成功且读完时执行', () => {
-    const seg = mainSource.split('async function verifyStorePublishDrafts(storeId:string){')[1]?.split("ipcMain.handle('ebay:local-products:verify-publish-drafts'")[0] ?? ''
+    const seg = mainSource.split('async function verifyStorePublishDrafts(storeId:string,allowDisplayCache=false){')[1]?.split("ipcMain.handle('ebay:local-products:verify-publish-drafts'")[0] ?? ''
     expect(seg).toContain('readOk:read.pageOk')
     expect(seg).toContain('readComplete:read.pageOk&&read.complete')
+    expect(seg).toContain('readFresh:fresh')
   })
 })
 

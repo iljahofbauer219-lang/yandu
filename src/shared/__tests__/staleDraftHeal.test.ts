@@ -5,9 +5,12 @@ const TITLE = 'Heavy Duty Folding Spare Tire Carrier RV Trailer Mount 4 Square B
 const local = { id: 'lp-1', listingId: 'PALLET-wh-1', title: TITLE, publishRef: { kind: 'draft', id: 'draft-9' }, draftSavedAt: '2026-12-01' }
 const draft = { id: 'dr-1', listingId: 'PALLET-wh-1', returnedAt: null }
 const otherRow = { id: 'draft-other', title: 'Intercooler Hose-Hose and Clamp Kit BD DIESEL 1045215' }
-const base = { readOk: true, readComplete: true, draftRows: [otherRow], listings: [], localProducts: [local], drafts: [draft] }
+const base = { readOk: true, readComplete: true, readFresh: true, draftRows: [otherRow], listings: [], localProducts: [local], drafts: [draft] }
 
 describe('eBay 后台草稿删除后的阶段回退规划', () => {
+  it('显示缓存即使读取成功且完整也绝不 heal，只有本轮新鲜读取才有资格', () => {
+    expect(planStaleDraftHeal({ ...base, readFresh: false })).toEqual({ staleLocalIds: [], draftIdsToClear: [] })
+  })
   it('读取失败一律不动（fail-safe）', () => {
     expect(planStaleDraftHeal({ ...base, readOk: false })).toEqual({ staleLocalIds: [], draftIdsToClear: [] })
   })

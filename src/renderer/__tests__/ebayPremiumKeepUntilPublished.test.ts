@@ -61,6 +61,11 @@ describe('优品仓库 · 未真正进 eBay 后台的产品不得消失', () => 
     expect(result.scheduledCandidates).toEqual([{ ...localProducts[1], publishRef: ref }])
     expect(result.premiumStageDrafts.map(draft => draft.listing.listingId)).not.toContain('published')
   })
+  it('后台重新核实时继续显示上次成功候选，不再每分钟清空商品', () => {
+    const result = evaluate({ storeId: 'store', inputKey: 'current', status: 'refreshing', rows: [{ localProductId: 'published', ref }] })
+    expect(result.scheduledCandidates).toEqual([{ ...localProducts[1], publishRef: ref }])
+    expect(result.premiumStageDrafts.map(draft => draft.listing.listingId)).not.toContain('published')
+  })
   it('已上架（listing 态）与已打回本地：仍不在优品仓库', () => {
     const ids = stageIds(settledReady([]))
     expect(ids).not.toContain('listed')

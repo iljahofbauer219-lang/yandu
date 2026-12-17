@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbaySingleFlight, ebayDraftTitleMatches, listEbayDuplicateDrafts, normalizeEbayDraftTitle, withEbayDraftUrl, type EbayDraftRow } from '../ebayDraftDedup'
+import * as draftDedup from '../ebayDraftDedup'
+
+const helpers = draftDedup as any
 
 /**
  * eBay 草稿去重（2026-12-03）：同一本地产品在 eBay 草稿栏只允许一条草稿。
@@ -164,5 +167,35 @@ describe('eBay 草稿去重 · 同产品在飞门禁（single-flight）', () => 
     }
     await expect(flight.run('p1', failing)).rejects.toThrow('eBay 草稿栏读取失败')
     expect(await flight.run('p1', async () => 'ok')).toBe('ok')
+  })
+})
+
+describe('线上发布草稿核实 · 显示缓存与后台刷新', () => {
+  it('30 秒内返回同店铺显示缓存并明确标记非新鲜，到期后不再命中', () => {
+    expect(helpers.createEbayDraftReadCache, '先提供草稿读取缓存').toBeTypeOf('function')
+    let now = 100000
+    const cache = helpers.createEbayDraftReadCache(() => now)
+    const read = { rows: [{ draftId: 'draft-1' }], pageOk: true, complete: true }
+    expect(cache.set('store', read)).toEqual({ read, fresh: true })
+    now += 29999
+    expect(cache.get('store', 30000)).toEqual({ read, fresh: false })
+    expect(cache.get('other-store', 30000)).toBeUndefined()
+    now = 130000
+    expect(cache.get('store', 30000)).toBeUndefined()
+  })
+
+  it('同店铺同输入的后台刷新保留上次成功行，状态改为 refreshing', () => {
+    expect(helpers.beginEbayPublishDraftCheck, '先提供后台刷新状态迁移').toBeTypeOf('function')
+    const current = { storeId: 'store', inputKey: 'input', status: 'ready', rows: [{ localProductId: 'local' }], error: '' }
+    expect(helpers.beginEbayPublishDraftCheck(current, { storeId: 'store', inputKey: 'input' })).toEqual({ ...current, status: 'refreshing' })
+    expect(helpers.beginEbayPublishDraftCheck(current, { storeId: 'store', inputKey: 'changed' })).toEqual({ storeId: 'store', inputKey: 'changed', status: 'checking', rows: [], error: '' })
+  })
+
+  it('后台刷新失败保留上次成功行；首次核实失败仍返回 failed', () => {
+    expect(helpers.failEbayPublishDraftCheck, '先提供刷新失败状态迁移').toBeTypeOf('function')
+    const refreshing = { storeId: 'store', inputKey: 'input', status: 'refreshing', rows: [{ localProductId: 'local' }], error: '' }
+    expect(helpers.failEbayPublishDraftCheck(refreshing, { storeId: 'store', inputKey: 'input' }, '网络失败')).toEqual({ ...refreshing, status: 'ready', error: '网络失败' })
+    const checking = { ...refreshing, status: 'checking', rows: [] }
+    expect(helpers.failEbayPublishDraftCheck(checking, { storeId: 'store', inputKey: 'input' }, '网络失败')).toEqual({ ...checking, status: 'failed', error: '网络失败' })
   })
 })

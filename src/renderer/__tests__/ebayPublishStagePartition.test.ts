@@ -19,7 +19,7 @@ describe('线上发布环节互斥 · 候选与调度', () => {
     expect(premium).toBeTruthy()
     expect(app).toContain('const rows=await window.desktop.ebay.verifyPublishDrafts(storeId)')
     expect(app).toContain("setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'ready',rows,error:''})")
-    expect(app).toContain("setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'failed',rows:[]")
+    expect(app).toContain('setPublishDraftVerification(current=>failEbayPublishDraftCheck(current,{storeId,inputKey:publishDraftInputKey},error))')
     const localProducts = [
       { id: 'local', listingId: 'source', publishRef: { kind: 'draft', id: 'stale' }, draftSavedAt: '2026-12-01' },
       { id: 'published', listingId: 'published', publishRef: { kind: 'listing', id: '123456' } },

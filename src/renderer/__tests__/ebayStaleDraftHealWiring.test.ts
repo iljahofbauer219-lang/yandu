@@ -8,13 +8,20 @@ const appSource = readFileSync(path.join(ROOT, 'src/renderer/App.tsx'), 'utf8')
 
 describe('eBay 后台草稿删除→回优品＋送eBay 复位 接线守卫', () => {
   it('verify 读取成功回调按 pageOk 触发 heal 规划并 save-then-remove', () => {
-    const seg = mainSource.split('async function verifyStorePublishDrafts(storeId:string){')[1]?.split('ipcMain.handle(\'ebay:local-products:verify-publish-drafts\'')[0] ?? ''
+    const seg = mainSource.split('async function verifyStorePublishDrafts(storeId:string,allowDisplayCache=false){')[1]?.split('ipcMain.handle(\'ebay:local-products:verify-publish-drafts\'')[0] ?? ''
     expect(seg).toContain('planStaleDraftHeal({')
     expect(seg).toContain('readOk:read.pageOk')
     expect(seg).toContain('saveEbayOptimizationDraft(')
     expect(seg).toContain('publishRef:null')
     expect(seg).toContain('draftSavedAt:null')
     expect(seg).toContain('removeEbayLocalProduct(localId)')
+  })
+  it('显示缓存只供 renderer 核实使用，自动发布仍新鲜读取，缓存结果禁止 heal', () => {
+    expect(mainSource).toContain('async function verifyStorePublishDrafts(storeId:string,allowDisplayCache=false)')
+    expect(mainSource).toContain("ipcMain.handle('ebay:local-products:verify-publish-drafts', (_event, storeId:string) => verifyStorePublishDrafts(storeId,true))")
+    expect(mainSource).toContain('const verified=await verifyStorePublishDrafts(cfg.storeId)')
+    const seg = mainSource.split('async function verifyStorePublishDrafts(storeId:string,allowDisplayCache=false){')[1]?.split('ipcMain.handle(\'ebay:local-products:verify-publish-drafts\'')[0] ?? ''
+    expect(seg).toContain('readFresh:fresh')
   })
   it('verify 成功后刷新本地行与优品草稿，heal 结果即时可见', () => {
     const seg = appSource.split("setPublishDraftVerification({storeId,inputKey:publishDraftInputKey,status:'ready',rows,error:''})")[1]?.slice(0, 400) ?? ''
