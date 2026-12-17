@@ -19,6 +19,7 @@ import { EBAY_CLEAR_CHALLENGE_HASH, buildEbayBlockedNoticeScript, isEbayBlockedS
 import { challengeRegexSource, loginRegexSource } from '../../shared/browserChallenge'
 import { pollUntil } from '../../shared/pageReadyPoll'
 import { decideEbayReadOutcome, ebayReadFailureMessage } from '../../shared/ebayReadOutcome'
+import { isPlausibleEbayTitle, pickEbayOriginalTitle } from '../../shared/ebayOriginalTitle'
 import { buildSemanticDigest, mergeSemanticFallback, shouldAttemptSemanticFallback } from '../../shared/semanticFallback'
 import type { SemanticExtractionResult, SemanticField } from '../../shared/semanticFallback'
 import { EBAY_SITE_ROOT_DOMAINS, isEbayDotComHost } from '../../shared/ebaySites'
@@ -1960,7 +1961,8 @@ export class BrowserWorkspace {
       scope.querySelectorAll('dl').forEach(list=>{const terms=[...list.querySelectorAll(':scope>dt')];terms.forEach(term=>{let value=term.nextElementSibling;while(value&&value.tagName!=='DD')value=value.nextElementSibling;add(term.textContent,value?.textContent)})});
       const conditionNode=[...document.querySelectorAll('.ux-labels-values,[data-testid="ux-labels-values"]')].find(row=>/^condition$/i.test(clean(row.querySelector('.ux-labels-values__labels-content,[class*="labels-content"]')?.textContent).replace(/:$/,'')));
       const condition=clean(conditionNode?.querySelector('.ux-labels-values__values-content,[class*="values-content"]')?.textContent);
-      const title=clean(document.querySelector('h1,[data-testid="x-item-title"]')?.textContent||structuredProduct?.name);
+      const domTitle=clean(document.querySelector('h1,[data-testid="x-item-title"]')?.textContent||'');
+      const structuredName=clean(structuredProduct?.name||'');
       const subtitle=clean(document.querySelector('[data-testid*="subtitle"],.x-item-title__subTitle,[class*="subtitle"]')?.textContent);
       const offers=Array.isArray(structuredProduct?.offers)?structuredProduct.offers[0]:structuredProduct?.offers;
       const visiblePriceText=clean(document.querySelector('[data-testid*="price" i],.x-price-primary,.x-bin-price,[class*="price-primary" i]')?.textContent);
@@ -1980,9 +1982,9 @@ export class BrowserWorkspace {
       const text=clean(document.body?.innerText);
       const login=Boolean(document.querySelector('#userid,#pass,input[type="password"]'))||${loginRegexSource('EBAY_PATH')}.test(location.pathname);
       const verification=${challengeRegexSource('VERIFY')}.test(text+' '+location.href);
-      return {url:location.href,itemSpecifics:pairs.filter(item=>!/^condition$/i.test(item.name)),condition,imageUrls:images,videoUrl,title,subtitle,descriptionHtml,descriptionText,price,currency,shippingPolicy,returnPolicy,paymentPolicy,sellerNotes,login,verification,pageTitle:clean(document.title),pageHeadings:headings.map(node=>clean(node.textContent)).filter(Boolean).slice(0,12),pageText:text.slice(0,20000)};
+      return {url:location.href,itemSpecifics:pairs.filter(item=>!/^condition$/i.test(item.name)),condition,imageUrls:images,videoUrl,structuredName,domTitle,subtitle,descriptionHtml,descriptionText,price,currency,shippingPolicy,returnPolicy,paymentPolicy,sellerNotes,login,verification,pageTitle:clean(document.title),pageHeadings:headings.map(node=>clean(node.textContent)).filter(Boolean).slice(0,12),pageText:text.slice(0,20000)};
     })()`
-    let details:EbayProductDetails&{login?:boolean;verification?:boolean;pageTitle?:string;pageHeadings?:string[];pageText?:string}={url:targetUrl,itemSpecifics:[],condition:'',imageUrls:[]}
+    let details:EbayProductDetails&{login?:boolean;verification?:boolean;pageTitle?:string;pageHeadings?:string[];pageText?:string;structuredName?:string;domTitle?:string}={url:targetUrl,itemSpecifics:[],condition:'',imageUrls:[]}
     // 加载事件只做软等待：eBay 商品页长连接常见，did-finish-load 慢不代表读不到内容，成败由下面的内容轮询决定
     let loadEventSettled=false
     try {
@@ -1993,6 +1995,7 @@ export class BrowserWorkspace {
       let previousImageCount=-1,stableImageReads=0
       for(let attempt=0;attempt<12;attempt+=1) {
         details=await view.webContents.executeJavaScript(script) as typeof details
+        details.title=pickEbayOriginalTitle({structuredName:details.structuredName,domText:details.domTitle})
         const verdict=decideEbayReadOutcome(details,item=>Boolean(item.imageUrls.length||item.itemSpecifics.length||item.condition))
         if(verdict==='LOGIN')throw new Error('eBay登录会话已失效，请先返回店铺采集完成登录')
         if(verdict==='VERIFY')throw new Error('eBay要求安全验证，请先在店铺采集浏览器中完成人工验证')
@@ -2554,7 +2557,7 @@ export class BrowserWorkspace {
         row=await contents.executeJavaScript(`(()=>{const id=${JSON.stringify(itemId)};const a=[...document.querySelectorAll('a[href*="/itm/"]')].find(x=>(x.href||'').includes('/itm/'+id));if(!a)return null;const tr=a.closest('tr,[role=row],li,article')||a.parentElement;const clean=v=>(v||'').replace(/\\s+/g,' ').trim();const img=tr?tr.querySelector('img'):null;const cells=tr?[...tr.querySelectorAll('td')]:[];const priceText=clean((cells.find(c=>/\\$|RMB|￥/.test(c.textContent||''))||{}).textContent||'');const m=priceText.match(/\\$\\s*([0-9][0-9,.]*)/);const qtyCell=cells.find(c=>/^\\d+$/.test(clean(c.textContent)));return {title:clean(a.textContent),price:m?m[1].replace(/,/g,''):((priceText.match(/([0-9][0-9,.]*)/)||[])[1]||''),currency:m?'USD':(/RMB|￥/.test(priceText)?'CNY':'USD'),quantity:qtyCell?parseInt(clean(qtyCell.textContent),10):0,imageUrl:img?(img.src||''):'',viewUrl:'https://www.ebay.com/itm/'+id}})()`,true) as {title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null
         if(row)break
       }
-      if(row)return row
+      if(row&&isPlausibleEbayTitle(row.title))return row
       // 在售栏首页没有该 item（新刊登与长期在线物品排在末页）：直接读物品页
       await contents.loadURL(`https://www.ebay.com/itm/${itemId}`).catch(()=>undefined)
       for(let attempt=0;attempt<8;attempt+=1){
@@ -2567,7 +2570,8 @@ export class BrowserWorkspace {
             try{const parsed=JSON.parse(node.textContent||'');for(const item of (Array.isArray(parsed)?parsed:[parsed])){if(item&&item['@type']==='Product'){structured=item;break}}}catch{}
             if(structured)break;
           }
-          const title=clean(decode(clean((document.querySelector('h1,[data-testid="x-item-title"]')||{}).textContent||(structured&&structured.name)||'')));
+          const domTitle=clean(decode(clean((document.querySelector('h1,[data-testid="x-item-title"]')||{}).textContent||'')));
+          const structuredName=clean(decode(clean((structured&&structured.name)||'')));
           const body=clean((document.body&&document.body.innerText)||'');
           const usd=(body.match(/US\\s*\\$\\s*([0-9][0-9,.]*)/)||[])[1]||'';
           const offers=structured?(Array.isArray(structured.offers)?structured.offers[0]:structured.offers):null;
@@ -2575,10 +2579,11 @@ export class BrowserWorkspace {
           const ldCurrency=clean(offers&&offers.priceCurrency);
           const rawImage=structured?(Array.isArray(structured.image)?((structured.image[0]&&structured.image[0].url)||''):(typeof structured.image==='string'?structured.image:'')):'';
           const imageUrl=rawImage||clean((document.querySelector('meta[property="og:image"]')||{}).content||'');
-          return JSON.stringify({title:title,price:usd||ldPrice,currency:usd?'USD':(ldCurrency||'USD'),quantity:0,imageUrl:imageUrl,viewUrl:'https://www.ebay.com/itm/${itemId}'});
+          return JSON.stringify({structuredName:structuredName,domTitle:domTitle,price:usd||ldPrice,currency:usd?'USD':(ldCurrency||'USD'),quantity:0,imageUrl:imageUrl,viewUrl:'https://www.ebay.com/itm/${itemId}'});
         })()`,true).catch(()=>'') as string
-        let parsed:{title:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null=null
+        let parsed:{title:string;structuredName?:string;domTitle?:string;price:string;currency:string;quantity:number;imageUrl:string;viewUrl:string}|null=null
         try{parsed=JSON.parse(raw||'null')}catch{parsed=null}
+        if(parsed)parsed.title=pickEbayOriginalTitle({structuredName:parsed.structuredName,domText:parsed.domTitle})
         row=parsed
         if(row&&row.title)break
       }

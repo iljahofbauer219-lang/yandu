@@ -53,6 +53,7 @@ import { UPDATE_POLL_INTERVAL_MS, UPDATE_RETRY_DELAY_MS } from '../shared/appUpd
 import { imageHashService, confinedLocalMediaPath, imageContentTypeForPath } from './services/ImageHashService'
 import { mapWithConcurrency } from '../shared/mapWithConcurrency'
 import { isDefinitelyDeadImage } from '../shared/ebayDeadImage'
+import { isPlausibleEbayTitle } from '../shared/ebayOriginalTitle'
 import { parseEbayListingsReport } from './services/EbayReportService'
 import { ServerProcessManager } from './services/ServerProcessManager'
 import { MaxkbKnowledgeService } from './services/MaxkbKnowledgeService'
@@ -1070,6 +1071,7 @@ async function readEbayProductByUrl(storeId:string,rawUrl:string):Promise<EbayLo
   }
   const title=(details.title||'').trim()
   if(!title)throw new Error('未能从商品页识别到标题，请确认链接是有效的 eBay 商品页')
+  if(!isPlausibleEbayTitle(title))throw new Error('从 eBay 商品页读到的标题超出 80 字符上限，疑似混入译文或页面提示文字，已拒绝入库，请稍后重试')
   const marketplaceId=store.marketplaceId||'EBAY_US'
   const now=new Date().toISOString()
   const titleFallback=Boolean(details.semanticFallback?.fields.includes('title'))
@@ -4068,6 +4070,7 @@ async function landEbayPublishedListing(storeId:string, itemId:string, hints?:{q
   if(!store)return false
   const row=await workspace.readEbayActiveListingRow(`ebay:${storeId}`,itemId,hints)
   if(!row||!row.title)return false
+  if(!isPlausibleEbayTitle(row.title)){console.warn(`[ebay] 已拒绝落线上产品：物品 ${itemId} 读到的标题超出 eBay 80 字符上限，疑似混入译文或页面提示文字`);return false}
   const marketplaceId=store.marketplaceId||'EBAY_US'
   const expectedCurrency=ebayMarketplaceCurrency(marketplaceId)
   const rowCurrency=row.currency||expectedCurrency
