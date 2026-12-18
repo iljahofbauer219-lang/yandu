@@ -1,6 +1,17 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  BaseWindow: class {},
+  BrowserWindow: class {},
+  WebContentsView: class {},
+  WebContents: class {},
+  clipboard: { readText: () => '', writeText: () => undefined }
+}))
+
+import { BrowserWorkspace } from '../BrowserWorkspace'
+import type { EbayDraftRow } from '../../../shared/ebayDraftDedup'
 
 /**
  * eBay 草稿去重接线（2026-12-03）：根因＝保存成功后没回写真实 draftId，
@@ -82,5 +93,100 @@ describe('eBay 草稿去重 · 同产品在飞门禁', () => {
   it('调度器与手动两条链走同一个门禁入口', () => {
     expect(main).toContain('prepareLocalProductRevisionInternal')
     expect(main).toContain('prepareLocalProductRevisionOnce')
+  })
+})
+
+type DraftPageFixture = {
+  rows: EbayDraftRow[]
+  listReady: boolean
+  emptyState: boolean
+  hasNext: boolean
+  unknownPaging: boolean
+  stableCandidate: boolean
+}
+
+const draftRow = (draftId: string, title = `Draft ${draftId}`): EbayDraftRow => ({
+  draftId, title, quantity: 1, href: `https://www.ebay.com/lstng?draftId=${draftId}`, updatedText: '', order: 0
+})
+
+function draftPage(overrides: Partial<DraftPageFixture> = {}): DraftPageFixture {
+  return {
+    rows: [draftRow('123456')], listReady: true, emptyState: false,
+    hasNext: false, unknownPaging: false, stableCandidate: true, ...overrides
+  }
+}
+
+function makeDraftReadHost(pages: DraftPageFixture[]) {
+  const events: string[] = []
+  let readIndex = 0
+  const executeJavaScript = vi.fn(async (script: string) => {
+    if (String(script).includes('next.click()')) {
+      events.push('next')
+      return true
+    }
+    events.push('read')
+    const page = pages[Math.min(readIndex, pages.length - 1)]
+    readIndex += 1
+    return JSON.stringify({
+      ...page, login: false, verification: false, errorPage: false,
+      url: 'https://www.ebay.com/sh/lst/drafts'
+    })
+  })
+  const prototype = BrowserWorkspace.prototype as unknown as Record<string, unknown>
+  const host = {
+    runEbayBackgroundScrape: async (_accountId: string, task: () => Promise<unknown>) => task(),
+    ensureEbayBackgroundView: () => ({
+      webContents: {
+        loadURL: async () => undefined,
+        executeJavaScript,
+        getURL: () => 'https://www.ebay.com/sh/lst/drafts'
+      }
+    }),
+    ebayDraftRowsScript: prototype.ebayDraftRowsScript,
+    ebayDraftNextPageScript: prototype.ebayDraftNextPageScript,
+    sleep: async (ms: number) => { events.push(`sleep:${ms}`) }
+  }
+  return { host, events }
+}
+
+const readDraftRows = BrowserWorkspace.prototype.readEbayDraftRowsBackground as unknown as (
+  this: unknown, accountId: string
+) => Promise<{ rows: EbayDraftRow[]; pageOk: boolean; complete: boolean }>
+
+describe('eBay 草稿核实 · 首页稳定等待', () => {
+  it('完整加载的非空首页立即读取，300ms 后双样本一致即完成', async () => {
+    const { host, events } = makeDraftReadHost([draftPage(), draftPage()])
+    const result = await readDraftRows.call(host, 'ebay:s1')
+    expect(result.rows.map(row => row.draftId)).toEqual(['123456'])
+    expect(events).toEqual(['read', 'sleep:300', 'read'])
+  })
+
+  it('快速双样本不一致时舍弃快速结果，重新执行两轮 900ms 确认', async () => {
+    const changed = draftPage({ rows: [draftRow('123456', 'Changed draft title')] })
+    const { host, events } = makeDraftReadHost([draftPage(), changed, changed, changed])
+    const result = await readDraftRows.call(host, 'ebay:s1')
+    expect(result.rows.map(row => row.title)).toEqual(['Changed draft title'])
+    expect(events).toEqual(['read', 'sleep:300', 'read', 'sleep:900', 'read', 'sleep:900', 'read'])
+  })
+
+  it('明确空态不进入快速路径，仍保留两轮 900ms 确认', async () => {
+    const empty = draftPage({ rows: [], listReady: true, emptyState: true, stableCandidate: false })
+    const { host, events } = makeDraftReadHost([empty, empty])
+    const result = await readDraftRows.call(host, 'ebay:s1')
+    expect(result.rows).toEqual([])
+    expect(events).toEqual(['read', 'sleep:900', 'read', 'sleep:900', 'read'])
+  })
+
+  it('首页可快速确认，但下一页仍用两轮 900ms 且累积结果', async () => {
+    const first = draftPage({ hasNext: true })
+    const second = draftPage({ rows: [draftRow('654321')] })
+    const { host, events } = makeDraftReadHost([first, first, second, second])
+    const result = await readDraftRows.call(host, 'ebay:s1')
+    expect(result.rows.map(row => row.draftId)).toEqual(['123456', '654321'])
+    expect(result.complete).toBe(true)
+    expect(events).toEqual([
+      'read', 'sleep:300', 'read', 'next',
+      'sleep:900', 'read', 'sleep:900', 'read'
+    ])
   })
 })

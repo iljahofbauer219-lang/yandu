@@ -3769,7 +3769,8 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       // 读成空时自愈一律不动数据（见 planStaleDraftHeal），不会因此误删任何本地行
       const emptyState=!rows.length&&!loading&&(emptyText||emptyTable||(pageShell&&!pageControls.length));
       const listReady=rows.length>0||emptyState;
-      return JSON.stringify({rows,login,verification,errorPage,listReady,emptyState,hasNext,unknownPaging,url:location.href});
+      const stableCandidate=document.readyState==='complete'&&!loading&&rows.length>0;
+      return JSON.stringify({rows,login,verification,errorPage,listReady,emptyState,hasNext,unknownPaging,stableCandidate,url:location.href});
     })()`
   }
   /** 草稿栏翻页：只点分页区里认得出的「下一页」，认不出就不点（由调用方判为没读完） */
@@ -3792,21 +3793,35 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     return this.runEbayBackgroundScrape(accountId, async()=>{
       const contents=this.ensureEbayBackgroundView(accountId).webContents
       await contents.loadURL('https://www.ebay.com/sh/lst/drafts').catch(()=>undefined)
-      type DraftPage={rows?:EbayDraftRow[];login?:boolean;verification?:boolean;errorPage?:boolean;listReady?:boolean;emptyState?:boolean;hasNext?:boolean;unknownPaging?:boolean;url?:string}
+      type DraftPage={rows?:EbayDraftRow[];login?:boolean;verification?:boolean;errorPage?:boolean;listReady?:boolean;emptyState?:boolean;hasNext?:boolean;unknownPaging?:boolean;stableCandidate?:boolean;url?:string}
       const keyOf=(row:EbayDraftRow)=>row.draftId||`${row.title}|${row.quantity}`
-      const readPage=async():Promise<DraftPage>=>{
+      const signatureOf=(parsed:DraftPage)=>(parsed.rows||[]).map(row=>`${row.draftId}|${row.title}|${row.quantity}`).join('~')+(parsed.emptyState?'#empty':'')
+      const sample=async():Promise<DraftPage>=>{
+        const raw=await contents.executeJavaScript(this.ebayDraftRowsScript(),true).catch(()=>'') as string
+        try{return JSON.parse(raw||'{}')}catch{return {}}
+      }
+      const readPage=async(allowFast=false):Promise<DraftPage>=>{
+        if(allowFast){
+          const first=await sample()
+          if(first.login||first.verification||first.errorPage)return first
+          if(first.stableCandidate){
+            await this.sleep(300)
+            const second=await sample()
+            if(second.login||second.verification||second.errorPage)return second
+            if(second.stableCandidate&&signatureOf(first)===signatureOf(second))return second
+            // 快速样本变化后从零开始走原双样本，避免把变化前的读数计入稳定性。
+          }
+        }
         let parsed:DraftPage={}
         let signature=''
         let stable=0
         for(let attempt=0;attempt<10;attempt+=1){
           await this.sleep(900)
-          const raw=await contents.executeJavaScript(this.ebayDraftRowsScript(),true).catch(()=>'') as string
-          try{parsed=JSON.parse(raw||'{}')}catch{parsed={}}
+          parsed=await sample()
           if(parsed.login||parsed.verification||parsed.errorPage)break
-          const pageRows=parsed.rows||[]
           // 行或空态连续两次读数一致才认定渲染完成：骨架刚加载完的那一轮不算
-          if(pageRows.length||parsed.emptyState){
-            const next=pageRows.map(row=>`${row.draftId}|${row.title}|${row.quantity}`).join('~')+(parsed.emptyState?'#empty':'')
+          if((parsed.rows||[]).length||parsed.emptyState){
+            const next=signatureOf(parsed)
             stable=next===signature?stable+1:0
             signature=next
             if(stable>=1)break
@@ -3814,7 +3829,7 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
         }
         return parsed
       }
-      const first=await readPage()
+      const first=await readPage(true)
       if(first.login||first.verification||first.errorPage||!first.listReady){
         const reason=first.login?'eBay 店铺登录会话已失效':first.verification?'eBay 要求安全验证':first.errorPage?'eBay 草稿栏返回错误页':'eBay 草稿栏未加载出草稿列表'
         return {rows:[],pageOk:false,reason,url:first.url||contents.getURL(),complete:false}
