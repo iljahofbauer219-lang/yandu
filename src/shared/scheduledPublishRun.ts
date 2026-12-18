@@ -34,15 +34,21 @@ export async function runScheduledPublishChain(deps:ScheduledRunDeps,timeoutMs:n
   const delay=deps.delay??(ms=>new Promise<void>(resolve=>setTimeout(resolve,ms)))
   const chain=(async()=>{
     let lastError:unknown=null
+    let publishAttempted=false
+    let pub:Awaited<ReturnType<ScheduledRunDeps['publish']>>|null=null
     for(let attempt=0;attempt<2;attempt+=1){
       try{
-        const prep=await deps.prepare();guard()
-        if(prep.refDeleted){await deps.refreshLocal();guard();throw new Error('eBay 草稿已删除，已中止自动发布（不新建顶替）；完成态已清空')}
-        const gate=await deps.readDraftTitle();guard()
-        if(gate.title&&gate.title!==deps.title.trim())throw new Error(`草稿标题与本地不符（${gate.title.slice(0,30)}），已中止自动发布，请先修复草稿`)
-        if(!deps.skipFill){await deps.fillAuto();guard();await deps.fillFixed();guard()}
-        const pub=await deps.publish();guard()
-        if(pub.status!=='PUBLISHED')throw new Error(pub.message)
+        if(!pub){
+          const prep=await deps.prepare();guard()
+          if(prep.refDeleted){await deps.refreshLocal();guard();throw new Error('eBay 草稿已删除，已中止自动发布（不新建顶替）；完成态已清空')}
+          const gate=await deps.readDraftTitle();guard()
+          if(gate.title&&gate.title!==deps.title.trim())throw new Error(`草稿标题与本地不符（${gate.title.slice(0,30)}），已中止自动发布，请先修复草稿`)
+          if(!deps.skipFill){await deps.fillAuto();guard();await deps.fillFixed();guard()}
+          publishAttempted=true
+          const result=await deps.publish();guard()
+          if(result.status!=='PUBLISHED')throw new Error(result.message)
+          pub=result
+        }
         await deps.refreshLocal();guard()
         await deps.removeLocal();guard()
         await deps.refreshLocal();guard()
@@ -52,6 +58,8 @@ export async function runScheduledPublishChain(deps:ScheduledRunDeps,timeoutMs:n
       }catch(reason){
         if(expired)throw reason
         lastError=reason
+        // 最终提交已发出但结果不明时，自动重试可能把同一产品再刊登一次；保留页面交人工核对。
+        if(publishAttempted&&!pub)break
         if(attempt===0){await delay(1500);guard()}
       }
     }

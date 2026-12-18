@@ -116,13 +116,15 @@ describe('到点执行链 · 已存草稿轻量两步（跳重填）', () => {
     await assertion
     expect(publish).not.toHaveBeenCalled()
   })
-  it('skipFill=true 刊登失败仍重试且不走成功移除（守卫不回归）', async () => {
+  it('skipFill=true 刊登失败不重复提交且不走成功移除', async () => {
     const removeLocal=vi.fn(async()=>undefined)
     const fillAuto=vi.fn(async()=>undefined)
-    const promise=runScheduledPublishChain(okDeps({skipFill:true,fillAuto,publish:async()=>({status:'FAILED',message:'落地页非上架成功页'}),removeLocal}))
+    const publish=vi.fn(async()=>({status:'FAILED',message:'落地页非上架成功页'}))
+    const promise=runScheduledPublishChain(okDeps({skipFill:true,fillAuto,publish,removeLocal}))
     const assertion=expect(promise).rejects.toThrow('落地页非上架成功页')
     await vi.advanceTimersByTimeAsync(1500)
     await assertion
+    expect(publish).toHaveBeenCalledTimes(1)
     expect(removeLocal).not.toHaveBeenCalled()
     expect(fillAuto).not.toHaveBeenCalled()
   })
@@ -146,19 +148,23 @@ describe('到点执行链 · 既有语义不回归', () => {
     await expect(promise).resolves.toBeUndefined()
     expect(calls).toEqual(['prepare','gate','auto','fixed','publish','remove','listings','after'])
   })
-  it('首次失败 1.5s 后重试一次成功（重试延迟走注入 delay，可被假时钟推进）', async () => {
+  it('刊登前首次失败 1.5s 后重试一次成功（重试延迟走注入 delay，可被假时钟推进）', async () => {
     let attempt=0
-    const publish=vi.fn(async()=>{attempt+=1;if(attempt===1)throw new Error('网络抖动');return {status:'PUBLISHED',message:''}})
-    const promise=runScheduledPublishChain(okDeps({publish}))
+    const prepare=vi.fn(async()=>{attempt+=1;if(attempt===1)throw new Error('网络抖动');return {}})
+    const publish=vi.fn(async()=>({status:'PUBLISHED',message:''}))
+    const promise=runScheduledPublishChain(okDeps({prepare,publish}))
     await vi.advanceTimersByTimeAsync(1500)
     await expect(promise).resolves.toBeUndefined()
-    expect(publish).toHaveBeenCalledTimes(2)
+    expect(prepare).toHaveBeenCalledTimes(2)
+    expect(publish).toHaveBeenCalledTimes(1)
   })
-  it('两次都失败：抛出最后一次错误原文（调用方记失败态）', async () => {
-    const promise=runScheduledPublishChain(okDeps({publish:async()=>{throw new Error('eBay 拒绝刊登')}}))
-    const assertion=expect(promise).rejects.toThrow('eBay 拒绝刊登')
+  it('刊登前两次都失败：抛出最后一次错误原文（调用方记失败态）', async () => {
+    const prepare=vi.fn(async()=>{throw new Error('eBay 草稿读取失败')})
+    const promise=runScheduledPublishChain(okDeps({prepare}))
+    const assertion=expect(promise).rejects.toThrow('eBay 草稿读取失败')
     await vi.advanceTimersByTimeAsync(1500)
     await assertion
+    expect(prepare).toHaveBeenCalledTimes(2)
   })
   it('标题不符：中止且不点刊登', async () => {
     const publish=vi.fn(async()=>({status:'PUBLISHED',message:''}))
@@ -180,13 +186,23 @@ describe('到点执行链 · 既有语义不回归', () => {
     await assertion
     expect(order).toEqual(['refresh','refresh'])
   })
-  it('刊登返回非 PUBLISHED：按失败重试，不得走成功移除', async () => {
+  it('刊登返回非 PUBLISHED：不重复提交且不得走成功移除', async () => {
     const removeLocal=vi.fn(async()=>undefined)
-    const promise=runScheduledPublishChain(okDeps({publish:async()=>({status:'FAILED',message:'落地页非上架成功页'}),removeLocal}))
+    const publish=vi.fn(async()=>({status:'FAILED',message:'落地页非上架成功页'}))
+    const promise=runScheduledPublishChain(okDeps({publish,removeLocal}))
     const assertion=expect(promise).rejects.toThrow('落地页非上架成功页')
     await vi.advanceTimersByTimeAsync(1500)
     await assertion
+    expect(publish).toHaveBeenCalledTimes(1)
     expect(removeLocal).not.toHaveBeenCalled()
+  })
+  it('刊登调用抛出结果不明错误：不自动重试最终提交', async () => {
+    const publish=vi.fn(async()=>{throw new Error('刊登后成功页读取失败')})
+    const promise=runScheduledPublishChain(okDeps({publish}))
+    const assertion=expect(promise).rejects.toThrow('刊登后成功页读取失败')
+    await vi.advanceTimersByTimeAsync(1500)
+    await assertion
+    expect(publish).toHaveBeenCalledTimes(1)
   })
   it('收尾拿到真实上架号：afterPublished 收到 publish 返回的 itemId（草稿号落位会落空）', async () => {
     const seen:string[]=[]
@@ -197,5 +213,19 @@ describe('到点执行链 · 既有语义不回归', () => {
     await vi.advanceTimersByTimeAsync(0)
     await expect(promise).resolves.toBeUndefined()
     expect(seen).toEqual(['840187776520'])
+  })
+  it('刊登已成功但本地清理失败：只重试收尾，不重新开窗或提交刊登', async () => {
+    const prepare=vi.fn(async()=>({}))
+    const publish=vi.fn(async()=>({status:'PUBLISHED',message:'',itemId:'840187776520'}))
+    let removals=0
+    const promise=runScheduledPublishChain(okDeps({
+      prepare,publish,
+      removeLocal:async()=>{removals+=1;if(removals===1)throw new Error('本地清理失败')}
+    }))
+    await vi.advanceTimersByTimeAsync(1500)
+    await expect(promise).resolves.toBeUndefined()
+    expect(prepare).toHaveBeenCalledTimes(1)
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(removals).toBe(2)
   })
 })

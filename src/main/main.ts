@@ -3984,29 +3984,28 @@ function startEbayBackgroundScheduler(){
         if(!product)continue
         if(product.publishRef?.kind==='listing')continue
         if(!database.getEbayOptimizationDrafts(product.storeId).some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId))continue
-        // 已有 eBay 草稿的产品到点不再跳过：开草稿栏原链接续作并直接点「刊登」（草稿内容已是用户确认过的快照，重填只会打乱它）。
-        // 已在架的仍走下面的在架查重转出；草稿已被 eBay 删除时续作页读不出标题，执行链中止并留失败痕迹，绝不自动新建顶替。
-        await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
-        workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
-        const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title,`ebay:${cfg.storeId}`).catch(()=>null)
-        if(activeHit&&activeHit.itemId){
-          markEbayDraftPublished(cfg.storeId,product.listingId,activeHit.itemId)
-          database.setEbayLocalProductPublishRef(id,{kind:'listing',id:activeHit.itemId,at:new Date().toISOString()})
-          await landEbayPublishedListing(cfg.storeId,activeHit.itemId).catch(()=>undefined)
-          removeEbayLocalProduct(id)
-          const m2={...map};delete m2[id]
-          writeSchedulerMap(cfg.storeId,m2)
-          emitSchedulerProductsChanged(cfg.storeId)
-          console.log('[ebay-scheduler] 检测到已在架，转出本地环节：',product.title.slice(0,40),activeHit.itemId)
-          continue
-        }
+        // 锁必须先于所有 await 获取：在架查重超过 15s 时，下一趟 tick 不能再进入同一产品的第二条发布链。
         scheduledRunningMain.set(id,true)
-        const savedDraft=true
-        let preset:unknown=null
-        try{preset=cfg.fixedPreset?JSON.parse(cfg.fixedPreset):null}catch{preset=null}
-        console.log('[ebay-scheduler] 到点执行自动发布：',product.title.slice(0,40),savedDraft?'开既有草稿+最终刊登':'prepare+自动填写+固定填写+最终刊登')
         void (async()=>{
           try{
+            await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
+            workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
+            const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title,`ebay:${cfg.storeId}`).catch(()=>null)
+            if(activeHit&&activeHit.itemId){
+              markEbayDraftPublished(cfg.storeId,product.listingId,activeHit.itemId)
+              database.setEbayLocalProductPublishRef(id,{kind:'listing',id:activeHit.itemId,at:new Date().toISOString()})
+              await landEbayPublishedListing(cfg.storeId,activeHit.itemId).catch(()=>undefined)
+              removeEbayLocalProduct(id)
+              const m2={...map};delete m2[id]
+              writeSchedulerMap(cfg.storeId,m2)
+              emitSchedulerProductsChanged(cfg.storeId)
+              console.log('[ebay-scheduler] 检测到已在架，转出本地环节：',product.title.slice(0,40),activeHit.itemId)
+              return
+            }
+            const savedDraft=true
+            let preset:unknown=null
+            try{preset=cfg.fixedPreset?JSON.parse(cfg.fixedPreset):null}catch{preset=null}
+            console.log('[ebay-scheduler] 到点执行自动发布：',product.title.slice(0,40),savedDraft?'开既有草稿+最终刊登':'prepare+自动填写+固定填写+最终刊登')
             const verified=await verifyStorePublishDrafts(cfg.storeId)
             const ref=verified.find(row=>row.localProductId===id)?.ref
             if(!ref)throw new Error('eBay 后台没有该商品对应的草稿，本次未执行自动发布；本地内容已保留，请从优品仓库继续编辑并保存 eBay 草稿。')

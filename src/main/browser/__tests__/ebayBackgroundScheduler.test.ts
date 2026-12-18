@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { transpileModule, ScriptTarget, ModuleKind } from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_SCHEDULE_PLAN, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish } from '../../../shared/ebayScheduledPublish'
 
 /**
  * 自动发布改主进程后台调度：15s tick 读 DB 配置（渲染器 localStorage 双写迁移），
@@ -56,9 +58,10 @@ describe('配置落 DB＋双写迁移＋事件回刷', () => {
   it('IPC put/get＋preload 登记＋事件订阅', () => {
     expect(main).toContain("ipcMain.handle('ebay:scheduler:put-config'")
     expect(main).toContain("ipcMain.handle('ebay:scheduler:get-config'")
-    expect(preload).toContain("schedulerPutConfig:")
-    expect(preload).toContain("onSchedulerChanged:")
-    expect(preload).toContain("onSchedulerProductsChanged:")
+    expect(preload).toContain('schedulerPutConfig:')
+    expect(preload).toContain('schedulerGetConfig:')
+    expect(preload).toContain('onSchedulerChanged:')
+    expect(preload).toContain('onSchedulerProductsChanged:')
   })
   it('渲染器三写双写＋DB 空时迁移＋事件回刷 state/localStorage', () => {
     expect(app).toContain('void window.desktop.ebay.schedulerPutConfig(activeStore.id,next,schedulePlanRef.current,readEbayFixedPreset()).catch(()=>undefined)')
@@ -67,5 +70,56 @@ describe('配置落 DB＋双写迁移＋事件回刷', () => {
     expect(app).toContain('const dbCfg=await window.desktop.ebay.schedulerGetConfig(storeId);if(!dbCfg)await window.desktop.ebay.schedulerPutConfig(')
     expect(app).toContain('window.desktop.ebay.onSchedulerChanged(')
     expect(app).toContain('window.desktop.ebay.onSchedulerProductsChanged(')
+  })
+})
+
+describe('主进程后台调度 · 同产品 tick 重入', () => {
+  it('在架查重仍挂起时第二趟 tick 不得重入同一产品', async () => {
+    const start = main.indexOf('const scheduledRunningMain=')
+    const end = main.indexOf("ipcMain.handle('ebay:read-current-settings'", start)
+    const source = main.slice(start, end)
+    const js = transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.None } }).outputText
+    let tick:()=>void = () => undefined
+    let activeLookups = 0
+    const product = { id: 'product-1', storeId: 'store-1', listingId: 'local-listing-1', title: 'Running Boards', publishRef: undefined }
+    const database = {
+      allEbaySchedulerConfigs: () => [{
+        storeId: 'store-1',
+        publishMap: JSON.stringify({ 'product-1': { mode: 'once', at: '2020-01-01T00:00:00.000Z', enabled: true } }),
+        plan: JSON.stringify(DEFAULT_SCHEDULE_PLAN),
+        fixedPreset: 'null'
+      }],
+      getEbayLocalProducts: () => [product],
+      getEbayOptimizationDrafts: () => [{ returnedAt: '', listing: { listingId: 'local-listing-1' } }]
+    }
+    const workspace = {
+      ensureEbayScopeViewBounds: () => undefined,
+      findEbayActiveListingIdByTitle: () => {
+        activeLookups += 1
+        return new Promise<null>(() => undefined)
+      }
+    }
+    const setIntervalStub = (callback: () => void) => {
+      tick = callback
+      return { unref: () => undefined }
+    }
+    const boot = new Function(
+      'setInterval', 'database', 'workspace', 'dueScheduledPublish',
+      'normalizeScheduledPublish', 'normalizeSchedulePlan', 'DEFAULT_SCHEDULE_PLAN',
+      'openEbaySellerHub', 'shellWebContents', 'markScheduleFailure',
+      `${js}\nstartEbayBackgroundScheduler()`
+    )
+    boot(
+      setIntervalStub, database, workspace, dueScheduledPublish,
+      normalizeScheduledPublish, normalizeSchedulePlan, DEFAULT_SCHEDULE_PLAN,
+      async () => undefined, undefined, markScheduleFailure
+    )
+
+    tick()
+    for(let index=0;index<5;index+=1)await Promise.resolve()
+    expect(activeLookups).toBe(1)
+    tick()
+    for(let index=0;index<5;index+=1)await Promise.resolve()
+    expect(activeLookups).toBe(1)
   })
 })
