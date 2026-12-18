@@ -66,6 +66,7 @@
 .ai-collect-card-logo svg { height: 20px; width: auto; max-width: 32px; }
 .ai-collect-site-logo { margin-left: auto; width: 72px; height: 40px; flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; background: var(--bg-soft, #f1f2f4); }
 .ai-collect-site-logo img { max-width: 70%; max-height: 70%; object-fit: contain; mix-blend-mode: multiply; }
+.ai-collect-site-logo-fallback { font-size: 12px; font-weight: 600; letter-spacing: .5px; color: var(--text-muted); }
 .ai-collect-card-count { flex-shrink: 0; padding: 2px 8px; border-radius: 8px; background: var(--ac-accent-soft, rgba(255, 106, 0, .10)); color: var(--ac-accent, #ff6a00); font-size: 11px; }
 .ai-collect-region-empty { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); }
 
