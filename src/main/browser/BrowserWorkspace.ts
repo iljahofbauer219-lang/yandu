@@ -19,7 +19,8 @@ import { EBAY_CLEAR_CHALLENGE_HASH, buildEbayBlockedNoticeScript, isEbayBlockedS
 import { challengeRegexSource, loginRegexSource } from '../../shared/browserChallenge'
 import { pollUntil } from '../../shared/pageReadyPoll'
 import { decideEbayReadOutcome, ebayReadFailureMessage } from '../../shared/ebayReadOutcome'
-import { isPlausibleEbayTitle, pickEbayOriginalTitle } from '../../shared/ebayOriginalTitle'
+import { isPlausibleEbayTitle, pickEbayGridOriginalTitle, pickEbayOriginalTitle } from '../../shared/ebayOriginalTitle'
+import type { EbayGridTitleCandidates } from '../../shared/ebayOriginalTitle'
 import { buildSemanticDigest, mergeSemanticFallback, shouldAttemptSemanticFallback } from '../../shared/semanticFallback'
 import type { SemanticExtractionResult, SemanticField } from '../../shared/semanticFallback'
 import { EBAY_SITE_ROOT_DOMAINS, isEbayDotComHost } from '../../shared/ebaySites'
@@ -4456,6 +4457,8 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
               if(/too many requests|access denied|temporarily blocked|unusual traffic|访问频繁|请求过多|稍后再试/i.test(bodyText))return {issue:'eBay检测到访问频繁，任务已自动暂停，请稍后继续',products:[]};
               if(document.querySelector('#userid,#pass,input[type="password"]')||${loginRegexSource('EBAY_PATH')}.test(pageUrl))return {issue:'eBay登录会话已失效，请重新登录后重试',products:[]};
               const clean=value=>(value||'').replace(/\\s+/g,' ').trim();
+              const a11yFreeText=node=>{if(!node)return '';const clone=node.cloneNode(true);clone.querySelectorAll('.clipped,[class*="clipped"],[class*="a11y"],[class*="visually-hidden"],[class*="sr-only"]').forEach(element=>element.remove());return clean(clone.textContent)};
+              const usable=value=>value&&value.length>3&&!/^(shop now|view item|sponsored)$/i.test(value)?value:'';
               const normalize=raw=>{try{const value=new URL(raw,location.href);const match=value.pathname.match(/\\/itm\\/(?:[^/]+\\/)?(\\d+)/);return match?{url:value.origin+'/itm/'+match[1],listingId:match[1]}:null}catch{return null}};
               const grouped=new Map();
               for(const anchor of document.querySelectorAll('a[href*="/itm/"]')) {
@@ -4463,26 +4466,27 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
                 const card=anchor.closest('article.str-item-card,li.s-item,article,li,[data-testid*="item"],div[class*="item-card"],div[class*="listing"]')||anchor.parentElement;
                 if(!card)continue;
                 const image=anchor.querySelector('img')||card.querySelector('img');
-                const titleCandidates=[clean(anchor.textContent),clean(anchor.getAttribute('title')),clean(image?.getAttribute('alt')),clean(card.querySelector('h1,h2,h3,[class*="title"]')?.textContent)].filter(value=>value&&value.length>3&&!/^(shop now|view item|sponsored)$/i.test(value));
-                const title=titleCandidates.sort((a,b)=>b.length-a.length)[0]||'';
+                const titleCandidates={cardTitleText:usable(a11yFreeText(card.querySelector('h1,h2,h3,[class*="title"]'))),imageAlt:usable(clean(image?.getAttribute('alt'))),anchorText:usable(a11yFreeText(anchor)),anchorTitleAttribute:usable(clean(anchor.getAttribute('title')))};
                 const imageUrl=[image?.currentSrc,image?.getAttribute?.('src'),image?.getAttribute?.('data-src')].find(value=>/^https?:\\/\\//i.test(value||'')&&!/(placeholder|loading|blank|transparent)/i.test(value||''))||'';
                 const text=clean(card.textContent);const priceText=text.match(/(?:US\\s*)?\\$\\s*[\\d,.]+|(?:RMB|USD|CNY|GBP|EUR)\\s*[\\d,.]+|[\\d,.]+\\s*(?:RMB|USD|CNY|GBP|EUR)/i)?.[0]||'';
                 const currency=/GBP|£/i.test(priceText)?'GBP':/EUR|€/i.test(priceText)?'EUR':/RMB/i.test(priceText)?'RMB':/CNY|¥|￥/i.test(priceText)?'CNY':'USD';
                 const price=priceText.replace(/[^0-9.,-]/g,'').replace(/,/g,'');
                 const previous=grouped.get(normalized.listingId);
-                const candidate={...normalized,title,imageUrl,price,currency};
-                const score=item=>item.title.length+(item.imageUrl?30:0)+(item.price?15:0);
+                const candidate={...normalized,titleCandidates,imageUrl,price,currency};
+                const score=item=>Math.max(item.titleCandidates.cardTitleText.length,item.titleCandidates.imageAlt.length,item.titleCandidates.anchorText.length,item.titleCandidates.anchorTitleAttribute.length)+(item.imageUrl?30:0)+(item.price?15:0);
                 if(!previous||score(candidate)>score(previous))grouped.set(normalized.listingId,candidate);
               }
               return {issue:'',products:[...grouped.values()]};
-            })()`,true) as {issue:string;products:Array<{url:string;listingId:string;title:string;imageUrl:string;price:string;currency:string}>}
+            })()`,true) as {issue:string;products:Array<{url:string;listingId:string;titleCandidates:EbayGridTitleCandidates;imageUrl:string;price:string;currency:string}>}
             if(snapshot.issue)throw new Error(snapshot.issue)
             let added=0
             for(const product of snapshot.products) {
-              if(!product.title)continue
+              const {titleCandidates,...rest}=product
+              const title=pickEbayGridOriginalTitle(titleCandidates)
+              if(!title)continue
               categoryListingIds.add(product.listingId)
               if(products.has(product.listingId))continue
-              products.set(product.listingId,{...product,originalTitle:product.title,translatedTitle:'',originalTitleVerified:true,titleSource:'EBAY_STORE_LINK',categoryId:category.categoryId,categoryName:category.name})
+              products.set(product.listingId,{...rest,title,originalTitle:title,translatedTitle:'',originalTitleVerified:true,titleSource:'EBAY_STORE_LINK',categoryId:category.categoryId,categoryName:category.name})
               added+=1
             }
             categoryFound=categoryListingIds.size

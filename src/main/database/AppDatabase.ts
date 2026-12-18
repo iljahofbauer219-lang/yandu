@@ -12,6 +12,7 @@ import { mergeCandidateFacts } from '../../shared/candidateFactsMerge'
 import { badgeFallbackScore } from '../../shared/badgeScore'
 import { EBAY_COMPLIANCE_KNOWLEDGE_VERSION } from '../../shared/ebayComplianceKnowledge'
 import { normalizeEnglishDescription } from '../../shared/ebaySpecificsEnglish'
+import { isPlausibleEbayTitle } from '../../shared/ebayOriginalTitle'
 import { buildOverviewParagraph, reorderDescriptionSections, reorderDescriptionText } from '../../shared/ebayDescriptionSections'
 
 function isUsableCandidateImage(value: string) {
@@ -2402,10 +2403,12 @@ export class AppDatabase {
     const markEnded=this.database.prepare(`UPDATE ebay_listings SET status='ENDED',payload=?,updated_at=? WHERE id=?`)
     let imported=0,updated=0,unchanged=0,ended=0,reactivated=0,moved=0,suspectedEnded=0
     const changes:EbayProductSyncChange[]=[]
+    const syncErrors=[...errors]
     this.database.exec('BEGIN IMMEDIATE')
     try {
       for(const product of products) {
         const sourceTitle=(product.originalTitle||product.title).trim()
+        if(!isPlausibleEbayTitle(sourceTitle)){syncErrors.push(`标题不可信已跳过入库：商品 ${product.listingId} 的标题为空或超出 80 字符上限，疑似混入页面提示文字，请重新同步该目录`);continue}
         const matched=this.matchEbayCategory(categories,product.categoryId,product.categoryName,sourceTitle)
         const categoryId=matched?.category_id||product.categoryId||''
         const categoryName=matched?.name||product.categoryName||''
@@ -2478,11 +2481,11 @@ export class AppDatabase {
       }
       this.reconcileEbayListingCategories(storeId)
       const total=Number((this.database.prepare(`SELECT COUNT(*) total FROM ebay_listings WHERE store_id=? AND status='ACTIVE'`).get(storeId) as {total:number}).total)
-      const status:EbayProductSyncRun['status']=errors.length?'PARTIAL':'SUCCESS'
-      this.database.prepare(`INSERT INTO ebay_product_sync_runs (id,store_id,mode,category_count,scanned_category_count,imported_count,updated_count,unchanged_count,ended_count,suspected_ended_count,moved_count,reactivated_count,protected_count,failed_count,total_count,status,errors,changes,synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(runId,storeId,'INCREMENTAL',scans.length,scans.filter(item=>item.complete).length,imported,updated,unchanged,ended,suspectedEnded,moved,reactivated,protectedOptimizations.size,errors.length,total,status,JSON.stringify(errors),JSON.stringify(changes),now)
-      this.database.prepare(`UPDATE ebay_stores SET last_sync_at=?,sync_error=?,updated_at=? WHERE id=?`).run(now,errors.length?errors.join('；'):null,now,storeId)
+      const status:EbayProductSyncRun['status']=syncErrors.length?'PARTIAL':'SUCCESS'
+      this.database.prepare(`INSERT INTO ebay_product_sync_runs (id,store_id,mode,category_count,scanned_category_count,imported_count,updated_count,unchanged_count,ended_count,suspected_ended_count,moved_count,reactivated_count,protected_count,failed_count,total_count,status,errors,changes,synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(runId,storeId,'INCREMENTAL',scans.length,scans.filter(item=>item.complete).length,imported,updated,unchanged,ended,suspectedEnded,moved,reactivated,protectedOptimizations.size,syncErrors.length,total,status,JSON.stringify(syncErrors),JSON.stringify(changes),now)
+      this.database.prepare(`UPDATE ebay_stores SET last_sync_at=?,sync_error=?,updated_at=? WHERE id=?`).run(now,syncErrors.length?syncErrors.join('；'):null,now,storeId)
       this.database.exec('COMMIT')
-      return {runId,storeId,mode:'INCREMENTAL' as const,categoryCount:scans.length,scannedCategoryCount:scans.filter(item=>item.complete).length,imported,updated,unchanged,ended,suspectedEnded,moved,reactivated,protectedOptimizations:protectedOptimizations.size,failed:errors.length,total,syncedAt:now,errors,changes}
+      return {runId,storeId,mode:'INCREMENTAL' as const,categoryCount:scans.length,scannedCategoryCount:scans.filter(item=>item.complete).length,imported,updated,unchanged,ended,suspectedEnded,moved,reactivated,protectedOptimizations:protectedOptimizations.size,failed:syncErrors.length,total,syncedAt:now,errors:syncErrors,changes}
     } catch(error) {
       this.database.exec('ROLLBACK')
       throw error

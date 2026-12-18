@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EBAY_TITLE_MAX_LENGTH, isPlausibleEbayTitle, pickEbayOriginalTitle } from '../ebayOriginalTitle'
+import { EBAY_TITLE_MAX_LENGTH, isPlausibleEbayTitle, pickEbayGridOriginalTitle, pickEbayOriginalTitle } from '../ebayOriginalTitle'
 
 /**
  * 用户口径（2026-12-17）：「线上产品」显示的标题必须与 eBay 实际刊登的标题一致。
@@ -67,5 +67,35 @@ describe('isPlausibleEbayTitle', () => {
     expect(isPlausibleEbayTitle(CONTAMINATED)).toBe(false)
     expect(isPlausibleEbayTitle('x'.repeat(81))).toBe(false)
     expect(isPlausibleEbayTitle('   ')).toBe(false)
+  })
+})
+
+/**
+ * 网格卡（店铺目录页 / 搜索页）实证（2026-12-18 活体 CDP，zh 会话）：卡片标题节点结构为
+ * <span class="su-styled-text primary default">原文</span><span class="clipped">在新窗口或标签中打开</span>，
+ * 中文只来自无障碍后缀；img alt 与首个 su-styled-text 都是英文原文，anchor 文本与 title 属性为空。
+ */
+describe('pickEbayGridOriginalTitle', () => {
+  const GRID_ORIGINAL = 'Left Driver Side Power Running Board Motor for Chevy Silverado 1500 GMC Cadillac'
+  const GRID_SUFFIXED = `${GRID_ORIGINAL}在新窗口或标签中打开`
+
+  it('剥掉无障碍后缀的卡片标题优先，其次图片 alt', () => {
+    expect(pickEbayGridOriginalTitle({ cardTitleText: GRID_ORIGINAL, imageAlt: GRID_ORIGINAL, anchorText: '', anchorTitleAttribute: '' })).toBe(GRID_ORIGINAL)
+    expect(pickEbayGridOriginalTitle({ cardTitleText: '', imageAlt: GRID_ORIGINAL })).toBe(GRID_ORIGINAL)
+  })
+
+  it('未剥后缀的污染候选（实测 90 字符）超上限即弃用，回落下一个可信候选', () => {
+    expect(GRID_SUFFIXED.length).toBeGreaterThan(EBAY_TITLE_MAX_LENGTH)
+    expect(pickEbayGridOriginalTitle({ cardTitleText: GRID_SUFFIXED, imageAlt: GRID_ORIGINAL })).toBe(GRID_ORIGINAL)
+  })
+
+  it('候选全为空或全超上限时返回空串，绝不产出不可信标题', () => {
+    expect(pickEbayGridOriginalTitle({ cardTitleText: GRID_SUFFIXED, imageAlt: '', anchorText: '   ', anchorTitleAttribute: null })).toBe('')
+    expect(pickEbayGridOriginalTitle({})).toBe('')
+  })
+
+  it('归一空白，并按 anchor 文本、title 属性依次回落', () => {
+    expect(pickEbayGridOriginalTitle({ cardTitleText: null, imageAlt: null, anchorText: '  Running   Boards \n Side Step ' })).toBe('Running Boards Side Step')
+    expect(pickEbayGridOriginalTitle({ anchorTitleAttribute: 'Fixed Running Boards' })).toBe('Fixed Running Boards')
   })
 })

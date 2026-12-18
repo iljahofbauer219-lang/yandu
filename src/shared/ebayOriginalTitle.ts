@@ -50,3 +50,23 @@ export function isPlausibleEbayTitle(title: string): boolean {
   const value = clean(title)
   return value.length > 0 && value.length <= EBAY_TITLE_MAX_LENGTH
 }
+
+/**
+ * 网格卡（店铺目录页 / 搜索页）标题候选。页面脚本须先剥掉标题节点里的无障碍后缀
+ * （实证：<span class="su-styled-text primary default">原文</span><span class="clipped">在新窗口或标签中打开</span>），
+ * 这里只按优先级取第一个可信候选：卡片标题 → 图片 alt → anchor 文本 → title 属性。
+ */
+export interface EbayGridTitleCandidates {
+  cardTitleText?: string | null
+  imageAlt?: string | null
+  anchorText?: string | null
+  anchorTitleAttribute?: string | null
+}
+
+export function pickEbayGridOriginalTitle(candidates: EbayGridTitleCandidates): string {
+  for (const candidate of [candidates.cardTitleText, candidates.imageAlt, candidates.anchorText, candidates.anchorTitleAttribute]) {
+    const title = clean(candidate)
+    if (isPlausibleEbayTitle(title)) return title
+  }
+  return ''
+}
