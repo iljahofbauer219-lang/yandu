@@ -1,11 +1,13 @@
 // 抓取货盘平台官网 logo 落到 src/renderer/assets/logos/sites/，并生成 siteLogos.generated.ts。
 // 用法：node tools/fetch-site-logos.mjs [--only=host1,host2]
-// 优先级：页面 <link rel="apple-touch-icon"|"icon"> → /favicon.ico → icon.horse；全部转成 png（仅 *.png 有类型声明）。
+// 优先级：页面 <link rel="apple-touch-icon"|"icon"> → /favicon.ico → favicon.im → icon.horse；全部转成 png（仅 *.png 有类型声明）。
+// 兜底服务给不出真 favicon 时会生成字母占位图（纯灰、底 #e2e2e2 + 字 #787878），这类图一律拒收。
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
+import { inflateSync } from 'node:zlib'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const outDir = join(root, 'src/renderer/assets/logos/sites')
@@ -22,6 +24,10 @@ const HEADER_LOGO_SOURCES = {
   'www.carparts.com': ['https://favicon.im/www.carparts.com?s=512'],
   'www.ichunt.com': ['https://static.ichunt.com/dist/res/home/images/LOGO20251223.png'],
   'www.boqii.com': ['https://a.boqiicdn.com/Images/sitenew/logo3.png'],
+  'global.saleyee.com': ['https://global.saleyee.com/Content/images/logo.png'],
+  'www.haibeigoods.com': ['https://img.chwang.com/catalog/web/hbfx-logo.png'],
+  'codpartner.com': ['https://codpartner.com/assets/images/logo-dark.png'],
+  'saazautospareparts.ae': ['https://saazautospareparts.ae/wp-content/uploads/2025/08/web-logo.png'],
 }
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
@@ -36,11 +42,13 @@ async function loadHomeUrls() {
   }
 }
 
-async function fetchWithTimeout(url, timeout = 15000) {
+async function fetchWithTimeout(url, timeout = 15000, referer) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
-    return await fetch(url, { headers: { 'user-agent': UA, accept: '*/*' }, redirect: 'follow', signal: controller.signal })
+    const headers = { 'user-agent': UA, accept: '*/*' }
+    if (referer) headers.referer = referer
+    return await fetch(url, { headers, redirect: 'follow', signal: controller.signal })
   } finally {
     clearTimeout(timer)
   }
@@ -101,15 +109,77 @@ function pngSize(file) {
 
 const UPGRADE_PATHS = ['/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/android-chrome-192x192.png', '/favicon-192x192.png', '/favicon-96x96.png', '/icon-192x192.png', '/favicon-64x64.png']
 
-async function download(url, file) {
+function decodePng(buffer) {
+  let offset = 8
+  let width = 0, height = 0, depth = 0, type = 0, interlace = 0
+  const idat = []
+  while (offset < buffer.length) {
+    const length = buffer.readUInt32BE(offset)
+    const name = buffer.toString('ascii', offset + 4, offset + 8)
+    const data = buffer.subarray(offset + 8, offset + 8 + length)
+    if (name === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); depth = data[8]; type = data[9]; interlace = data[12] }
+    else if (name === 'IDAT') idat.push(data)
+    else if (name === 'IEND') break
+    offset += 12 + length
+  }
+  if (depth !== 8 || interlace !== 0 || (type !== 2 && type !== 6)) return null
+  const bpp = type === 6 ? 4 : 3
+  const raw = inflateSync(Buffer.concat(idat))
+  const stride = width * bpp
+  const pixels = Buffer.alloc(height * stride)
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]
+    const source = y * (stride + 1) + 1
+    const target = y * stride
+    for (let x = 0; x < stride; x++) {
+      const left = x >= bpp ? pixels[target + x - bpp] : 0
+      const up = y > 0 ? pixels[target - stride + x] : 0
+      const upLeft = x >= bpp && y > 0 ? pixels[target - stride + x - bpp] : 0
+      let value = raw[source + x]
+      if (filter === 1) value += left
+      else if (filter === 2) value += up
+      else if (filter === 3) value += (left + up) >> 1
+      else if (filter === 4) {
+        const estimate = left + up - upLeft
+        const dl = Math.abs(estimate - left), du = Math.abs(estimate - up), dul = Math.abs(estimate - upLeft)
+        value += dl <= du && dl <= dul ? left : du <= dul ? up : upLeft
+      }
+      pixels[target + x] = value & 255
+    }
+  }
+  return { width, height, bpp, pixels }
+}
+
+// icon.horse 等兜底服务在拿不到真 favicon 时会生成字母占位图：整图不透明、纯灰，底色 #e2e2e2 + 字色 #787878
+function isLetterPlaceholder(file) {
   try {
-    const res = await fetchWithTimeout(url, 12000)
+    const image = decodePng(readFileSync(file))
+    if (!image) return false
+    const { width, height, bpp, pixels } = image
+    let opaque = 0, background = 0, glyph = 0
+    for (let i = 0; i < pixels.length; i += bpp) {
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+      if (bpp === 4 && pixels[i + 3] < 128) return false
+      if (Math.abs(r - g) > 10 || Math.abs(g - b) > 10) return false
+      opaque++
+      if (r === 226) background++
+      else if (r === 120) glyph++
+    }
+    return opaque === width * height && background / opaque >= 0.8 && glyph / opaque >= 0.02
+  } catch {
+    return false
+  }
+}
+
+async function download(url, file, referer) {
+  try {
+    const res = await fetchWithTimeout(url, 12000, referer)
     if (!res.ok) return null
     const buffer = Buffer.from(await res.arrayBuffer())
     const kind = sniff(buffer)
     if (!kind || !toPng(buffer, kind, file)) return null
     const { w, h } = pngSize(file)
-    if (w < 16 || h < 16) { rmSync(file, { force: true }); return null }
+    if (w < 16 || h < 16 || isLetterPlaceholder(file)) { rmSync(file, { force: true }); return null }
     return { w, h }
   } catch {
     return null
@@ -128,11 +198,12 @@ async function grab(host, homeUrl) {
     candidates.push(...iconCandidates(html, base))
   } catch { /* 首页不可达时直接走兜底 */ }
   candidates.push(new URL('/favicon.ico', base).toString())
+  candidates.push(`https://favicon.im/${host}?s=256`, `https://favicon.im/${host.replace(/^www\./, '')}?s=256`)
   candidates.push(`https://icon.horse/icon/${host}`, `https://icon.horse/icon/${host.replace(/^www\./, '')}`)
 
   let best = null
   for (const url of candidates) {
-    const size = await download(url, scratch)
+    const size = await download(url, scratch, base)
     if (!size) continue
     if (!best || size.w * size.h > best.w * best.h) {
       writeFileSync(target, readFileSync(scratch))
@@ -143,7 +214,7 @@ async function grab(host, homeUrl) {
   if (best && best.w < 48) {
     for (const path of UPGRADE_PATHS) {
       const url = new URL(path, base).toString()
-      const size = await download(url, scratch)
+      const size = await download(url, scratch, base)
       if (size && size.w * size.h > best.w * best.h) {
         writeFileSync(target, readFileSync(scratch))
         best = { host, file: target, source: url, ...size }
