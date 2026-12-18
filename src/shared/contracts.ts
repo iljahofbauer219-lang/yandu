@@ -1159,6 +1159,8 @@ export interface BrowserState {
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
+  /** 原生视图当前是否已附着到窗口：未附着时槽位没有任何东西盖住，渲染层据此决定是否显示等待提示 */
+  viewAttached?: boolean
 }
 
 export interface BrowserTab {

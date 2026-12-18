@@ -200,6 +200,8 @@ export class BrowserWorkspace {
   private activationVersion = 0
   // 大健云仓会话是否在线：未在线时 openTab 的深链一律改落首页，避免站点弹「Page expired」原生框
   private gigaLoginOk = false
+  // 是否真的跑过大健云仓登录检查：没查过就不能当成「已失效」，否则会话在线时深链也被静默改落首页
+  private gigaLoginChecked = false
   private bounds: BrowserBounds = { x: 264, y: 112, width: 900, height: 640 }
   private marketplaceTitle = 'Ozon 市场'
   private marketplaceDomains = ['ozon.ru']
@@ -1236,9 +1238,14 @@ export class BrowserWorkspace {
     let view = this.supplyViews.get(platformCode)
     if (!view || view.webContents.isDestroyed()) {
       view = this.createView('1688', false)
+      // 先挂载视图再发网络加载：整段首屏加载期间槽位不再露占位层（与 openCredentialLogin 既有范式一致）
+      this.attachView(view)
+      this.emitTabs()
       await this.configureNetworkAndLoad('1688', view)
     } else {
       this.views.set('1688', view)
+      this.attachView(view)
+      this.emitTabs()
       const currentUrl=view.webContents.getURL()
       let isPlatformPage=false
       try { const hostname=new URL(currentUrl).hostname;isPlatformPage=profile.domains.some(domain=>hostname===domain||hostname.endsWith(`.${domain}`)) } catch { isPlatformPage=false }
@@ -1269,6 +1276,9 @@ export class BrowserWorkspace {
     if (!view || view.webContents.isDestroyed()) {
       this.supplyPlatformCode = platformCode
       view = this.createView('1688', false)
+      // 先挂载视图再发网络加载：整段首屏加载期间槽位不再露占位层
+      this.attachView(view)
+      this.emitTabs()
       await this.configureNetworkAndLoad('1688', view)
     }
     this.supplyPlatformCode = platformCode
@@ -1278,9 +1288,9 @@ export class BrowserWorkspace {
     this.active = '1688'
     this.activeTabId = 'home-1688'
     this.views.set('1688', view)
-    await view.webContents.loadURL(parsed.toString())
     this.attachView(view)
     this.emitTabs()
+    await view.webContents.loadURL(parsed.toString())
     return parsed.toString()
   }
 
@@ -4513,7 +4523,7 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     // 并发去重仅在同一激活版本内有效：hide()/重激活会 bump 版本，旧 run 注定返回 null，不可复用
     if (this.gigaLoginInFlight && this.gigaLoginInFlight.version === activationVersion) return this.gigaLoginInFlight.promise
     const run = this.runEnsureGigaCloudLogin(username,password,allowAutoLogin,activationVersion).then(result => {
-      if (result) this.gigaLoginOk = result.loginStatus === 'ONLINE'
+      if (result) { this.gigaLoginOk = result.loginStatus === 'ONLINE'; this.gigaLoginChecked = true }
       return result
     }).finally(() => {
       if (this.gigaLoginInFlight?.version === activationVersion) this.gigaLoginInFlight = null
@@ -4825,8 +4835,9 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       const parsed = new URL(targetUrl)
       const gigaHost = parsed.hostname === 'gigab2b.com' || parsed.hostname.endsWith('.gigab2b.com')
       const gigaHome = 'https://www.gigab2b.com/index.php?route=common/home'
-      if (gigaHost && !this.gigaLoginOk && targetUrl !== gigaHome) {
-        console.info('[browser] 大健云仓会话未在线，深链改落首页以免站点弹 Page expired：', targetUrl)
+      // 只有真的查过登录态且确认失效才改落首页；从未查过就按用户给的深链直开，失效交给响应头侦测与重登入口自愈
+      if (gigaHost && this.gigaLoginChecked && !this.gigaLoginOk && targetUrl !== gigaHome) {
+        console.info('[browser] 大健云仓会话已确认失效，深链改落首页以免站点弹 Page expired：', targetUrl)
         targetUrl = gigaHome
       }
     } catch { /* 解析失败保留原链接 */ }
@@ -5360,14 +5371,16 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   }
 
   getState(platform: Platform): BrowserState {
-    const contents = this.getCurrentView(platform).webContents
+    const view = this.getCurrentView(platform)
+    const contents = view.webContents
     return {
       platform,
       url: contents.getURL(),
       title: contents.getTitle(),
       loading: this.viewLoading.get(contents) ?? contents.isLoading(),
       canGoBack: contents.navigationHistory.canGoBack(),
-      canGoForward: contents.navigationHistory.canGoForward()
+      canGoForward: contents.navigationHistory.canGoForward(),
+      viewAttached: this.browserVisible && this.attached === view
     }
   }
 

@@ -2112,12 +2112,14 @@ export function App() {
       return
     }
     setSupplyGroup(code)
+    // 平台态不等整页加载：openTab 要等 loadURL 完成才 resolve，等它再切会让地址栏与占位一直停在旧站点
+    setPlatform('web')
     const existing = browserTabs.find(tab => tab.generic && tab.title.includes(name))
     if (existing) {
       activateBrowserTab(existing)
       return
     }
-    setTimeout(() => void window.desktop.browser.openTab('web', supplyPlatformUrls[code], `${name}采购`, code).then(()=>setPlatform('web')).catch(reason => {
+    setTimeout(() => void window.desktop.browser.openTab('web', supplyPlatformUrls[code], `${name}采购`, code).catch(reason => {
       setError(reason instanceof Error ? reason.message : `${name} 网站打开失败`)
     }), 80)
   }
@@ -2710,7 +2712,7 @@ export function App() {
           <div className="tabs"><div className="tab-scroll">{browserTabs.filter(tab=>!tab.scopeId&&tab.platform!=='ie'&&(tab.platform==='web'?(tab.group||'')===supplyGroup:tab.id==='home-1688'?(supplyGroup===''||supplyGroup==='1688'||supplyGroup==='GIGACLOUD'):true)).map(tab=><button key={tab.id} className={tab.active?'active':''} onClick={()=>activateBrowserTab(tab)}><span>{tab.generic?'◎':tab.platform === 'ozon' ? '◉' : '淘'}</span><b>{tab.title}</b>{tab.closable && <i onClick={event=>{event.stopPropagation();void window.desktop.browser.closeTab(tab.id)}}>×</i>}</button>)}</div><button className="new-browser-tab" title="新建浏览页" aria-label="新建浏览页" onClick={()=>void createBrowserTab()}>＋</button>{state?.loading&&<span className="run-state loading"><i/>页面加载中</span>}</div>
           <form className="address-bar" onSubmit={navigate}><button type="button" title="后退" disabled={!state?.canGoBack} onClick={()=>window.desktop.browser.back(platform)}>←</button><button type="button" title="前进" disabled={!state?.canGoForward} onClick={()=>window.desktop.browser.forward(platform)}>→</button><button type="button" title="刷新" onClick={()=>window.desktop.browser.reload(platform)}>↻</button><input ref={addressInput} aria-label="网页地址" placeholder="输入网址并访问" value={address} onChange={e=>setAddress(e.target.value)} /><button className="address-go" type="submit">打开 <span>↗</span></button></form>
           {error && <div className="error">{error}{navRetry&&<button type="button" style={{marginLeft:8}} onClick={()=>void retryNavigate()}>重试</button>}{gigaExpired&&<button type="button" style={{marginLeft:8}} onClick={()=>{setGigaExpired(false);void openSupplyLogin('GIGACLOUD')}}>重新登录大健云仓</button>}{translationKeyMissing&&<button type="button" style={{marginLeft:8}} onClick={()=>{setError('');setTranslationKeyMissing(false);setPage('llm-keys')}}>去配置 →</button>}</div>}
-          <div className="browser-slot" ref={browserSlot}><div className="browser-placeholder">正在准备 {platform === 'ozon' ? 'Ozon' : platform === 'web' ? '网页' : '1688'} 浏览器…</div></div>
+          <div className="browser-slot" ref={browserSlot}>{!state?.viewAttached&&<div className="browser-placeholder">正在打开 {navTargetName(state?.url||address)}…</div>}</div>
         </section>
       </div></PageFrame>}
       {alive('ozon')&&<PageFrame show={page==='ozon'}><section className={`candidate-page candidate-pool-page${candidatesPanel.collapsed?' side-collapsed':''}`}>
