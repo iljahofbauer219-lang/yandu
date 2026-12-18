@@ -108,7 +108,7 @@ describe('转出落位 · 会话店铺无 OAuth 也能进线上产品与目录',
     const start = ws.indexOf('async readEbayActiveListingRow(')
     const body = ws.slice(start, ws.indexOf('ensureEbayScopeViewBounds(', start))
     expect(body).toContain('await contents.loadURL(`https://www.ebay.com/itm/${itemId}`)')
-    expect(body, '物品页标题取 h1/结构化数据并解实体').toContain('decode(')
+    expect(body, '物品页标题取原文浮层与页面标题（JSON-LD 与 DOM 文本只作回落，实体解码在共享纯函数）').toContain("const originalOverlayText=clean((document.querySelector('.x-item-title__infoOverlay_content')||{}).textContent||'');")
     expect(body, '物品页价格优先取美元展示价').toContain('US\\\\s*\\\\$\\\\s*([0-9][0-9,.]*)')
     expect(body, '物品页图片取结构化数据/og:image').toContain('og:image')
     expect(body, '库存与刊登价按本地行回填').toContain('if(!(row.quantity>0)&&hints?.quantity)row.quantity=hints.quantity')

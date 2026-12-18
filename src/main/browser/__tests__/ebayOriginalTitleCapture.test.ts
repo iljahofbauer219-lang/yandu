@@ -3,8 +3,9 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 线上产品标题抓取点守卫：物品页与在售行两处读取都不得再把整块容器的 textContent 直接当标题，
- * 必须先取 eBay 结构化数据（JSON-LD Product.name），DOM 只作回落；落库前按 80 字符上限校验。
+ * 线上产品标题抓取点守卫：物品页会按会话语言机器翻译（h1 与 JSON-LD Product.name 都是译文），
+ * 原文只取原文浮层 .x-item-title__infoOverlay_content 与 document.title（剥 " | eBay" 后缀），
+ * JSON-LD 与 DOM 文本只作最后回落；非物品页（无标题节点）一律不认标题；落库前按 80 字符上限校验。
  */
 const read = (...parts: string[]) => readFileSync(path.join(__dirname, '..', '..', '..', ...parts), 'utf8')
 const main = read('main', 'main.ts')
@@ -13,15 +14,19 @@ const ws = read('main', 'browser', 'BrowserWorkspace.ts')
 describe('readEbayProductDetails · 标题只取原文', () => {
   const start = ws.indexOf('async readEbayProductDetails(')
   const body = ws.slice(start, ws.indexOf('async readEbayRevisionCore(', start))
-  it('脚本分别回传结构化名与 DOM 文本，不再拼接成 title', () => {
+  it('脚本分别回传原文浮层、页面标题、结构化名与 DOM 文本', () => {
     expect(start).toBeGreaterThan(-1)
     expect(body).toContain("const domTitle=clean(document.querySelector('h1,[data-testid=\"x-item-title\"]')?.textContent||'');")
     expect(body).toContain("const structuredName=clean(structuredProduct?.name||'');")
+    expect(body).toContain("const originalOverlayText=clean(document.querySelector('.x-item-title__infoOverlay_content')?.textContent||'');")
+    expect(body).toContain("const titleNodePresent=Boolean(document.querySelector('[data-testid=\"x-item-title\"],.x-item-title__mainTitle'));")
+    expect(body).toContain('originalOverlayText,titleNodePresent,')
     expect(body).not.toContain("?.textContent||structuredProduct?.name")
     expect(body).not.toContain("||structuredProduct?.name)")
   })
-  it('主进程侧用共享纯函数定标题', () => {
-    expect(body).toContain('details.title=pickEbayOriginalTitle({structuredName:details.structuredName,domText:details.domTitle})')
+  it('主进程侧用共享纯函数定标题：原文浮层与页面标题优先于结构化名', () => {
+    expect(body).toContain('details.title=pickEbayOriginalTitle({titleNodePresent:details.titleNodePresent,documentTitle:details.pageTitle,originalOverlayText:details.originalOverlayText,structuredName:details.structuredName,domText:details.domTitle})')
+    expect(body).not.toContain('details.title=pickEbayOriginalTitle({structuredName:details.structuredName,domText:details.domTitle})')
   })
 })
 
@@ -33,10 +38,15 @@ describe('readEbayActiveListingRow · 在售行标题不可信时回落物品页
     expect(body).toContain('if(row&&isPlausibleEbayTitle(row.title))return row')
     expect(body).not.toContain('if(row)return row')
   })
-  it('物品页回落同样先取结构化名再定标题', () => {
-    expect(body).toContain("const domTitle=clean(decode(clean((document.querySelector('h1,[data-testid=\"x-item-title\"]')||{}).textContent||'')));")
-    expect(body).toContain("const structuredName=clean(decode(clean((structured&&structured.name)||'')));")
-    expect(body).toContain('parsed.title=pickEbayOriginalTitle({structuredName:parsed.structuredName,domText:parsed.domTitle})')
+  it('物品页回落同样先取原文浮层与页面标题，结构化名与 DOM 文本只作回落', () => {
+    expect(body).toContain("const domTitle=clean((document.querySelector('h1,[data-testid=\"x-item-title\"]')||{}).textContent||'');")
+    expect(body).toContain("const structuredName=clean((structured&&structured.name)||'');")
+    expect(body).toContain("const originalOverlayText=clean((document.querySelector('.x-item-title__infoOverlay_content')||{}).textContent||'');")
+    expect(body).toContain("const titleNodePresent=Boolean(document.querySelector('[data-testid=\"x-item-title\"],.x-item-title__mainTitle'));")
+    expect(body).toContain('const pageTitle=clean(document.title);')
+    expect(body).toContain('originalOverlayText:originalOverlayText,titleNodePresent:titleNodePresent,pageTitle:pageTitle,')
+    expect(body).toContain('parsed.title=pickEbayOriginalTitle({titleNodePresent:parsed.titleNodePresent,documentTitle:parsed.pageTitle,originalOverlayText:parsed.originalOverlayText,structuredName:parsed.structuredName,domText:parsed.domTitle})')
+    expect(body).not.toContain('parsed.title=pickEbayOriginalTitle({structuredName:parsed.structuredName,domText:parsed.domTitle})')
   })
 })
 
