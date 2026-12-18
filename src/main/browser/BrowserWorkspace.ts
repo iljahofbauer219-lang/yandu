@@ -4058,7 +4058,7 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     // （现网取证：草稿标题被覆盖成店铺用户名）。非登录页一律拒绝填充，绝不把凭据写进刊登/草稿表单。
     const isLoginPage = await view.webContents.executeJavaScript(`(()=>Boolean(document.querySelector('#userid,#pass,input[type="password"]'))||/\\/signin|\\/login|\\/reg/i.test(location.pathname))()`, true) as boolean
     if(!isLoginPage)throw new Error('当前页面不是登录页，已拒绝填充凭据，避免把账号/密码写进刊登或草稿表单；请先打开平台登录页再填写。')
-    const fillOnce = () => view.webContents.executeJavaScript(`(() => {
+    const fillOnce = () => view.webContents.executeJavaScript(`(async () => {
       const visible = element => element && element.getClientRects().length > 0 && !element.disabled;
       const usernameSelectors = ['input[type="email"]','input[name*="login" i]','input[name*="user" i]','input[name*="account" i]','input[autocomplete="username"]','input[type="tel"]','input[type="text"]'];
       const passwordSelectors = ['input[type="password"]','input[autocomplete="current-password"]'];
@@ -4067,12 +4067,24 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       const usernameFilled=set(find(usernameSelectors),${JSON.stringify(username)}); const passwordFilled=set(find(passwordSelectors),${JSON.stringify(password)});
       let submitted=false;
       if (${JSON.stringify(submit)} && (usernameFilled || passwordFilled)) {
-        const buttons=[...document.querySelectorAll('button,input[type="submit"]')].filter(visible);
+        const candidates=[...document.querySelectorAll('button,input[type="submit"]')].filter(element=>element.getClientRects().length>0);
         const label=element => (element.textContent || element.value || '').trim();
-        const login=buttons.find(element => /^(login|log in|sign in|登录|登入)$/i.test(label(element)));
-        const next=buttons.find(element => /^(continue|next|继续|下一步)$/i.test(label(element)));
-        const action=passwordFilled?(login || buttons.find(element=>element.type==='submit')):(next || login || buttons.find(element=>element.type==='submit'));
-        if (action) { action.click(); submitted=true; }
+        const login=candidates.find(element => /^(login|log in|sign in|登录|登入)( now)?$/i.test(label(element)));
+        const next=candidates.find(element => /^(continue|next|继续|下一步)$/i.test(label(element)));
+        const enabledSubmit=candidates.find(element=>element.type==='submit'&&!element.disabled);
+        const anySubmit=candidates.find(element=>element.type==='submit');
+        const action=passwordFilled?(login || enabledSubmit || anySubmit):(next || login || enabledSubmit || anySubmit);
+        // 站点要求先勾条款才放开登录按钮（大健云仓 Login Now 未勾条款时 disabled）：
+        // 仅在动作按钮被禁用时勾选文案含条款/隐私/协议的未勾复选框，按钮仍被禁用就绝不点击
+        if (action && action.disabled) {
+          const termsBox=[...document.querySelectorAll('input[type="checkbox"]')].find(box => !box.checked && /terms|privacy|agree|条款|隐私|协议/i.test(box.closest('label')?.textContent || (box.id ? document.querySelector('label[for="'+box.id+'"]')?.textContent : '') || box.parentElement?.textContent || ''));
+          if (termsBox) {
+            (termsBox.closest('.el-checkbox')?.querySelector('.el-checkbox__inner') || termsBox).click();
+            if (!termsBox.checked) termsBox.click();
+            await new Promise(resolve=>setTimeout(resolve,200));
+          }
+        }
+        if (action && !action.disabled) { action.click(); submitted=true; }
       }
       const verificationRequired=[...document.querySelectorAll('[class*="captcha" i],[class*="verify" i],input[placeholder*="code" i]')].some(visible);
       return { usernameFilled, passwordFilled, submitted, verificationRequired, url:location.origin };
