@@ -12,6 +12,17 @@ const outDir = join(root, 'src/renderer/assets/logos/sites')
 const generatedFile = join(root, 'src/renderer/assets/logos/siteLogos.generated.ts')
 // 货盘采集卡片里没有 PALLET_HOME_URLS 条目的站点（App.tsx 的 aiCollectSiteLogoUrls 同样登记这些网址）
 const EXTRA_SOURCES = { 'www.ozon.ru': 'https://www.ozon.ru/' }
+// 站点自身 favicon 只有 ≤32px 时改用页头/品牌 logo；数组顺序即优先级，取不到就回落原有 favicon 链路
+const HEADER_LOGO_SOURCES = {
+  'sale.alibaba.com': ['https://s.alicdn.com/@img/tfs/TB1v02kzoT1gK0jSZFrXXcNCXXa-200-200.png'],
+  'www.alibaba.com': ['https://s.alicdn.com/@img/tfs/TB1v02kzoT1gK0jSZFrXXcNCXXa-200-200.png'],
+  'www.eggracks.com': ['https://www.eggracks.com/u_file/2302/photo/8215b5b3f8.png'],
+  'www.wholesale2b.com': ['https://wholesale2b.gumlet.io/assetsb5/images/wholesale2b-logo-big2.png'],
+  'www.made-in-china.com': ['https://www.made-in-china.com/images/logo.png'],
+  'www.carparts.com': ['https://favicon.im/www.carparts.com?s=512'],
+  'www.ichunt.com': ['https://static.ichunt.com/dist/res/home/images/LOGO20251223.png'],
+  'www.boqii.com': ['https://a.boqiicdn.com/Images/sitenew/logo3.png'],
+}
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
 async function loadHomeUrls() {
@@ -108,7 +119,7 @@ async function download(url, file) {
 async function grab(host, homeUrl) {
   const target = join(outDir, `${host.replace(/^www\./, '').replace(/[^a-z0-9]+/gi, '-')}.png`)
   const scratch = `${target}.scratch.png`
-  const candidates = []
+  const candidates = [...(HEADER_LOGO_SOURCES[host] ?? [])]
   let base = homeUrl
   try {
     const res = await fetchWithTimeout(homeUrl)
@@ -144,6 +155,13 @@ async function grab(host, homeUrl) {
   return best ?? { host, file: null, source: null, w: 0, h: 0 }
 }
 
+function parseGenerated(file) {
+  if (!existsSync(file)) return new Map()
+  const src = readFileSync(file, 'utf8')
+  const imports = new Map([...src.matchAll(/import logo(\d+) from '\.\/sites\/([^']+)'/g)].map(m => [m[1], m[2]]))
+  return new Map([...src.matchAll(/'([^']+)':\s*logo(\d+)/g)].map(m => [m[1], imports.get(m[2])]).filter(([, name]) => name))
+}
+
 const onlyArg = process.argv.find(arg => arg.startsWith('--only='))
 const only = onlyArg ? new Set(onlyArg.slice('--only='.length).split(',').filter(Boolean)) : null
 
@@ -168,14 +186,23 @@ const workers = Array.from({ length: 6 }, async () => {
 await Promise.all(workers)
 
 const ok = new Map(results.filter(item => item.file).map(item => [item.host, item.file]))
-const keep = new Set([...ok.values()].map(file => file.split('/').pop()))
+const final = new Map(ok)
+if (only) {
+  // 局部重抓时其余域名沿用磁盘上已有 logo，避免被当成过期文件清掉
+  for (const [host, name] of parseGenerated(generatedFile)) {
+    if (final.has(host)) continue
+    const file = join(outDir, name)
+    if (existsSync(file)) final.set(host, file)
+  }
+}
+const keep = new Set([...final.values()].map(file => file.split('/').pop()))
 for (const name of readdirSync(outDir)) if (!keep.has(name)) rmSync(join(outDir, name), { force: true })
 
-const entries = [...ok.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+const entries = [...final.entries()].sort((a, b) => a[0].localeCompare(b[0]))
 const imports = entries.map(([, file], index) => `import logo${index} from './sites/${file.split('/').pop()}'`).join('\n')
 const map = entries.map(([host], index) => `  '${host}': logo${index}`).join(',\n')
 writeFileSync(generatedFile, `// 由 tools/fetch-site-logos.mjs 生成，勿手改；重新抓取请跑 node tools/fetch-site-logos.mjs\n${imports}\n\nexport const SITE_LOGOS_BY_HOST: Record<string, string> = {\n${map}\n}\n`)
 
-console.log(`\n完成：${entries.length}/${hosts.size} 个域名拿到 logo；生成 ${generatedFile.replace(`${root}/`, '')}`)
+console.log(`\n完成：本轮 ${ok.size}/${hosts.size} 个域名拿到 logo（共 ${entries.length} 个域名有 logo）；生成 ${generatedFile.replace(`${root}/`, '')}`)
 const failed = results.filter(item => !item.file).map(item => item.host)
 if (failed.length) console.log(`未拿到：${failed.join(', ')}`)
