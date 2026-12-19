@@ -26,6 +26,7 @@ import { generatePersistedImage, savePersistedOptimizationDraft } from './servic
 import { requireInboundEditPermission } from './services/InboundPermissionGuard'
 import { resolveMacUpdaterZipPath } from './macUpdaterCache'
 import { hasFreeSpaceForUpdate, UPDATE_REQUIRED_FREE_BYTES } from './updateFreeSpace'
+import { attachUpdaterDiagnostics, formatDownloadProgress } from './updateDiagnostics'
 import { FeishuBotService } from './services/FeishuBotService'
 import { RealShiftService } from './services/RealShiftService'
 import { EbayService } from './services/EbayService'
@@ -5080,6 +5081,7 @@ let updateDownloadedVersion = ''
 let updateInstallStarted = false
 function initAutoUpdate() {
   if (!app.isPackaged) return // 开发模式跳过
+  attachUpdaterDiagnostics(autoUpdater)
   autoUpdater.autoDownload = true
   let pendingVersion = ''
   autoUpdater.on('update-available', info => {
@@ -5093,6 +5095,7 @@ function initAutoUpdate() {
     const percent = Math.floor(progress.percent)
     if (percent === lastSentPercent) return
     lastSentPercent = percent
+    console.log(formatDownloadProgress(progress))
     sendUpdateStatus({ phase: 'downloading', version: pendingVersion, percent })
   })
   autoUpdater.on('update-downloaded', info => {

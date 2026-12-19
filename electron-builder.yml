@@ -38,6 +38,12 @@ publish:
   url: https://yandu-download.oss-cn-hangzhou.aliyuncs.com/
 
 mac:
+  files:
+    - dist/**/*
+    - package.json
+    - "!**/*.map"
+    - "!node_modules/.bin"
+    - "!**/node_modules/@napi-rs/canvas-win32-x64-msvc/**"
   target:
     - target: dmg
       arch: [x64]
@@ -63,6 +69,19 @@ dmg:
       path: /Applications
 
 win:
+  files:
+    - dist/**/*
+    - package.json
+    - "!**/*.map"
+    - "!node_modules/.bin"
+    - "!**/node_modules/@ffmpeg-installer/darwin-*/**"
+    - "!**/node_modules/@napi-rs/canvas-darwin-*/**"
+  extraResources:
+    - from: tools/realshift
+      to: tools/realshift
+      filter:
+        - "**/*"
+        - "!**/.venv/**"
   target:
     - target: nsis
       arch: [x64]

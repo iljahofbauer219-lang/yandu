@@ -59,9 +59,9 @@ export class RealShiftService {
     return { selectionPath }
   }
 
-  /** 工具根目录：优先取含 tools/realshift/worker.py 的 app.getAppPath()，回退 process.cwd()（打包/快捷方式启动时不依赖启动 cwd） */
+  /** 工具根目录：优先 external Python 可读取的 process.resourcesPath，再回退开发目录 */
   private resolveToolRoot(): string {
-    for (const root of [app.getAppPath(), process.cwd()]) {
+    for (const root of [process.resourcesPath, app.getAppPath(), process.cwd()]) {
       if (existsSync(path.join(root, 'tools/realshift/worker.py'))) return root
     }
     return app.getAppPath()

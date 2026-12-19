@@ -1,6 +1,6 @@
 {
   "name": "cross-border-sourcing-desktop",
-  "version": "1.0.26",
+  "version": "1.0.27",
   "private": true,
   "description": "砚都跨境·跨境电商选品与素材工作台",
   "author": "砚都跨境",
@@ -30,6 +30,7 @@
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@ffmpeg-installer/win32-x64": "^4.1.0",
     "@larksuiteoapi/node-sdk": "^1.70.0",
+    "@napi-rs/canvas-win32-x64-msvc": "1.0.8",
     "docx": "^9.7.1",
     "electron-updater": "^6.7.3",
     "iconv-lite": "^0.7.3",

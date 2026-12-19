@@ -23,7 +23,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bumpSemver, renderDownloadPage, verifySha256, winBuildArgs } from './releaseKit.mjs'
+import { bumpSemver, feedBackupName, releaseArtifactProblems, remoteVerificationNames, renderDownloadPage, verifyRemoteArtifacts, verifySha256, winBuildArgs, windowsFeedProblems } from './releaseKit.mjs'
 
 // electron-builder 会 spawn `pnpm` 收集依赖；本机 pnpm 不在 PATH（仅有 ~/Library/pnpm/pnpm11 别名），
 // 这里做临时 shim 目录注入 PATH，避免 spawn ENOENT（2026-09-29 实测）。
@@ -53,17 +53,18 @@ if (!['mac', 'win', 'all'].includes(platform)) {
   process.exit(1)
 }
 
+let version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
 const bumpKind = (process.argv.find(arg => arg.startsWith('--bump=')) ?? '').split('=')[1]
 if (bumpKind) {
   const pkgPath = path.join(ROOT, 'package.json')
   const raw = fs.readFileSync(pkgPath, 'utf8')
   const current = JSON.parse(raw).version
   const next = bumpSemver(current, bumpKind)
-  fs.writeFileSync(pkgPath, raw.replace(`"version": "${current}"`, `"version": "${next}"`))
-  console.log(`[bump] package.json ${current} → ${next}`)
+  if (execute) fs.writeFileSync(pkgPath, raw.replace(`"version": "${current}"`, `"version": "${next}"`))
+  version = next
+  console.log(`[bump${execute ? '' : ' 预览'}] package.json ${current} → ${next}`)
 }
 
-const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
 const rel = path.join(ROOT, 'release')
 
 function artifactsFor(target) {
@@ -181,6 +182,11 @@ const targets = platform === 'all' ? ['mac', 'win'] : [platform]
   // ── 3. 产物清单校验 ─────────────────────────────────────────
   const uploadPlan = []
   for (const target of targets) {
+    const artifactProblems = releaseArtifactProblems(target, version, rel)
+    if (artifactProblems.length) {
+      console.error(`ABORT: ${artifactProblems.join('；')}。差分更新所需产物不完整，禁止发布。`)
+      process.exit(1)
+    }
     const files = artifactsFor(target)
     const mainExt = target === 'mac' ? '.dmg' : '.exe'
     if (!files.some(name => name.endsWith(mainExt))) {
@@ -202,6 +208,13 @@ const targets = platform === 'all' ? ['mac', 'win'] : [platform]
       console.error(`ABORT: ${feedFileFor(target)} 内版本=${feedVersion} 与 package.json=${version} 不一致（陈旧 feed 文件）。`)
       process.exit(1)
     }
+    if (target === 'win') {
+      const feedProblems = windowsFeedProblems(feedText, version, fs.readFileSync(path.join(rel, `YanduCrossBorder-Setup-${version}.exe`)))
+      if (feedProblems.length) {
+        console.error(`ABORT: ${feedProblems.join('；')}。禁止发布与安装包不一致的更新清单。`)
+        process.exit(1)
+      }
+    }
     uploadPlan.push({ target, files: [...files, feedFileFor(target)] })
   }
   console.log('[plan] 待上传：')
@@ -213,7 +226,27 @@ const targets = platform === 'all' ? ['mac', 'win'] : [platform]
   execFileSync(SSH[0], [...SSH.slice(1), `mkdir -p ${remoteDir}`], { stdio: 'inherit' })
   execFileSync('scp', ['-o', 'BatchMode=yes', ...allFiles.map(name => path.join(rel, name)), `root@114.55.149.192:${remoteDir}/`], { cwd: rel, stdio: 'inherit' })
   const ordered = [...allFiles.filter(name => !name.startsWith('latest')), ...allFiles.filter(name => name.startsWith('latest'))]
-  for (const name of ordered) {
+  for (const name of ordered.filter(name => !name.startsWith('latest'))) {
+    console.log(`[upload] ${name}`)
+    execFileSync(SSH[0], [...SSH.slice(1), `ossutil cp -f --acl public-read ${remoteDir}/${name} ${BUCKET}${name}`], { stdio: 'inherit' })
+  }
+  for (const target of targets) {
+    const feed = feedFileFor(target)
+    const backup = feedBackupName(feed, version)
+    console.log(`[backup] ${feed} → ${backup}`)
+    execFileSync(SSH[0], [...SSH.slice(1), `ossutil cp -f ${BUCKET}${feed} ${backup}`], { stdio: 'inherit' })
+  }
+  if (targets.includes('win')) {
+    const artifacts = remoteVerificationNames(uploadPlan.find(group => group.target === 'win').files)
+      .map(name => ({ name, bytes: fs.readFileSync(path.join(rel, name)) }))
+    const problems = await verifyRemoteArtifacts(FEED, artifacts)
+    if (problems.length) {
+      console.error(`ABORT: 切换更新清单前公网核验失败：${problems.join('；')}。旧更新清单未改动。`)
+      process.exit(1)
+    }
+    console.log('[verify] Windows 安装包与 blockmap 公网 SHA512、分段下载均通过')
+  }
+  for (const name of ordered.filter(name => name.startsWith('latest'))) {
     console.log(`[upload] ${name}`)
     execFileSync(SSH[0], [...SSH.slice(1), `ossutil cp -f --acl public-read ${remoteDir}/${name} ${BUCKET}${name}`], { stdio: 'inherit' })
   }
