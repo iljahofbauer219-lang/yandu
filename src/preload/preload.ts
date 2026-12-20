@@ -338,7 +338,7 @@ contextBridge.exposeInMainWorld('desktop', {
     delete: (request: CandidateUpdateRequest): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:delete', request),
     restore: (request: CandidateUpdateRequest): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:restore', request),
     purge: (request: CandidateUpdateRequest): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:purge', request),
-    reread: (request: { platformCode: string; url: string }): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:reread', request)
+    reread: (request: { platformCode: string; url: string }, accessToken: string): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:reread', request, accessToken)
   },
   selections: {
     list: () => ipcRenderer.invoke('selection:list'),

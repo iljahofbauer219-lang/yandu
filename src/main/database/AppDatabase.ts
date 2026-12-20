@@ -3076,9 +3076,9 @@ export class AppDatabase {
   }
 
   // 重读数据回写：合并事实字段到候选 payload，返回合并后的 payload 供调用方继续派生评分字段
-  updateSupplyCandidateFacts(platformCode: string, url: string, patch: Record<string, unknown>): Record<string, unknown> {
+  updateSupplyCandidateFacts(platformCode: string, url: string, patch: Record<string, unknown>): Record<string, unknown> | null {
     const row = this.database.prepare(`SELECT payload FROM supply_candidates WHERE url = ? AND COALESCE(json_extract(payload, '$.platformCode'), '1688') = ?`).get(url, platformCode) as { payload: string } | undefined
-    if (!row) throw new Error('候选商品已不存在，请刷新后重试')
+    if (!row) return null
     const payload = JSON.parse(row.payload) as Record<string, unknown>
     const merged = { ...mergeCandidateFacts(payload, patch), ...this.collectorStamp() }
     this.database.prepare(`UPDATE supply_candidates SET payload = ? WHERE url = ? AND COALESCE(json_extract(payload, '$.platformCode'), '1688') = ?`).run(JSON.stringify(merged), url, platformCode)
@@ -3493,12 +3493,13 @@ export class AppDatabase {
       id:String(row.id), warehouseCode:row.warehouse_code as SupplyWarehouseProduct['warehouseCode'], selectionId:String(row.selection_id), sourceUrl:String(row.source_url),
       productId:String(row.product_id), title:String(row.title), imageUrl:String(row.image_url), priceText:String(row.price_text), supplierName:String(row.supplier_name),
       category:String(row.category), subcategory:String(row.subcategory), tertiaryCategory:String(row.tertiary_category), status:row.status as SupplyWarehouseProduct['status'],
-      delistedReason:String(row.delisted_reason || ''), delistedAt:row.delisted_at ? String(row.delisted_at) : null, region:String(row.region || ''), collectedAt:String(row.collected_at || ''), collectedBy:String(row.collected_by || ''), updatedAt:String(row.updated_at)
+      delistedReason:String(row.delisted_reason || ''), delistedAt:row.delisted_at ? String(row.delisted_at) : null, region:String(row.region || ''), collectedAt:String(row.collected_at || ''), collectedBy:String(row.collected_by || ''), updatedAt:String(row.updated_at),
+      sourceFacts:JSON.parse(String(row.payload || '{}')) as Partial<CollectedSupplyProduct>
     }
   }
 
   getSupplyWarehouseProducts(): SupplyWarehouseProduct[] {
-    const rows = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at FROM supply_warehouse_products WHERE status = 'ACTIVE' ORDER BY updated_at DESC`).all() as unknown as Array<Record<string,unknown>>
+    const rows = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at, payload FROM supply_warehouse_products WHERE status = 'ACTIVE' ORDER BY updated_at DESC`).all() as unknown as Array<Record<string,unknown>>
     return rows.map(row => this.mapSupplyWarehouseRow(row))
   }
 
@@ -3507,22 +3508,29 @@ export class AppDatabase {
   }
 
   getDownloadableSupplyWarehouseProductById(id: string): SupplyWarehouseProduct | undefined {
-    const row = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at FROM supply_warehouse_products WHERE id = ? AND status IN ('ACTIVE', 'DELISTED')`).get(id) as Record<string, unknown> | undefined
+    const row = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at, payload FROM supply_warehouse_products WHERE id = ? AND status IN ('ACTIVE', 'DELISTED')`).get(id) as Record<string, unknown> | undefined
     return row ? this.mapSupplyWarehouseRow(row) : undefined
   }
 
   listDelistedWarehouseProducts(): SupplyWarehouseProduct[] {
-    const rows = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at FROM supply_warehouse_products WHERE status = 'DELISTED' ORDER BY updated_at DESC`).all() as unknown as Array<Record<string,unknown>>
+    const rows = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at, payload FROM supply_warehouse_products WHERE status = 'DELISTED' ORDER BY updated_at DESC`).all() as unknown as Array<Record<string,unknown>>
     return rows.map(row => this.mapSupplyWarehouseRow(row))
   }
 
-  /** 重读命中 EXACT 类目时写回仓库商品三级类目（按 source_url 定位），返回受影响行数 */
-  updateSupplyWarehouseCategory(sourceUrl: string, category: string, subcategory: string, tertiaryCategory: string): number {
-    if (!sourceUrl || !category) return 0
+  updateSupplyWarehouseFacts(platformCode: string, sourceUrl: string, patch: Record<string, unknown>): Record<string, unknown> | null {
+    const row = this.database.prepare(`SELECT * FROM supply_warehouse_products WHERE warehouse_code = ? AND source_url = ?`).get(platformCode, sourceUrl) as Record<string, unknown> | undefined
+    if (!row) return null
+    const { sourceFacts, ...warehouse } = this.mapSupplyWarehouseRow(row)
+    const merged: Record<string, unknown> = { ...mergeCandidateFacts({ ...warehouse, ...sourceFacts }, patch), ...this.collectorStamp() }
+    const category = merged.sourceCategory as { status?: string; pathNames?: string[] } | undefined
+    const categoryPatch = category?.status === 'EXACT' && (category.pathNames?.length ?? 0) >= 2
+      ? { category: category.pathNames?.[0] || warehouse.category, subcategory: category.pathNames?.[1] || warehouse.subcategory, tertiaryCategory: category.pathNames?.[2] || '待细分' }
+      : { category: warehouse.category, subcategory: warehouse.subcategory, tertiaryCategory: warehouse.tertiaryCategory }
+    Object.assign(merged, categoryPatch)
     const now = new Date().toISOString()
-    const result = this.database.prepare(`UPDATE supply_warehouse_products SET category = ?, subcategory = ?, tertiary_category = ?, updated_at = ? WHERE source_url = ?`)
-      .run(category, subcategory, tertiaryCategory, now, sourceUrl)
-    return typeof result === 'object' && result && 'changes' in result ? Number((result as { changes: number }).changes) : 0
+    this.database.prepare(`UPDATE supply_warehouse_products SET product_id = ?, title = ?, image_url = ?, price_text = ?, supplier_name = ?, category = ?, subcategory = ?, tertiary_category = ?, payload = ?, collected_at = ?, collected_by = ?, updated_at = ? WHERE warehouse_code = ? AND source_url = ?`)
+      .run(String(merged.productId || ''), String(merged.title || ''), String(merged.imageUrl || ''), String(merged.priceText || ''), String(merged.supplierName || ''), categoryPatch.category, categoryPatch.subcategory, categoryPatch.tertiaryCategory, JSON.stringify(merged), String(merged.collectedAt || ''), String(merged.collectedBy || ''), now, platformCode, sourceUrl)
+    return merged
   }
 
   delistWarehouseProduct(id: string, reason: string): SupplyWarehouseProduct[] {

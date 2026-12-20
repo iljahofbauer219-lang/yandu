@@ -29,6 +29,15 @@ describe('pickGigaMainImage', () => {
     expect(picked).toBe('https://x/strip-live.jpg')
   })
 
+  it('重读模式在画廊未加载时不拿全页 Logo 或横幅覆盖旧主图', () => {
+    const picked = pickGigaMainImage([
+      choice({ url: 'https://www.gigab2b.com/public/assets/logo-new.svg', naturalWidth: 300 }),
+      choice({ url: 'https://b2bfiles1.gigab2b.cn/bannerDesign/banner.gif', naturalWidth: 150 }),
+      choice({ url: '', inGallery: true, naturalWidth: 0 })
+    ], true)
+    expect(picked).toBe('')
+  })
+
   it('画廊内按宽度排序取最宽', () => {
     const picked = pickGigaMainImage([
       choice({ url: 'https://x/g-small.jpg', inGallery: true, naturalWidth: 120 }),

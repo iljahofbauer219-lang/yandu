@@ -1982,6 +1982,7 @@ export interface SupplyWarehouseProduct {
   collectedAt: string
   collectedBy: string
   updatedAt: string
+  sourceFacts?: Partial<CollectedSupplyProduct>
 }
 
 export interface MarketplaceSelectionProduct {

@@ -4,10 +4,11 @@
  */
 import './eliminated-products.css'
 
-export function FactsGateDialog({ title, meta, missing, onCancel, onReread }: {
+export function FactsGateDialog({ title, meta, missing, canEdit, onCancel, onReread }: {
   title: string
   meta: string
   missing: string[]
+  canEdit: boolean
   onCancel: () => void
   onReread: () => void
 }) {
@@ -25,7 +26,7 @@ export function FactsGateDialog({ title, meta, missing, onCancel, onReread }: {
       <p className="eliminate-dialog-error">以下要素读取失败：{missing.join('、')}。请重读数据补采后再进入优选产品。</p>
       <footer>
         <button type="button" onClick={onCancel}>知道了</button>
-        <button type="button" className="gate-reread" onClick={onReread}>重读数据</button>
+        {canEdit&&<button type="button" className="gate-reread" onClick={onReread}>重读数据</button>}
       </footer>
     </div>
   </div>

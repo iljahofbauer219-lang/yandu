@@ -312,12 +312,50 @@ describe('正式入库流程V2：本仓入库不抄送、地区标识、抄送�
     raw.prepare(`INSERT INTO supply_candidates (task_id, url, payload, score, selected, sort_order, added_at) VALUES ('task-1', 'https://giga/stamp', '{"platformCode":"GIGACLOUD"}', 0, 0, 0, ?)`).run(NOW)
     raw.close()
     const anon = db.updateSupplyCandidateFacts('GIGACLOUD', 'https://giga/stamp', { priceText: '$1' })
-    expect(anon.collectedBy).toBe('未知')
+    expect(anon?.collectedBy).toBe('未知')
     db.announceCollector('李四')
     const merged = db.updateSupplyCandidateFacts('GIGACLOUD', 'https://giga/stamp', { priceText: '$2' })
-    expect(merged.collectedBy).toBe('李四')
-    expect(typeof merged.collectedAt).toBe('string')
-    expect(String(merged.collectedAt).length).toBeGreaterThan(0)
+    expect(merged?.collectedBy).toBe('李四')
+    expect(typeof merged?.collectedAt).toBe('string')
+    expect(String(merged?.collectedAt).length).toBeGreaterThan(0)
+  })
+
+  it('正式入库重读没有本地候选时也更新仓库事实与展示快照', async () => {
+    db = await freshDatabase()
+    seedProduct('wh-reread-1', 'ACTIVE')
+    const url = 'https://example.test/wh-reread-1'
+    const merged = db.updateSupplyWarehouseFacts('GIGACLOUD', url, {
+      title: '重读后的商品', imageUrl: 'https://img.test/new.jpg', priceText: '$22',
+      supplierName: '新供应商', shippingFeeText: '$3', sellableInventory: 18,
+      gigaIndex: 88, sourceCategory: { status: 'EXACT', pathNames: ['宠物用品', '猫狗用品', '猫爬架'] }
+    })
+    expect(merged?.priceText).toBe('$22')
+    const row = db.getSupplyWarehouseProducts().find(item => item.id === 'wh-reread-1')
+    expect(row).toMatchObject({
+      title: '重读后的商品', imageUrl: 'https://img.test/new.jpg', priceText: '$22', supplierName: '新供应商',
+      category: '宠物用品', subcategory: '猫狗用品', tertiaryCategory: '猫爬架'
+    })
+    expect(row?.sourceFacts).toMatchObject({ shippingFeeText: '$3', sellableInventory: 18, gigaIndex: 88, collectedBy: '未知' })
+    expect(db.getCandidateWorkspace().supplyProducts).toHaveLength(0)
+  })
+
+  it('仓库重读空值与降级类目不覆盖旧事实', async () => {
+    db = await freshDatabase()
+    seedProduct('wh-reread-2', 'ACTIVE')
+    const url = 'https://example.test/wh-reread-2'
+    db.updateSupplyWarehouseFacts('GIGACLOUD', url, {
+      priceText: '$20', shippingFeeText: '$4',
+      sourceCategory: { status: 'EXACT', pathNames: ['家具', '卧室家具', '床架'] }
+    })
+    db.updateSupplyWarehouseFacts('GIGACLOUD', url, {
+      priceText: '', shippingFeeText: null,
+      sourceCategory: { status: 'NEEDS_REVIEW', pathNames: ['类目待核实'] }
+    })
+    const row = db.getSupplyWarehouseProducts().find(item => item.id === 'wh-reread-2')
+    expect(row?.priceText).toBe('$20')
+    expect(row?.sourceFacts?.shippingFeeText).toBe('$4')
+    expect(row?.category).toBe('家具')
+    expect(row?.sourceFacts?.sourceCategory).toMatchObject({ status: 'EXACT', pathNames: ['家具', '卧室家具', '床架'] })
   })
 
   it('候选视图回退暴露 added_at 列为 addedAt', async () => {

@@ -1074,7 +1074,7 @@ export class BrowserWorkspace {
         await wc.executeJavaScript('window.scrollBy(0, Math.max(900, window.innerHeight * 1.2))')
         await this.sleep(350)
       }
-      return await wc.executeJavaScript(String.raw`(() => {
+      return await wc.executeJavaScript(String.raw`(async () => {
         const text=(document.body?.innerText||'').replace(/\s+/g,' ');
         const knownCategoryPaths=${JSON.stringify(GIGA_CATEGORY_PATHS)};
         const categoryIdsOf=raw=>{try{const parsed=new URL(raw,location.href);return (parsed.searchParams.get('path')||parsed.searchParams.get('category_path')||parsed.searchParams.get('product_category_id')||parsed.searchParams.get('category_id')||parsed.searchParams.get('categoryId')||'').split(/[_>,\-]+/).filter(value=>/^\d+$/.test(value));}catch{return [];}};
@@ -1130,7 +1130,16 @@ export class BrowserWorkspace {
         const pickMain=${pickGigaMainImage.toString()};
         const isRealImg=u=>/^https?:\/\//i.test(u||'')&&!/(?:product_base|placeholder|default[-_]?image|loading|lazyload|blank|transparent|no[-_]?image)/i.test(u);
         const urlOfIm=im=>{const ss=(im.getAttribute('srcset')||'').split(',').map(v=>v.trim().split(/\s+/)[0]).filter(Boolean).pop()||'';return [im.currentSrc,im.src,im.getAttribute('data-src'),im.getAttribute('data-original'),im.getAttribute('data-lazy-src'),ss].find(isRealImg)||'';};
-        const imageUrl=pickMain([...document.querySelectorAll('img')].map(im=>{const u=urlOfIm(im);if(!u)return null;return {url:u,inGallery:Boolean(im.closest(GAL_SEL)),dimmed:Boolean(im.closest(DIM_SEL))||Number(getComputedStyle(im).opacity)<0.5,naturalWidth:im.naturalWidth||0};}).filter(Boolean));
+        const choicesOf=()=>[...document.querySelectorAll('img')].map(im=>{const u=urlOfIm(im);if(!u)return null;return {url:u,inGallery:Boolean(im.closest(GAL_SEL)),dimmed:Boolean(im.closest(DIM_SEL))||Number(getComputedStyle(im).opacity)<0.5,naturalWidth:im.naturalWidth||0};}).filter(Boolean);
+        let choices=choicesOf();
+        if(!choices.some(item=>item.inGallery)){
+          for(let wait=0;wait<8;wait+=1){
+            await new Promise(resolve=>setTimeout(resolve,300));
+            choices=choicesOf();
+            if(choices.some(item=>item.inGallery))break;
+          }
+        }
+        const imageUrl=pickMain(choices,true);
         const sourceCategory=pathIds.length?{platformCode:'GIGACLOUD',catalogVersion:${JSON.stringify(GIGA_CATALOG_VERSION)},level1:level(0),level2:level(1),level3:level(2),pathIds,pathNames:pathIds.map((id,index)=>nameMatched?.[index]?.name||knownPath?.[index]?.name||namesById.get(id)||'').filter(Boolean),capturedFrom,status:knownPath||nameMatched&&pathIds.length>=2?'EXACT':pathIds.length>=2?'EXACT':'PARTIAL',capturedAt:new Date().toISOString()}:undefined;
         return {priceText,salesText:stockText,shippingFeeText,sellableInventory,promotionText,gigaIndex,gigaIndexText,imageUrl,sourceCategory};
       })()`) as Partial<CollectedSupplyProduct>

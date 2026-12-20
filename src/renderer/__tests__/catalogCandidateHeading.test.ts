@@ -72,6 +72,27 @@ describe('目录库与候选页标题区', () => {
     expect(card).toContain('onClick={onPurge}')
   })
 
+  it('无入库编辑权限时隐藏下载、地区、重读和更新产品入口，查看与原址保留', () => {
+    const warehouse = app.slice(app.indexOf('function SupplyWarehouseWorkspace('), app.indexOf('const imageProductionStorageKey'))
+    expect(warehouse).toContain('{canEdit&&<label className="warehouse-region-select">')
+    expect(warehouse).toContain('{canEdit&&<button disabled={rereadingKeys.has(')
+    expect(warehouse).toContain('{canEdit&&<button disabled={downloadingIds.has(item.id)}')
+    expect(warehouse).toContain('{canEdit&&<button disabled={downloadingIds.has(item.id)} onClick={()=>onDownload(item)}>更新产品</button>}')
+    expect(warehouse).toContain('onClick={()=>onOpenSource(item)}')
+    expect(warehouse).toContain('onClick={()=>onOpenDownload(item.id)}>查看页面</button>')
+  })
+
+  it('候选卡与优选闸口的重读入口也遵守入库编辑权限', () => {
+    const card = app.slice(app.indexOf('function SupplyCandidateCard('), app.indexOf('function SupplyImageBadges('))
+    expect(card).toContain('canEdit: boolean')
+    expect(card).toContain('{canEdit&&<button disabled={Boolean(product.candidateDeletedAt)||rereading}')
+    const dialog = read('src/renderer/FactsGateDialog.tsx')
+    expect(dialog).toContain('canEdit: boolean')
+    expect(dialog).toContain('{canEdit&&<button type="button" className="gate-reread"')
+    expect(app).toContain('canEdit={erpCanEdit} onToggle=')
+    expect(app).toContain('missing={factsGate.missing} canEdit={erpCanEdit}')
+  })
+
   it('产品目录库标题区删掉英文小标 PRODUCT CATALOG，主标题保留', () => {
     expect(catalogHeading, '英文小标已删').not.toContain('PRODUCT CATALOG')
     expect(catalogHeading, '主标题保留').toContain('产品目录库')

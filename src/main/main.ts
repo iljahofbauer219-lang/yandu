@@ -3422,28 +3422,27 @@ ipcMain.handle('candidate:list', () => database?.getCandidateWorkspace() ?? { pr
 ipcMain.handle('candidate:delete', (_event, request: CandidateUpdateRequest) => database?.setCandidatesDeleted(request, true))
 ipcMain.handle('candidate:restore', (_event, request: CandidateUpdateRequest) => database?.setCandidatesDeleted(request, false))
 ipcMain.handle('candidate:purge', (_event, request: CandidateUpdateRequest) => database?.purgeCandidates(request))
-ipcMain.handle('candidate:reread', async (_event, request: { platformCode: string; url: string }) => {
+ipcMain.handle('candidate:reread', async (_event, request: { platformCode: string; url: string }, accessToken: string) => {
   if (!database) throw new Error('候选商品数据库尚未初始化')
+  await requireInboundEditPermission(accessToken)
   if (!workspace) throw new Error('浏览器工作区未就绪')
   const facts = await workspace.rereadSupplyCandidate(request.url)
-  // 重读命中 EXACT 三级类目时同步写回仓库商品表，正式入库卡「原始类目」不再停留占位
-  const rereadCategory = (facts as { sourceCategory?: { status?: string; pathNames?: string[] } }).sourceCategory
-  if (rereadCategory && rereadCategory.status === 'EXACT' && (rereadCategory.pathNames?.length ?? 0) >= 2) {
-    database.updateSupplyWarehouseCategory(request.url, rereadCategory.pathNames?.[0] || '', rereadCategory.pathNames?.[1] || '', rereadCategory.pathNames?.[2] || '待细分')
-  }
-  // 空串/null 与降级类目不覆盖既有值：合并策略收敛在 mergeCandidateFacts（AppDatabase 写入时执行）
+  // 空串/null 与降级类目不覆盖既有值；仓库行与候选各自独立，候选被消费后仓库仍可重读
+  const warehouseFacts = database.updateSupplyWarehouseFacts(request.platformCode, request.url, facts)
   const merged = database.updateSupplyCandidateFacts(request.platformCode, request.url, facts)
-  const product = merged as unknown as CollectedSupplyProduct
+  const product = (merged || warehouseFacts || facts) as unknown as CollectedSupplyProduct
   const hasGigaIndex = product.gigaIndex !== null && product.gigaIndex !== undefined
   const score = hasGigaIndex ? Math.max(0, Math.min(100, Math.round(product.gigaIndex as number))) : 0
-  database.updateSupplyCandidateFacts(request.platformCode, request.url, {
+  const derived = {
     supplierBadges: hasGigaIndex ? ['GIGA_INDEX'] : [],
     score,
     grade: hasGigaIndex ? (score >= 80 ? 'A' : score >= 65 ? 'B' : 'C') : 'REJECTED',
     dataCompleteness: Math.round([product.imageUrl, product.priceText, product.shippingFeeText, product.sellableInventory !== null && product.sellableInventory !== undefined, hasGigaIndex, product.sourceCategory?.pathIds.length].filter(Boolean).length / 6 * 100),
     recommendation: hasGigaIndex ? `GIGA Index ${product.gigaIndex} · 候选重读` : product.gigaIndexText ? `GIGA Index ${product.gigaIndexText} · 非数值不评分` : 'GIGA Index待补采，暂不评分',
     riskFlags: [!product.priceText ? '价格待补采' : '', !product.supplierName ? '供应商待补采' : '', product.sourceCategory?.status !== 'EXACT' ? '类目待核实' : ''].filter(Boolean)
-  })
+  }
+  if (warehouseFacts) database.updateSupplyWarehouseFacts(request.platformCode, request.url, derived)
+  if (merged) database.updateSupplyCandidateFacts(request.platformCode, request.url, derived)
   return database.getCandidateWorkspace()
 })
 ipcMain.handle('selection:list', () => database?.getSelectionCatalog() ?? [])

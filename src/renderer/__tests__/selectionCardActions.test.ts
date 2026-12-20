@@ -16,7 +16,7 @@ describe('正式入库卡片操作', () => {
     let previous = -1
     for (const handler of handlers) { const index = actions.indexOf(handler); expect(index).toBeGreaterThan(previous); previous = index }
     expect(actions).toContain("disabled={!canEdit||!item.region||downloads[item.id]?.status!=='DOWNLOADED'}")
-    expect(actions).toContain('disabled={!canEdit||downloadingIds.has(item.id)}')
+    expect(actions).toContain('{canEdit&&<button disabled={downloadingIds.has(item.id)} onClick={()=>onDownload(item)}>{downloadLabel(item)}</button>}')
     expect(actions).toContain("copiedIds.includes(item.id)?'已抄送':'抄送货盘'")
     expect(actions).toContain('downloadLabel(item)')
     expect(css).toMatch(/\.supply-warehouse-page \.warehouse-card-actions \{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)[^}]*gap:var\(--yd-space-2\)/)

@@ -278,7 +278,7 @@ declare global {
         delete(request: CandidateUpdateRequest): Promise<CandidateWorkspace>
         restore(request: CandidateUpdateRequest): Promise<CandidateWorkspace>
         purge(request: CandidateUpdateRequest): Promise<CandidateWorkspace>
-        reread(request: { platformCode: string; url: string }): Promise<CandidateWorkspace>
+        reread(request: { platformCode: string; url: string }, accessToken: string): Promise<CandidateWorkspace>
       }
       selections: {
         list(): Promise<SelectionCatalogItem[]>
