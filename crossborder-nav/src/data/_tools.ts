@@ -1,7 +1,7 @@
 // ===== 跨境工具专页数据（方案1：延续首页风格） =====
 // logo 为 './logos/x' 相对资源，由页面用 asset(base) 解析为部署绝对路径
 
-export type ToolCat = 'select' | 'source'
+export type ToolCat = 'select' | 'source' | 'forwarder'
 
 export interface Tool {
   id: string
@@ -15,7 +15,8 @@ export interface Tool {
 export const TOOL_CATS: { key: ToolCat | 'all'; name: string }[] = [
   { key: 'all', name: '全部' },
   { key: 'select', name: '选品分析' },
-  { key: 'source', name: '采购插件' },
+  { key: 'source', name: '跨境ERP' },
+  { key: 'forwarder', name: '跨境货代' },
 ]
 
 export const TOOLS: Tool[] = [
@@ -42,5 +43,29 @@ export const TOOLS: Tool[] = [
     desc: '1688 AI 智能选品，按销售站点与销量追踪爆款趋势，支持批量图搜',
     cat: 'select',
     logo: './logos/8a91190fd890a67d.png',
+  },
+  {
+    id: 'miaoshou-erp',
+    name: '妙手ERP',
+    url: 'https://erp.91miaoshou.com/',
+    desc: '跨境电商 ERP，采集、刊登、定价、营销、订单一站式管理',
+    cat: 'source',
+    logo: './logos/6fe429805dc9f19d.png',
+  },
+  {
+    id: 'miaoshou-tms',
+    name: '妙手ERP货代',
+    url: 'https://erp.91miaoshou.com/tms.html',
+    desc: '货代打包、代贴单、代发货，支持 TikTok、Shopee、OZON、美客多等平台',
+    cat: 'forwarder',
+    logo: './logos/6fe429805dc9f19d.png',
+  },
+  {
+    id: 'huoxiaoyi',
+    name: '货小易',
+    url: 'https://www.huoxiaoyi.com/',
+    desc: '跨境电商订单代打包管理系统，支持 TikTok、Shopee 等平台',
+    cat: 'forwarder',
+    logo: './logos/88ec74bc5649eb25.png',
   },
 ]
