@@ -50,4 +50,5 @@ function boot(): void {
   }
 }
 
-if (typeof require !== 'undefined' && require.main === module) boot()
+// Electron 以应用入口加载本文件时 require.main 不等于本模块，只认 require.main 会静默不启动
+if (typeof require !== 'undefined' && (require.main === module || process.versions.electron)) boot()
