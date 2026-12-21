@@ -19,9 +19,11 @@ export const testTempDirFamilies = [
   'mac-updater-cache-',
   'maxkb-',
   'pp-storage-',
-  'realshift-',
   'report-artifact-test-',
+  'realshift-root-',
+  'realshift-test-user-data',
   'yandu-advisor-test-',
+  'yandu-boot-',
   'yandu-doc-e2e-'
 ]
 
