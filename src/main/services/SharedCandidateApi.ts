@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { readServerUrl } from '../serverConfig'
 import { isNetworkError } from '../../shared/networkError'
 
@@ -25,7 +26,7 @@ export class SharedCandidateApiError extends Error {
 
 export class SharedCandidateApi {
   constructor(
-    private readonly fetch: SharedCandidateFetch = globalThis.fetch as SharedCandidateFetch,
+    private readonly fetch: SharedCandidateFetch = net.fetch.bind(net) as unknown as SharedCandidateFetch,
     private readonly serverUrl = readServerUrl()
   ) {}
 
