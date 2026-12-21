@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { copyWorkspaceDeps } from './hot-workspace-deps.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HOT = process.env.YANDU_HOT_DIR || path.join(os.homedir(), 'yandu-hot')
@@ -40,29 +41,7 @@ fs.cpSync(path.join(root, 'dist', 'main'), path.join(HOT, 'main-dist'), { recurs
 fs.cpSync(path.join(root, 'dist', 'renderer'), path.join(HOT, 'renderer'), { recursive: true })
 // workspace 链接依赖（如 @sourcing/candidate-domain）不在打包 asar 的扁平 node_modules 里，
 // 外置目录必须自带其 package.json + dist，否则旧 bootloader 的回退解析会无限递归爆栈
-const hotNodeModules = path.join(HOT, 'main-dist', 'node_modules')
-const copyWorkspaceDeps = (names, seen = new Set()) => {
-  for (const name of names) {
-    if (seen.has(name)) continue
-    seen.add(name)
-    let real
-    try { real = fs.realpathSync(path.join(root, 'node_modules', name)) } catch { continue }
-    if (real.startsWith(path.join(root, 'node_modules') + path.sep)) continue
-    const pkgJson = JSON.parse(fs.readFileSync(path.join(real, 'package.json'), 'utf8'))
-    const dest = path.join(hotNodeModules, name)
-    fs.mkdirSync(path.dirname(dest), { recursive: true })
-    fs.cpSync(real, dest, {
-      recursive: true,
-      filter: (src) => {
-        const rel = path.relative(real, src)
-        return rel === '' || rel === 'package.json' || rel === 'dist' || rel.startsWith('dist' + path.sep)
-      },
-    })
-    console.log(`[hot:sync] 已随包携带 workspace 依赖 ${name}`)
-    copyWorkspaceDeps(Object.keys(pkgJson.dependencies ?? {}), seen)
-  }
-}
-copyWorkspaceDeps(Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).dependencies ?? {}))
+copyWorkspaceDeps(root, path.join(HOT, 'main-dist', 'node_modules'), (name) => console.log(`[hot:sync] 已随包携带 workspace 依赖 ${name}`))
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 // builtAt 必须沿用本次构建戳：restart-app.sh 用它比对「实际加载的构建」与 dist 构建，
 // 若在这里写同步时刻，两份时间永远不等，陈旧热更新就能伪装成最新构建蒙过门禁。

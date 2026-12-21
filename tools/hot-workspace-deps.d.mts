@@ -1,0 +1,1 @@
+export function copyWorkspaceDeps(root: string, destNodeModules: string, log?: (name: string) => void): void
