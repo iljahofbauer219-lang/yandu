@@ -153,7 +153,7 @@ export interface EbayListing {
 export interface EbayItemSpecific {
   name:string
   value:string
-  source?:'SOURCE_PAGE'|'ENUM_MATCH'|'AI'|'MANUAL'|'CATEGORY_DEFAULT'
+  source?:'SOURCE_PAGE'|'ENUM_MATCH'|'DESCRIPTION'|'AI'|'MANUAL'|'CATEGORY_DEFAULT'
   confidence?:'HIGH'|'MEDIUM'|'LOW'
   needsConfirmation?:boolean
   evidence?:string

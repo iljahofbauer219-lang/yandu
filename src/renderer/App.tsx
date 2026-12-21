@@ -49,6 +49,7 @@ import { ebayHardRequiredFieldsForRoute, formatFormGaps, formValuesFromInput, is
 import { resolveEbayListingTarget, resolveEbayListingTargetForProduct, ebayPublishRefFromUrl, buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../shared/ebayListingTarget'
 import { beginEbayPublishDraftCheck, failEbayPublishDraftCheck, type EbayPublishDraftVerificationState, type EbayVerifiedPublishDraft } from '../shared/ebayDraftDedup'
 import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilledRows, planEbaySpecificsFill } from '../shared/ebaySpecificsFillPlan'
+import { describeEbayFitmentPlan, type EbayFitmentPlan } from '../shared/ebayFitmentPlan'
 import { defaultEbayFixedFillPreset, migrateEbayFixedFillPresetV1, normalizeEbayFixedFillPreset, type EbayFixedFillPreset } from '../shared/ebayAutoFillPlan'
 import type { EbayProfitAutoFill } from '../shared/ebayPricingAutoFill'
 import { riskBadge } from '../shared/riskBadge'
@@ -5106,8 +5107,10 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   // R4：当前页签「自动填写/固定填写」两键＋按店铺持久化的固定预设。填写只作用于当前已打开的刊登页签，不新开草稿。
   const [ebayFillBusy,setEbayFillBusy]=useState<''|'auto'|'fixed'>('')
   const [ebayFixedPresetOpen,setEbayFixedPresetOpen]=useState(false)
+  // B3：适用性确认清单——自动填写前先列出将写进 eBay 的品牌/车型/年份/车款，确认后才写；取消则本次一个字段都不写。
+  const [fitmentConfirm,setFitmentConfirm]=useState<{productId:string;plan:EbayFitmentPlan}|null>(null)
   // W：预设弹窗/「刊登资料」抽屉为渲染层模态，内嵌 eBay 原生视图恒盖其上（含页内注入绿横幅），打开时隐藏、关闭恢复；复用既有 browser.hide/show，不新增 IPC。
-  useEffect(()=>{if(!active||activeTab!=='browser'||!activeStore)return;const overlayOpen=ebayFixedPresetOpen||(localEditorMode==='details'&&Boolean(localEditorProduct));if(overlayOpen){void window.desktop.browser.hide();return}void window.desktop.browser.show('web',ebayOwnTabId.current).catch(()=>undefined)},[active,ebayFixedPresetOpen,localEditorMode,localEditorProduct,activeTab,activeStore?.id])
+  useEffect(()=>{if(!active||activeTab!=='browser'||!activeStore)return;const overlayOpen=ebayFixedPresetOpen||Boolean(fitmentConfirm)||(localEditorMode==='details'&&Boolean(localEditorProduct));if(overlayOpen){void window.desktop.browser.hide();return}void window.desktop.browser.show('web',ebayOwnTabId.current).catch(()=>undefined)},[active,ebayFixedPresetOpen,fitmentConfirm,localEditorMode,localEditorProduct,activeTab,activeStore?.id])
   const [ebayFixedPresetDraft,setEbayFixedPresetDraft]=useState<EbayFixedFillPreset>(()=>defaultEbayFixedFillPreset())
   const [presetPolicyOptions,setPresetPolicyOptions]=useState<{paymentPolicy:Array<{id:string;text:string}>;shippingPolicy:Array<{id:string;text:string}>;returnPolicy:Array<{id:string;text:string}>}>({paymentPolicy:[],shippingPolicy:[],returnPolicy:[]})
   const ebayFixedPresetKey=activeStore?scopedStorageKey('ebay-fixed-fill-preset:v2',activeStore.id):''
@@ -5158,6 +5161,18 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const runCurrentTabFill=async(mode:'auto'|'fixed',targetId?:string)=>{
     const fillId=targetId||ebayFillTargetId
     if(!fillId){setEbayError('请先选定要填写的商品：本地产品「主图点击」或优品仓库「进入发布」');return null}
+    // B3：自动填写先取适用性计划——解析得出来就弹确认清单并整次停住，用户确认前一个字段都不落笔。
+    if(mode==='auto'){
+      try{
+        const plan=await window.desktop.ebay.fitmentPlan(fillId)
+        if(plan){setEbayError('');setFitmentConfirm({productId:fillId,plan});return null}
+      }catch{
+        // 取计划失败不阻断原有自动填写：按原口径直接落笔，适用性缺口由主进程在未填清单里点名。
+      }
+    }
+    return fillCurrentTabNow(fillId,mode)
+  }
+  const fillCurrentTabNow=async(fillId:string,mode:'auto'|'fixed')=>{
     setEbayFillBusy(mode);setEbayError('')
     try{
       const preset=mode==='fixed'?readEbayFixedPreset():undefined
@@ -5166,6 +5181,27 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
       return result
     }catch(reason){setEbayError(readableError(reason,'填写失败'));return null}
     finally{setEbayFillBusy('')}
+  }
+  // B3：确认后才按原口径填属性，再写适用性；任何一步失败都只上屏中文点名，绝不静默。
+  const confirmFitmentFill=async()=>{
+    const pending=fitmentConfirm
+    if(!pending)return
+    setFitmentConfirm(null)
+    const filled=await fillCurrentTabNow(pending.productId,'auto')
+    if(!filled)return
+    try{
+      const result=await window.desktop.ebay.applyFitment(pending.productId,pending.plan)
+      if(result.status==='APPLIED'){
+        const trims=result.selectedTrims.length?`共勾选 ${result.selectedTrims.length} 个车款（${result.selectedTrims.slice(0,8).join('、')}${result.selectedTrims.length>8?' 等':''}）`:'未勾选到车款，请在页面人工核对'
+        setNotice(`适用性已写入：品牌 ${pending.plan.make}、车型 ${pending.plan.model}、年份 ${pending.plan.years.join('、')}，${trims}。${result.warnings?.join(' ')||''}尚未提交，最终提交仍由您在 eBay 页面点击。`)
+      }else{
+        setEbayError(`适用性没有写入：${result.reason}`)
+      }
+    }catch(reason){setEbayError(readableError(reason,'写入适用性失败；请在 eBay 页面人工填写适用性'))}
+  }
+  const cancelFitmentFill=()=>{
+    setFitmentConfirm(null)
+    setNotice('已取消适用性确认：本次没有写入任何字段，eBay 页面保持原样。')
   }
   // 极简重构：浏览器侧「刊登资料」抽屉——按当前填写目标商品开本地编辑器的 details 态（仅eBay资料六段），
   // 与本地产品编辑共用同一 draft/保存/准备/读取链路；数据流零改动。
@@ -5216,7 +5252,10 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
         return {...current,itemSpecifics:list}
       })
       setSpecificsFilledAtByProduct(current=>({...current,[product.id]:at}))
-      setNotice(`类目属性已自动填写 ${fills.length} 项（本地匹配 ${rulePlan.fills.length}、AI 复核 ${llmRows.length}），未填 ${unfilled.length} 项：${unfilledText||'无'}。值仍可手改，保存新版本后随「保存并准备」写入 eBay 页。`)
+      // A4：规则档现在有三种来源——本地同名值、描述键值行原文、AI 复核；上屏按来源分开计数，免得把描述原文算进「本地匹配」。
+      const localCount=rulePlan.fills.filter(row=>row.source==='ENUM_MATCH').length
+      const descriptionCount=rulePlan.fills.filter(row=>row.source==='DESCRIPTION').length
+      setNotice(`类目属性已自动填写 ${fills.length} 项（本地匹配 ${localCount}、描述原文 ${descriptionCount}、AI 复核 ${llmRows.length}），未填 ${unfilled.length} 项：${unfilledText||'无'}。值仍可手改，保存新版本后随「保存并准备」写入 eBay 页。`)
     } finally {
       setBusy('')
     }
@@ -6131,6 +6170,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
       </div>
     </div>}
     {schedulePlanDraft&&<div className="ebay-store-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)closeScheduleDialog()}}><div className="ebay-store-dialog ebay-schedule-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="ebay-schedule-time-title"><header><div><h3 id="ebay-schedule-time-title">自动发布时间设置</h3>{scheduleScope?.kind==='product'?<p>只对「{localProducts.find(item=>item.id===scheduleScopeProductId)?.title||'该产品'}」生效，其它产品的时间设置不变。</p>:scheduleScope?.kind==='select'?<p>对当前列出的全部 {scheduledCandidates.length} 个产品生效。</p>:null}</div><button type="button" aria-label="关闭时间设置" onClick={closeScheduleDialog}>×</button></header><div className="ebay-schedule-plan"><div className="ebay-schedule-batch-panel"><div className="ebay-schedule-plan-head"><span>选取</span><span>目标时区</span><span>当地时间</span><span>北京时间</span><span>发布%</span></div>{schedulePlanDraft.rows.map((row,i)=>{const label=SCHEDULE_TZ_OPTIONS.find(o=>o.tz===row.tz)?.label||row.tz;const update=(patch:Partial<typeof row>)=>{setSchedulePlanError('');setSchedulePlanDraft({rows:schedulePlanDraft.rows.map((r,k)=>k===i?{...r,...patch}:r)})};return <div className="ebay-schedule-plan-row" key={row.tz}><span><input type="checkbox" aria-label={`选取${label}`} checked={row.selected} onChange={event=>setSchedulePlanDraft({rows:schedulePlanDraft.rows.map((r,k)=>k===i?{...r,selected:event.target.checked}:r),custom:{selected:false,minutes:schedulePlanDraft.custom?.minutes||30}})}/></span><span>{label}</span><span className="ebay-schedule-plan-times"><input type="time" value={row.start} onChange={event=>update({start:event.target.value})}/>–<input type="time" value={row.end} onChange={event=>update({end:event.target.value})}/></span><span className="ebay-schedule-beijing">{scheduleBeijingText(row.tz,row.start||'19:00',row.end||'21:00',new Date().toISOString())}</span><span className="ebay-schedule-plan-ratio"><input type="number" min={0} max={100} aria-label={`${label}发布比例`} value={row.ratio} onChange={event=>update({ratio:Number(event.target.value)||0})}/><em>%</em></span></div>})}</div><div className="ebay-schedule-custom-panel"><div className="ebay-schedule-custom-head"><span>选取</span><span>设置方式</span><span>发布分钟</span><span>北京时间</span><span>当地东部时间</span></div><div className="ebay-schedule-plan-row ebay-schedule-custom-row"><span><input type="radio" name="schedule-custom" aria-label="选取自行设置" checked={Boolean(schedulePlanDraft.custom?.selected)} onChange={()=>setSchedulePlanDraft({rows:schedulePlanDraft.rows.map(r=>({...r,selected:false})),custom:{selected:true,minutes:schedulePlanDraft.custom?.minutes||30}})}/></span><span>自行设置</span><span className="ebay-schedule-plan-times"><input type="number" min={1} aria-label="发布分钟" value={schedulePlanDraft.custom?.minutes??30} onChange={event=>setSchedulePlanDraft({...schedulePlanDraft,custom:{selected:true,minutes:Number(event.target.value)||0}})}/>分钟后</span><span className="ebay-schedule-beijing">{zonedDisplay(customRunIso(schedulePlanDraft.custom?.minutes||30,new Date().toISOString()),'Asia/Shanghai')}</span><span className="ebay-schedule-beijing">{zonedDisplay(customRunIso(schedulePlanDraft.custom?.minutes||30,new Date().toISOString()),'America/New_York')}</span></div></div></div>{schedulePlanError&&<p className="ebay-schedule-plan-error">{schedulePlanError}</p>}<footer>{scheduleScope?.kind==='product'&&scheduledPublish[scheduleScopeProductId]?.enabled&&<button type="button" onClick={()=>turnOffProductSchedule(scheduleScopeProductId)}>关闭自动发布</button>}<button type="button" onClick={closeScheduleDialog}>取消</button><button type="button" className="primary" onClick={()=>{if(scheduleScope?.kind==='product')confirmProductSchedule(scheduleScopeProductId);else if(scheduleScope?.kind==='select')confirmSelectSchedule();else confirmSchedulePlan()}}>确认</button></footer></div></div>}
+    {fitmentConfirm&&<div className="ebay-store-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)cancelFitmentFill()}}><div className="ebay-store-dialog ebay-fitment-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="ebay-fitment-confirm-title"><header><div><h3 id="ebay-fitment-confirm-title">适用性确认清单</h3><p>确认后才会把下列内容写进当前 eBay 刊登页的「适用性」，并按原口径自动填写类目属性；取消则本次一个字段都不写。</p></div><button type="button" aria-label="关闭" onClick={cancelFitmentFill}>×</button></header><ul className="ebay-fitment-confirm-list"><li><b>品牌</b><span>{fitmentConfirm.plan.make}</span></li><li><b>车型</b><span>{fitmentConfirm.plan.model}</span></li><li><b>年份</b><span>{fitmentConfirm.plan.years.join('、')}</span></li><li><b>车款</b><span>{fitmentConfirm.plan.trimKeywords.length?`只勾选名称同时含「${fitmentConfirm.plan.trimKeywords.join('」与「')}」的车款`:'按品牌＋车型＋年份全选全部车款'}</span></li></ul><p className="ebay-fitment-confirm-note">{describeEbayFitmentPlan(fitmentConfirm.plan)}</p><footer><button type="button" onClick={cancelFitmentFill}>取消</button><button type="button" className="primary" onClick={()=>void confirmFitmentFill()}>确认并自动填写</button></footer></div></div>}
     {storeFormOpen&&<div className="ebay-store-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&busy!=='create')setStoreFormOpen(false)}}><form className="ebay-store-dialog" role="dialog" aria-modal="true" aria-labelledby="ebay-store-dialog-title" onSubmit={event=>void submitStore(event)}><header><div><small>EBAY STORE</small><h3 id="ebay-store-dialog-title">添加 eBay 店铺</h3><p>保存店铺登录记录；密码使用 macOS 系统安全存储加密。</p></div><button type="button" aria-label="关闭" disabled={busy==='create'} onClick={()=>setStoreFormOpen(false)}>×</button></header><label>店名<span>*</span><input autoFocus value={storeDraft.name} onChange={event=>setStoreDraft(current=>({...current,name:event.target.value}))} placeholder="例如：美国主店" maxLength={80}/></label><label>eBay 登录账号<span>*</span><input value={storeDraft.username} onChange={event=>setStoreDraft(current=>({...current,username:event.target.value}))} autoComplete="off" placeholder="邮箱、手机号或用户名" maxLength={160}/></label><label>eBay 登录密码<span>*</span><input type="password" value={storeDraft.password} onChange={event=>setStoreDraft(current=>({...current,password:event.target.value}))} autoComplete="new-password" placeholder="输入当前店铺登录密码"/></label><div className="ebay-store-dialog-site"><span>浏览会话</span><b>按店铺独立保存，不与其他店铺共享</b></div><footer><button type="button" disabled={busy==='create'} onClick={()=>setStoreFormOpen(false)}>取消</button><button className="primary" type="submit" disabled={!storeDraft.name.trim()||!storeDraft.username.trim()||!storeDraft.password||busy==='create'}>{busy==='create'?'正在创建…':'确认添加'}</button></footer></form></div>}
   </section>
 }

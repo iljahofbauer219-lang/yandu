@@ -26,7 +26,8 @@ import type { SemanticExtractionResult, SemanticField } from '../../shared/seman
 import { EBAY_SITE_ROOT_DOMAINS, isEbayDotComHost } from '../../shared/ebaySites'
 import { buildNativeLanguageDp1, ebayDeliveryAlpha3, ebayNativeLanguage, isEbayListingFormUrl, parseEbayPreferencePost, readEbayDeliveryPostal, resolveEbayDeliveryCountry, resolvePostalRetention } from '../../shared/ebayDeliveryCountry'
 import { extractPolicyIdFromLabel } from '../../shared/ebayListingForm'
-import { resolveEbayListingTarget, resolveEbayListingTargetForProduct, ebayPublishRefFromUrl } from '../../shared/ebayListingTarget'
+import { resolveEbayListingTarget, resolveEbayListingTargetForProduct, ebayPublishRefFromUrl, type EbayPublishRef } from '../../shared/ebayListingTarget'
+import type { EbayFitmentPlan } from '../../shared/ebayFitmentPlan'
 import { chooseEbayDraftForReuse, type EbayDraftRow } from '../../shared/ebayDraftDedup'
 import { planEbayUploadMedia, classifyMediaInputAccept, planEbayMediaSync, type EbayUploadMediaPlanRow } from '../../shared/ebayUploadMediaPlan'
 import { EBAY_POLICY_MODEL_FIELDS, parseEbayPolicyModel, parseEbayPolicyModelChoices, type EbayPolicyModelChoices, type EbayPolicyModelField } from '../../shared/ebayPolicyModel'
@@ -2190,10 +2191,11 @@ export class BrowserWorkspace {
     return result
   }
 
-  async inspectEbayListingRequirements(accountId:string,listingId:string,title:string,categoryId=''):Promise<EbayLocalListingRequirements> {
+  async inspectEbayListingRequirements(accountId:string,listingId:string,title:string,categoryId='',publishRef:EbayPublishRef|null=null):Promise<EbayLocalListingRequirements> {
     // C5：开页与准备发布共用同一条 shared 路由判据——产品在架编号合法走修改页，否则按平台类目直入首次刊登页；
     // 两者都没有时不开必然报错的页签，把路由点名原句抛给操作员。
-    const target=resolveEbayListingTarget({itemId:listingId,categoryId})
+    // B1：带上该本地产品自己的 publishRef——静默读改读它已有的草稿页，不再每次另开一条空白 AddItem 多建空草稿。
+    const target=resolveEbayListingTarget({itemId:listingId,categoryId,publishRef})
     if(target.kind==='prelist')throw new Error(`读取刊登规则前还缺开页载体：${target.note}`)
     const reviseUrl=target.url
     const script=this.buildInspectRequirementsScript()
@@ -2339,6 +2341,11 @@ export class BrowserWorkspace {
           const controlName=control?(control.getAttribute('name')||''):(pillList?(pillList.getAttribute('aria-label')||''):'');
           const labelNode=(field&&field.querySelector('[class*="--label"]'))||(control&&control.id?document.querySelector('label[for="'+CSS.escape(control.id)+'"]'):null);
           const metaNode=field&&field.querySelector('button[class*="infotip__host"]');
+          // A1：现网必填/附加记号只挂在标签旁提示按钮的 aria-controls / aria-describedby 里（形如 [0[REQUIRED]] / [N[ADDITIONAL]]），
+          // 标签文字既没有星号也没有必填类名；控件 aria-invalid 是现网把空着的必填项标出来的另一条线索。
+          // 这里只抄原文，认不认得全留给 TS 侧（src/shared/ebayItemSpecificsModel.ts）。
+          const markNodes=[control,labelNode,...(field?[...field.querySelectorAll('button[class*="infotip"]')]:[])].filter(Boolean);
+          const requirementMarks=clean(markNodes.map(node=>(node.getAttribute('aria-controls')||'')+' '+(node.getAttribute('aria-describedby')||'')).join(' '));
           const valueNode=field&&field.querySelector('[class*="--value"]');
           const panelInput=field&&field.querySelector('[id^="search-box-"],[name^="search-box-"]');
           const anchor=field||control||pillList;
@@ -2356,6 +2363,8 @@ export class BrowserWorkspace {
             maxLength:control?(control.getAttribute('maxlength')||''):'',
             valueText:clean(valueNode&&valueNode.innerText),
             metaText:clean(metaNode&&metaNode.textContent),
+            requirementMarks,
+            ariaInvalid:control?(control.getAttribute('aria-invalid')||''):'',
             pills,
             hidden:anchor?!anchor.getClientRects().length:false,
             y:docY(anchor)
@@ -2428,10 +2437,12 @@ export class BrowserWorkspace {
             const multiList=panel.querySelector('.filter-menu__items');
             const list=multiList||panel.querySelector('.menu__items');
             const head=clean(((panel.querySelector('.se-filter-menu-button__list-menu')||panel).textContent)||'');
-            const total=Number(String((head.match(/out of\s+([\d,]+)\s+options/i)||[])[1]||'').replace(/,/g,''))||0;
+            // A2：中文界面头部是「显示 50 个选项（共 10187 个所有选项）」，只认英文 out of N options 会读不到总数；
+            // 读不到就记 0，绝不拿已渲染条数冒充总数（否则白名单会被假闭合，真值被挡在门外）。
+            const total=Number(String((head.match(/out of\s+([\d,]+)\s+options/i)||head.match(/共\s*([\d,]+)\s*个/)||[])[1]||'').replace(/,/g,''))||0;
             const opts=list?[...list.children].map(optionText).filter(t=>t&&t.length<80):[];
             row.menuOptions=opts;
-            row.menuOptionsTotal=total||opts.length;
+            row.menuOptionsTotal=total;
             row.menuMulti=Boolean(multiList);
           }catch(error){row.menuOptions=[];row.menuOptionsTotal=0;row.menuMulti=false}
         }
@@ -2888,6 +2899,34 @@ export class BrowserWorkspace {
     return {url,mode,filledFields:[...new Set(filledFields)],skippedFields:[...new Set(skippedFields)],warnings,inferredFields,filledAt:new Date().toISOString()}
   }
 
+  /**
+   * B2：把「适用性」按用户确认过的计划写进当前 eBay 页面（2026-12-16 用户拍板）。
+   * 只作用于当前已打开的刊登页签；页内任一步判失败都点取消不写入，并原样回传中文原因，绝不谎报已写。
+   */
+  async fillCurrentEbayFitment(accountId:string,plan:EbayFitmentPlan):Promise<{status:'APPLIED'|'SKIPPED';reason:string;selectedTrims:string[];url:string}> {
+    const tab=this.detailTabs.get(this.activeTabId)
+    if(!tab)throw new Error('当前没有打开的页签，请先在 eBay 浏览器打开刊登页')
+    const url=tab.view.webContents.getURL()
+    if(!/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(url))throw new Error(`当前页签不是 eBay 刊登页（${url.slice(0,80)}），适用性只写刊登页`)
+    const raw=await tab.view.webContents.executeJavaScript(this.buildFitmentWriteScript(plan),true) as {ok?:boolean;reason?:string;selectedTrims?:string[]}|null
+    const selectedTrims=Array.isArray(raw&&raw.selectedTrims)?raw!.selectedTrims as string[]:[]
+    if(!raw||!raw.ok)return {status:'SKIPPED',reason:(raw&&raw.reason)||'适用性写入脚本没有返回结果，按未写入处理，请在页面人工填写',selectedTrims,url}
+    return {status:'APPLIED',reason:'',selectedTrims,url}
+  }
+
+  /**
+   * B2：读回当前刊登页的「适用性」区块原文，供主进程判「页面已有车辆就不覆盖」。
+   * 只读不改：页内一个控件都不点。
+   */
+  async readEbayCurrentFitment(accountId:string):Promise<{url:string;hasBlock:boolean;empty:boolean;text:string}> {
+    const tab=this.detailTabs.get(this.activeTabId)
+    if(!tab)throw new Error('当前没有打开的页签，请先在 eBay 浏览器打开刊登页')
+    const url=tab.view.webContents.getURL()
+    if(!/^https:\/\/([a-z0-9-]+\.)*ebay\.com\/lstng\?/.test(url))throw new Error(`当前页签不是 eBay 刊登页（${url.slice(0,80)}），适用性只读刊登页`)
+    const raw=await tab.view.webContents.executeJavaScript(this.buildFitmentReadScript(),true) as {hasBlock?:boolean;empty?:boolean;text?:string}|null
+    return {url,hasBlock:Boolean(raw&&raw.hasBlock),empty:raw?Boolean(raw.empty):true,text:(raw&&raw.text)||''}
+  }
+
   /** R3 固定档页内脚本：只按描述符操作现网控件并逐段回读；不点任何最终提交按钮。 */
   private buildSpecificsWriteScript(specificsRows:Array<{name:string;value:string;control:EbayItemSpecificSlot['control'];inferred?:boolean;evidence?:string}>):string{
     return `(async()=>{
@@ -2902,21 +2941,28 @@ export class BrowserWorkspace {
         // 现网 specifics 默认折叠（「显示更多内容」/Show more），写前面行后还可能再折叠；
         // 不展开则靠后行不在 DOM，rowOf 查不到会被误报「页面没有该槽位」。
         const expandAll=async()=>{for(let i=0;i<4;i+=1){const scopeNow=document.querySelector('.summary__attributes')||document;const more=[...scopeNow.querySelectorAll('button,a')].find(el=>/显示更多内容|Show more/i.test(clean(el.textContent)));if(!more)return;more.click();await wait(600)}};
+        // 物品详情区块异步分段渲染：刚进刊登页时靠后的行还没进 DOM，开写前先等它出行。
+        for(let i=0;i<20;i+=1){if(document.querySelector('.summary__attributes--field'))break;await wait(500)}
         await expandAll();
         const out=[];
         for(const row of __yanduSpecificsWrite){
           let field=rowOf(row.name);
-          if(!field){await expandAll();field=rowOf(row.name)}
+          // 查不到不等于页面没有：区块还在渲染时会短暂缺行，展开并重试多轮仍没有才报缺槽位。
+          if(!field){for(let i=0;i<6&&!field;i+=1){await expandAll();await wait(800);field=rowOf(row.name)}}
           if(!field){out.push({name:row.name,settled:false,reason:'页面没有该槽位'});continue}
           try{
             if(row.control==='YESNO'){
               // V：推断行（inferred）若已有人工选中（任一 pill aria-pressed=true）不覆盖——五硬要求·不被覆盖。
               if(row.inferred&&[...field.querySelectorAll('button')].some(b=>b.getAttribute('aria-pressed')==='true')){out.push({name:row.name,settled:false,reason:'已有人工选中，不覆盖'});continue}
-              const pill=[...field.querySelectorAll('button')].find(b=>clean(b.textContent).toLowerCase()===row.value.toLowerCase());
+              const pillOf=()=>[...field.querySelectorAll('button')].find(b=>clean(b.textContent).toLowerCase()===row.value.toLowerCase());
+              const pill=pillOf();
               if(!pill){out.push({name:row.name,settled:false,reason:'页面没有该 Yes/No 选项'});continue}
-              pill.click();await wait(400);
-              const now=[...field.querySelectorAll('button')].find(b=>clean(b.textContent).toLowerCase()===row.value.toLowerCase());
-              const pressed=Boolean(now&&now.getAttribute('aria-pressed')==='true');
+              // 药丸选中态异步落定（实测可超过 400ms）：已选中直接判落定；点击后轮询回读，不再单读一次判死。
+              let pressed=pill.getAttribute('aria-pressed')==='true';
+              if(!pressed){
+                pill.click();
+                for(let i=0;i<10;i+=1){await wait(400);const now=pillOf();if(now&&now.getAttribute('aria-pressed')==='true'){pressed=true;break}}
+              }
               out.push({name:row.name,settled:pressed,reason:pressed?'':'点击后未落定'})
             } else if(row.control==='TEXT'||row.control==='TEXTAREA'){
               const input=field.querySelector('input.textbox__control,textarea.textbox__control');
@@ -2936,7 +2982,9 @@ export class BrowserWorkspace {
               const panel=await ensureOpen();
               if(!panel){out.push({name:row.name,settled:false,reason:'菜单面板没读到'});continue}
               const list=panel.querySelector('.filter-menu__items')||panel.querySelector('.menu__items');
-              if(!list){out.push({name:row.name,settled:false,reason:'此项无预设候选（eBay 自行输入），请在页面人工填写'});continue}
+              // 自行输入项（如 MPN）初始没有候选列表，但输入值后 eBay 动态给出「添加自定义值」候选；
+              // 有输入框就交给下方 pick 的检索+自定义值路径，既无列表又无输入框才点名人工。
+              if(!list&&!panel.querySelector('input[type="text"],input')){out.push({name:row.name,settled:false,reason:'此项无预设候选（eBay 自行输入），请在页面人工填写'});continue}
               const parts=row.control==='MENU_MULTI'?row.value.split(',').map(part=>clean(part)).filter(Boolean):[row.value];
               const findIn=(l,part)=>l?[...l.children].find(el=>optionText(el).toLowerCase()===part.toLowerCase())||null:null;
               const pick=async part=>{
@@ -2952,25 +3000,167 @@ export class BrowserWorkspace {
                   if(target){
                     // 现网选项是 div[role=menuitemradio/menuitemcheckbox]，直接点选项节点；点完验 aria-checked，未选中重试。
                     target.click();await wait(400);
-                    if(target.getAttribute('aria-checked')==='true')return target;
+                    if(target.getAttribute('aria-checked')==='true')return {ok:true,custom:false};
+                  }
+                  // A3：候选里真没有这个值时（典型是品牌不在 eBay 品牌库里），面板会给出「添加自定义值<值>」按钮，
+                  // 点它即可把原文真值落进去。全程不派发回车——回车会误触整页提交。
+                  if(p){
+                    const custom=[...p.querySelectorAll('button,a,[role="button"]')].find(el=>el.getClientRects().length&&/添加自定义值|add custom value/i.test(clean(el.textContent)));
+                    if(custom){
+                      custom.click();await wait(700);
+                      const lAfter=p.querySelector('.filter-menu__items')||p.querySelector('.menu__items');
+                      const added=lAfter?findIn(lAfter,part):null;
+                      if(added&&added.getAttribute('aria-checked')==='true')return {ok:true,custom:false};
+                      // 自定义值不在候选列表里，落定只认菜单按钮回读出的原文。
+                      if(clean(menu.textContent).toLowerCase()===part.toLowerCase())return {ok:true,custom:true};
+                    }
                   }
                 }
-                return null;
+                return {ok:false,custom:false};
               };
               let done=0;
-              for(const part of parts){const picked=await pick(part);if(picked)done+=1;else break}
+              const customDone=[];
+              for(const part of parts){const picked=await pick(part);if(!picked.ok)break;done+=1;if(picked.custom)customDone.push(part.toLowerCase())}
               // 落定读开面板时选项的 aria-checked（现网真选中态），绝不用整 field 文本 includes。
               const pNow=await ensureOpen();
               const lNow=pNow?(pNow.querySelector('.filter-menu__items')||pNow.querySelector('.menu__items')):null;
               const selected=lNow?[...lNow.children].filter(el=>el.getAttribute('aria-checked')==='true').map(optionText):[];
               if(pNow&&pNow.getClientRects().length){menu.click();await wait(300)}
-              const settled=done===parts.length&&parts.every(part=>selected.some(s=>s.toLowerCase()===part.toLowerCase()));
-              out.push({name:row.name,settled,reason:settled?'':(done<parts.length?'候选里没有该值':'回读未选中该值')})
+              const settled=done===parts.length&&parts.every(part=>customDone.includes(part.toLowerCase())||selected.some(s=>s.toLowerCase()===part.toLowerCase()));
+              out.push({name:row.name,settled,reason:settled?'':(done<parts.length?'候选里没有该值，且未能添加自定义值，请在页面人工填写':'回读未选中该值')})
             }
           }catch(error){out.push({name:row.name,settled:false,reason:'写入异常：'+(error&&error.message?error.message:'unknown')})}
         }
         return out;
       })()`
+  }
+
+  /**
+   * B2：适用性写入页内脚本——同源 iframe 里的三个级联下拉（品牌/车型/年份）＋车款树勾选＋保存。
+   * 任一步认不准就点取消（不写入）并回中文原因；只点适用性面板自己的按钮，绝不碰页面的最终提交。
+   */
+  private buildFitmentWriteScript(plan:EbayFitmentPlan):string{
+    return String.raw`(async()=>{
+      const __yanduFitment=${JSON.stringify(plan)};
+      const clean=t=>(t||'').replace(/\s+/g,' ').trim();
+      const wait=ms=>new Promise(r=>setTimeout(r,ms));
+      const frameOf=()=>document.querySelector('iframe[name="fitmentFrame"],div[data-testid="fitment-frame"] iframe');
+      const cancelOut=async()=>{try{const frame=frameOf();const doc=frame&&frame.contentDocument;const cancel=doc&&doc.querySelector('button[name="cancel"]');if(cancel){cancel.click();await wait(400)}}catch(error){}};
+      const fail=async reason=>{await cancelOut();return {ok:false,reason,selectedTrims:[]}};
+      const entry=[...document.querySelectorAll('button[aria-label]')].find(el=>/适用性|compatib/i.test(el.getAttribute('aria-label')||''));
+      if(!entry)return await fail('页面没有「适用性」编辑入口，请确认该类目支持适用性后人工填写');
+      entry.click();
+      let frame=null;
+      for(let i=0;i<25;i+=1){await wait(400);frame=frameOf();if(frame&&frame.contentDocument&&frame.contentDocument.querySelector('button[role="combobox"]'))break}
+      const doc=frame&&frame.contentDocument;
+      if(!doc)return await fail('适用性面板没有打开（内嵌框架未就绪），请在页面人工填写适用性');
+      const combos=()=>[...doc.querySelectorAll('button[role="combobox"]')].filter(el=>el.getClientRects().length);
+      const comboFor=key=>{const all=combos();return all.find(el=>new RegExp('filter'+key+'-','i').test(el.id||''))||all[key-1]||null};
+      const panelNode=combo=>{const root=combo&&combo.closest('.enhanced-select');return root?root.querySelector('.enhanced-select-options'):null};
+      const panelFor=combo=>{const p=panelNode(combo);return p&&p.getClientRects().length?p:null};
+      // 上一级选完后本下拉要异步拉候选才启用，一 disabled 就判失败会误报「下拉里没有该值」。
+      const waitEnabled=async key=>{for(let i=0;i<25;i+=1){const c=comboFor(key);if(c&&!c.disabled)return c;await wait(400)}return comboFor(key)};
+      const optionNodes=panel=>[...panel.querySelectorAll('li[data-index],li[title],[role="option"]')];
+      const textOf=el=>clean(el.getAttribute('title')||el.textContent||'');
+      const marked=el=>el.getAttribute('aria-selected')==='true'||el.getAttribute('aria-checked')==='true'||/\b(selected|checked|is-selected)\b/i.test(String(el.className||''));
+      const pickOption=async(key,label)=>{
+        const combo=await waitEnabled(key);
+        if(!combo||combo.disabled)return false;
+        // 面板只认本下拉自己的：选完上一级它那块面板不会自动关，取文档里第一个会把值输进上一层面板。
+        let panel=panelFor(combo);
+        if(!panel){combo.click();await wait(800);panel=panelFor(combo)}
+        if(!panel)return false;
+        const inp=panel.querySelector('input[type="text"],input[role="combobox"],input');
+        if(inp){
+          const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+          setter.call(inp,'');inp.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);
+          setter.call(inp,String(label));inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}));await wait(1300);
+        }
+        const want=String(label).toLowerCase();
+        const hit=optionNodes(panel).find(el=>textOf(el).toLowerCase()===want);
+        if(!hit)return false;
+        hit.click();await wait(600);
+        // 勾选态与按钮文本都是异步落定的（实测 1500ms 后才回读得到），单读一次会把已选误判成没选上。
+        let settled=false;
+        for(let i=0;i<12;i+=1){
+          const after=panelNode(combo);
+          const again=after?optionNodes(after).find(el=>textOf(el).toLowerCase()===want):null;
+          settled=Boolean(again&&marked(again))||clean(combo.textContent).toLowerCase().includes(want);
+          if(settled)break;
+          await wait(400);
+        }
+        // 选完关掉本下拉自己的面板，下一级才不会把值输进这一层。
+        const pNow=panelFor(combo);if(pNow){combo.click();await wait(400)}
+        return settled;
+      };
+      const makeApplied=await pickOption(1,__yanduFitment.make);
+      if(!makeApplied)return await fail('eBay 品牌下拉里没有「'+__yanduFitment.make+'」，请在页面人工填写适用性');
+      await wait(600);
+      const modelApplied=await pickOption(2,__yanduFitment.model);
+      if(!modelApplied)return await fail('eBay 车型下拉里没有「'+__yanduFitment.model+'」，请在页面人工填写适用性');
+      await wait(600);
+      const yearsApplied=[];
+      for(const year of __yanduFitment.years){
+        const ok=await pickOption(3,String(year));
+        if(!ok)return await fail('eBay 年份下拉里没有「'+year+'」，请在页面人工填写适用性');
+        yearsApplied.push(year);
+        await wait(300);
+      }
+      // 年份选完后车款树异步拉取：没有展开按钮不等于加载完（0 节点时也没有按钮），先等节点出现。
+      let allNodes=[];
+      for(let i=0;i<25;i+=1){
+        allNodes=[...doc.querySelectorAll('span.node-text[role="checkbox"]')].filter(el=>el.getClientRects().length);
+        if(allNodes.length)break;
+        await wait(600);
+      }
+      for(let pass=0;pass<6;pass+=1){
+        const collapsed=[...doc.querySelectorAll('button.expand-collapse-button[aria-expanded="false"]')].filter(el=>el.getClientRects().length);
+        if(!collapsed.length)break;
+        for(const el of collapsed){el.click();await wait(250)}
+        await wait(500);
+      }
+      allNodes=[...doc.querySelectorAll('span.node-text[role="checkbox"]')].filter(el=>el.getClientRects().length);
+      // l1-text 是父节点（如 Jeep Wrangler 2018），可勾选的车款叶子是不带 l1-text 的 node-text。
+      const leaves=allNodes.filter(el=>!String(el.className||'').includes('l1-text'));
+      const pool=leaves.length?leaves:allNodes;
+      const keywords=(__yanduFitment.trimKeywords||[]).map(k=>String(k).toLowerCase()).filter(Boolean);
+      const targets=keywords.length?pool.filter(el=>keywords.every(k=>clean(el.textContent).toLowerCase().includes(k))):pool;
+      const selectedTrims=[];
+      for(const el of targets){
+        if(el.getAttribute('aria-checked')!=='true'){el.click();await wait(250)}
+        if(el.getAttribute('aria-checked')==='true')selectedTrims.push(clean(el.textContent));
+      }
+      if(!selectedTrims.length){
+        const hint=keywords.length?'名称同时含「'+__yanduFitment.trimKeywords.join('」与「')+'」的':'可勾选的';
+        return await fail('车款树里没有'+hint+'车款，请人工勾选后保存');
+      }
+      const save=doc.querySelector('button[name="save-vehicles"]');
+      if(!save||save.disabled)return await fail('车款没有落定（保存按钮不可用），请人工勾选后保存');
+      save.click();await wait(1500);
+      const still=frameOf();
+      if(still&&still.getClientRects().length&&still.contentDocument&&still.contentDocument.querySelector('button[name="save-vehicles"]'))return await fail('点了保存但适用性面板没有关闭，按未写入处理，请在页面人工核对');
+      return {ok:true,reason:'',selectedTrims,makeApplied:__yanduFitment.make,modelApplied:__yanduFitment.model,yearsApplied};
+    })()`
+  }
+
+  /**
+   * B2：适用性读回页内脚本——只抄主页面「适用性」区块原文，一个控件都不点。
+   * 有没有车辆只认区块里出现年份这一条线索，方向偏向「已有车辆」：宁可不动，也绝不覆盖页面已有选择。
+   */
+  private buildFitmentReadScript():string{
+    return String.raw`(async()=>{
+      const clean=t=>(t||'').replace(/\s+/g,' ').trim();
+      const entry=[...document.querySelectorAll('button[aria-label]')].find(el=>/适用性|compatib/i.test(el.getAttribute('aria-label')||''));
+      const host=document.querySelector('div[data-testid="fitment-frame"]');
+      // 现网区块是 .smry.summary--fitments；summary__section/section 匹配不到时退 parentElement 只会拿到标题行。
+      let block=entry?(entry.closest('.summary--fitments,[class*="summary__section"],section')||entry.parentElement):null;
+      if(!block&&host)block=host.closest('.summary--fitments,[class*="summary__section"],section')||host.parentElement;
+      if(!block)return {hasBlock:false,empty:true,text:''};
+      const text=clean(block.innerText||block.textContent||'').slice(0,2000);
+      // 已有车辆摘要只有计数没有年份（已添加 10 款适用车辆 / 10 compatible vehicles added.），计数与年份都认。
+      const hasVehicles=/\b(?:19|20)\d{2}\b/.test(text)||/已添加\s*\d+\s*款适用车辆/.test(text)||/\d+\s+compatible vehicles added/i.test(text);
+      return {hasBlock:true,empty:!hasVehicles,text};
+    })()`
   }
 
   private buildFixedFillScript(targets:unknown[]):string{

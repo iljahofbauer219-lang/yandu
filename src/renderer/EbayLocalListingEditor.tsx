@@ -222,7 +222,7 @@ export default function EbayLocalListingEditor({product,draft,uploading,preparin
   const priceCurrency=draft.currency.trim().toUpperCase()||'USD'
   const priceSymbol=({USD:'$',GBP:'£',EUR:'€',CAD:'CA$',AUD:'A$',CNY:'¥',RMB:'¥'} as Record<string,string>)[priceCurrency]||priceCurrency
   const set=<K extends keyof EbayLocalProductUpdateInput>(key:K,value:EbayLocalProductUpdateInput[K])=>onChange({...draft,[key]:value})
-  const SOURCE_LABELS:Record<NonNullable<EbayItemSpecific['source']>,string>={SOURCE_PAGE:'源页抓取',ENUM_MATCH:'枚举匹配',AI:'AI 推断',MANUAL:'人工确认',CATEGORY_DEFAULT:'类目记忆'}
+  const SOURCE_LABELS:Record<NonNullable<EbayItemSpecific['source']>,string>={SOURCE_PAGE:'源页抓取',ENUM_MATCH:'枚举匹配',DESCRIPTION:'描述原文',AI:'AI 推断',MANUAL:'人工确认',CATEGORY_DEFAULT:'类目记忆'}
   const specifics=draft.itemSpecifics||[]
   const indexedSpecifics=specifics.map((item,index)=>({item,index}))
   const pendingSpecifics=indexedSpecifics.filter(entry=>Boolean(entry.item.needsConfirmation))

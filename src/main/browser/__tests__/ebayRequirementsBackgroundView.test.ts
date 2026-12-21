@@ -36,11 +36,11 @@ describe('读取刊登规则 · 后台视图读完即关', () => {
     expect(seg).toContain("throw ebayStoreViewError('请先打开当前eBay店铺浏览器')")
   })
   it('路由判据与读取脚本一字未改：prelist 仍当场点名、脚本仍由同一函数生成', () => {
-    expect(seg).toContain('const target=resolveEbayListingTarget({itemId:listingId,categoryId})')
+    expect(seg).toContain('const target=resolveEbayListingTarget({itemId:listingId,categoryId,publishRef})')
     expect(seg).toContain("if(target.kind==='prelist')throw new Error(`读取刊登规则前还缺开页载体：${target.note}`)")
     expect(seg).toContain('const script=this.buildInspectRequirementsScript()')
   })
-  it('主进程读取 IPC 仍走同一个函数（自动静默读与手动按钮共用）', () => {
-    expect(main).toContain('const requirements=await workspace.inspectEbayListingRequirements(`ebay:${storeId}`,listingId,title,categoryId)')
+  it('主进程读取 IPC 仍走同一个函数，并把该产品自己的 publishRef 传进去（不再每次另开空白 AddItem）', () => {
+    expect(main).toContain('const requirements=await workspace.inspectEbayListingRequirements(`ebay:${storeId}`,listingId,title,categoryId,tracked?.publishRef??null)')
   })
 })

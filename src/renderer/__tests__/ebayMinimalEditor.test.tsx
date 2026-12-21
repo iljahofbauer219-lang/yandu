@@ -90,7 +90,8 @@ describe('极简编辑器 · App.tsx 接线', () => {
     expect(inline).toContain('mode="core"')
   })
   it('W 隐藏原生视图扩展到 details 抽屉：抽屉开时隐藏、关闭恢复', () => {
-    expect(app()).toContain("const overlayOpen=ebayFixedPresetOpen||(localEditorMode==='details'&&Boolean(localEditorProduct))")
+    // 适用性确认清单同为渲染层模态（2026-12-16），一并纳入隐藏判据，否则内嵌原生视图会把清单盖住
+    expect(app()).toContain("const overlayOpen=ebayFixedPresetOpen||Boolean(fitmentConfirm)||(localEditorMode==='details'&&Boolean(localEditorProduct))")
   })
   it('线上发布页只留本地定时发布：交付页眉/验收中心/就绪横幅/逐商品发布卡片均已删除', () => {
     const source=app()

@@ -1,4 +1,5 @@
 import type { EbayItemSpecificSlot } from './ebayItemSpecificsModel'
+import { parseEbayDescriptionFacts } from './ebaySpecificsDescriptionFacts'
 
 /**
  * 「类目属性填写」的裁决层（H3，R2 口径：页内脚本只回 DOM 原文，匹配与校验全在这里离线可复算）。
@@ -7,7 +8,8 @@ import type { EbayItemSpecificSlot } from './ebayItemSpecificsModel'
  *   · 空值不收；Yes/No 槽位只收是/否语义并归一成现网原文 Yes/No；
  *   · 带候选值的槽位限现网 options 白名单（大小写归一到现网原文），静态没候选值的菜单行不拦真值；
  *   · 带长度上限的槽位（如 California Prop 65 Warning 0/800）超长不收。
- * 来源只有两种：ENUM_MATCH＝本地值匹配进槽位；AI＝LLM 复核后经同一套校验收下。编造的值进不来。
+ * 来源三种：ENUM_MATCH＝本地值匹配进槽位；DESCRIPTION＝描述键值行里的原文真值；AI＝LLM 复核后经同一套校验收下。
+ * 编造的值进不来：描述回落只认描述里写着的原文，且同样过上面每一道判据。
  */
 
 export interface EbaySpecificsFillFact {
@@ -25,7 +27,7 @@ export interface EbaySpecificsFillInput {
 export interface EbaySpecificsFillRow {
   name: string
   value: string
-  source: 'ENUM_MATCH' | 'AI'
+  source: 'ENUM_MATCH' | 'DESCRIPTION' | 'AI'
 }
 
 export interface EbaySpecificsFillPlan {
@@ -129,10 +131,11 @@ export function specificValueIssue(slot: EbayItemSpecificSlot, rawValue: string)
   return ''
 }
 
-/** 规则档：本地同名值匹配进槽位。人工值不覆盖、不收的值逐条点名原因。 */
+/** 规则档：本地同名值匹配进槽位；本地没有可用值时回落描述里的同名键值行原文。人工值不覆盖、不收的值逐条点名原因。 */
 export function planEbaySpecificsFill(slots: EbayItemSpecificSlot[], input: EbaySpecificsFillInput, existing: EbaySpecificsFillFact[] = []): EbaySpecificsFillPlan {
   const fills: EbaySpecificsFillRow[] = []
   const skipped: Array<{ name: string; reason: string }> = []
+  const described = parseEbayDescriptionFacts(input.descriptionText)
   const fillUnbranded = (slot: EbayItemSpecificSlot) => {
     const issue = specificValueIssue(slot, 'Unbranded')
     if (issue) skipped.push({ name: slot.name, reason: issue })
@@ -144,19 +147,25 @@ export function planEbaySpecificsFill(slots: EbayItemSpecificSlot[], input: Ebay
       skipped.push({ name: slot.name, reason: '已有人工值，不覆盖' })
       continue
     }
-    const fact = factForSlot(input.local, slot.name)
-    if (!fact || !fact.value.trim()) {
+    // 本地优先：本地有值就按本地走（本地值被校验拒收时也不改用描述，来源不许悄悄换）；
+    // 只有本地没有记录或记的是空值时，才回落描述键值行里的原文真值。
+    const local = factForSlot(input.local, slot.name)
+    const localValue = local?.value.trim() ? local.value : ''
+    const fromDescription = localValue ? null : factForSlot(described, slot.name)
+    const source: 'ENUM_MATCH' | 'DESCRIPTION' | null = localValue ? 'ENUM_MATCH' : fromDescription ? 'DESCRIPTION' : null
+    if (!source) {
       if (sameName(slot.name, 'Brand')) fillUnbranded(slot)
-      else skipped.push({ name: slot.name, reason: fact ? '值为空' : '本地没有该属性的记录' })
+      else skipped.push({ name: slot.name, reason: local ? '值为空' : '本地没有该属性的记录' })
       continue
     }
-    const issue = specificValueIssue(slot, fact.value)
+    const raw = localValue || fromDescription!.value
+    const issue = specificValueIssue(slot, raw)
     if (issue) {
       if (sameName(slot.name, 'Brand')) fillUnbranded(slot)
       else skipped.push({ name: slot.name, reason: issue })
       continue
     }
-    fills.push({ name: slot.name, value: normalizeSpecificValue(slot, fact.value), source: 'ENUM_MATCH' })
+    fills.push({ name: slot.name, value: normalizeSpecificValue(slot, raw), source })
   }
   return { fills, skipped }
 }

@@ -39,6 +39,7 @@ import { importProductUrl } from './services/ImageSourceService'
 import { downloadUrlsToLocalMedia, type LocalMediaDownloadResult } from './ebayLocalMediaFiles'
 import { EBAY_IMAGE_LIMIT } from '../shared/ebayUploadMediaPlan'
 import { applyLlmSpecificAnswers, ebaySpecificsLlmOptions, ebaySpecificsUnfilledRows, inferEbaySpecificsYesNo, planEbaySpecificsFill } from '../shared/ebaySpecificsFillPlan'
+import { planEbayFitment, type EbayFitmentPlan } from '../shared/ebayFitmentPlan'
 import { DEFAULT_SCHEDULE_PLAN, dueScheduledPublish, markScheduleFailure, normalizeSchedulePlan, normalizeScheduledPublish, type EbaySchedulePlan, type EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import { runScheduledPublishChain } from '../shared/scheduledPublishRun'
 import { verifyEbayPublishDrafts, chooseEbayDraftForReuse, createEbayDraftReadCache, createEbaySingleFlight, listEbayDuplicateDrafts, withEbayDraftUrl } from '../shared/ebayDraftDedup'
@@ -3775,7 +3776,9 @@ ipcMain.handle('ebay:local-products:visual-review', (_event, input:EbayImageVisu
 ipcMain.handle('ebay:local-products:requirements', async (_event, storeId:string, listingId:string, title:string, categoryId='', productId='') => {
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
   if(!database)throw new Error('数据库尚未初始化')
-  const requirements=await workspace.inspectEbayListingRequirements(`ebay:${storeId}`,listingId,title,categoryId)
+  // B1：带上该本地产品自己的 publishRef——静默读改读它已有的草稿页，不再每次另开一条空白 AddItem 多建空草稿。
+  const tracked=productId?database.getEbayLocalProducts().find(item=>item.id===productId):undefined
+  const requirements=await workspace.inspectEbayListingRequirements(`ebay:${storeId}`,listingId,title,categoryId,tracked?.publishRef??null)
   // D 批：读取成功即按产品 id 落库（section JSON+来源+时间），进编辑器时库态兜底种子；落库失败只点名不阻断。
   if(productId){
     try {
@@ -3877,12 +3880,15 @@ async function fillCurrentTabInternal(localProductId:string, mode:'auto'|'fixed'
   // S2：auto 档除legacy 11 项外，再按产品真实内容算类目属性填槽（规则别名＋LLM 真候选），交给当前页签写页。
   let specificsRows:Array<{name:string;value:string;control:EbayItemSpecificSlot['control'];inferred?:boolean;evidence?:string}>|undefined
   let specificsManual:Array<{name:string;reason:string}>|undefined
+  let fitmentPlan:EbayFitmentPlan|null=null
   if(mode==='auto'){
+    const details=product.snapshot.details
+    // B2：适用性只从标题与描述原文解析；解析不出就不写、只点名人工，绝不编造型号。
+    fitmentPlan=planEbayFitment({title:details.title||'',descriptionText:details.descriptionText||''})
     const section=database.getEbaySpecificsSection(product.id)?.section
       ??(product.platformCategoryId?database.getEbayCategorySpecificsSection(product.storeId,product.platformCategoryId)?.section:null)
       ??null
     if(section&&section.slots.length){
-      const details=product.snapshot.details
       const existing=details.itemSpecifics||[]
       const rulePlan=planEbaySpecificsFill(section.slots,{title:details.title||'',descriptionText:details.descriptionText||'',local:existing},existing)
       const filledNames=new Set(rulePlan.fills.map(row=>row.name))
@@ -3911,9 +3917,45 @@ async function fillCurrentTabInternal(localProductId:string, mode:'auto'|'fixed'
       specificsManual=ebaySpecificsUnfilledRows(section.slots,allFills,rulePlan.skipped).map(row=>({name:row.name,reason:row.reason==='本地没有该属性的记录'?'无源数据，需人工填写':row.reason}))
     }
   }
-  return workspace.fillCurrentEbayTab(`ebay:${product.storeId}`,product,mode,preset as Parameters<typeof workspace.fillCurrentEbayTab>[3],specificsRows,specificsManual)
+  const result=await workspace.fillCurrentEbayTab(`ebay:${product.storeId}`,product,mode,preset as Parameters<typeof workspace.fillCurrentEbayTab>[3],specificsRows,specificsManual)
+  // B2：自动填写没解析出适用性计划时，把适用性缺口写进未填清单，绝不静默跳过。
+  if(mode==='auto'&&!fitmentPlan)return {...result,skippedFields:[...result.skippedFields,'适用性（描述里没有可识别的车型信息，需人工填写）']}
+  return result
 }
 ipcMain.handle('ebay:fill-current-tab', async (_event, localProductId:string, mode:'auto'|'fixed', preset?:unknown) => fillCurrentTabInternal(localProductId,mode,preset))
+/**
+ * B2：适用性计划——只从产品自己的标题与描述原文解析，解析不出回 null（写页绝不编造型号）。
+ * 渲染层拿到计划后先弹「适用性确认清单」，用户确认了才调 apply。
+ */
+ipcMain.handle('ebay:fitment:plan', (_event, localProductId:string) => {
+  if(!database)throw new Error('数据库尚未初始化')
+  const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
+  if(!product)throw new Error('本地产品不存在或已删除')
+  const details=product.snapshot.details
+  return planEbayFitment({title:details.title||'',descriptionText:details.descriptionText||''})
+})
+/**
+ * B2：适用性写入——先读当前页有没有车辆，有就一律不覆盖（适用性是买家的筛选依据，覆盖会抹掉已有选择）；
+ * 写完把计划与实际勾选的车款落库，供下次进入发布编辑器时核对。
+ */
+ipcMain.handle('ebay:fitment:apply', async (_event, localProductId:string, plan:EbayFitmentPlan) => {
+  if(!database)throw new Error('数据库尚未初始化')
+  if(!workspace)throw new Error('应用内浏览器尚未初始化')
+  const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
+  if(!product)throw new Error('本地产品不存在或已删除')
+  const current=await workspace.readEbayCurrentFitment(`ebay:${product.storeId}`)
+  if(current.hasBlock&&!current.empty)return {status:'SKIPPED' as const,reason:'当前 eBay 页面已有适用性车辆，未覆盖；如需改写请先在页面清空适用性后再试',selectedTrims:[],url:current.url}
+  const result=await workspace.fillCurrentEbayFitment(`ebay:${product.storeId}`,plan)
+  if(result.status!=='APPLIED')return result
+  try{
+    database.saveEbayFitmentSection({productId:product.id,storeId:product.storeId,plan,applied:result.selectedTrims,sourceUrl:result.url,readAt:new Date().toISOString()})
+  }catch(error){
+    console.warn('[ebay-fitment] 适用性落库失败：', error instanceof Error?error.message:error)
+    return {...result,warnings:['适用性已写入 eBay 页面但未能写入本地库；下次进入发布编辑器不会显示已写入记录，请在页面核对']}
+  }
+  return result
+})
+ipcMain.handle('ebay:fitment:get', (_event, localProductId:string) => database?.getEbayFitmentSection(localProductId)??null)
 ipcMain.handle('ebay:save-current-draft', async (_event, localProductId?:string) => {
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
   if(!database)throw new Error('数据库尚未初始化')

@@ -46,6 +46,13 @@ export interface EbayItemSpecificsRawRow {
   menuButtonFound?: boolean
   /** J1：该行 field 里有没有自己的菜单面板容器（原文事实） */
   menuPanelFound?: boolean
+  /**
+   * 标签旁提示按钮的 aria 记号原文（aria-controls / aria-describedby 拼接）。
+   * 中文原生状态下必填/附加记号只在这里：[0[REQUIRED]] / [N[ADDITIONAL]]；标签文字里没有 * 也没有 required-field 类。
+   */
+  requirementMarks?: string
+  /** 控件 aria-invalid 原文；现网把空着的必填项标成 true */
+  ariaInvalid?: string
 }
 
 export interface EbayItemSpecificsRaw {
@@ -118,7 +125,13 @@ export function ebayMenuCaptureState(facts: {
   if (facts.menuButtonFound === undefined && facts.menuPanelFound === undefined) return { issue: '', freeText: false }
   const issue: EbayMenuCaptureIssue = facts.menuButtonFound === false ? 'NO_BUTTON'
     : facts.menuPanelFound !== true ? 'NO_PANEL' : 'NO_LIST'
-  return { issue, freeText: issue === 'NO_LIST' && /^enter your own$/i.test(clean(facts.panelPlaceholder)) }
+  // 自行输入＝面板里没有候选列表且占位明说「输入自己的内容」；英文判据必须锚定整串，
+  // 否则「Search or enter your own」这种带检索的占位会被误当成自行输入。
+  const placeholder = clean(facts.panelPlaceholder)
+  return {
+    issue,
+    freeText: issue === 'NO_LIST' && (/^enter your own$/i.test(placeholder) || /输入您?自己的内容/.test(placeholder))
+  }
 }
 
 /** 整段级原文：组标题带说明句、折叠开关两态文字、加属性按钮文字、折叠态行名清单。 */
@@ -191,19 +204,31 @@ export function parseEbayItemSpecificsSection(raw?: EbayItemSpecificsSectionRaw)
     const heading = headings.filter(item => item.y <= row.y).pop()
     const groupLabel = heading?.name || ''
     const meta = clean(row.metaText)
+    // 中文原生状态：必填/附加记号只在标签旁提示按钮的 aria 里（[0[REQUIRED]] / [N[ADDITIONAL]]），
+    // 组标题写「必填」而不是 Required；两样都读不到才回落旧判据。
+    const marks = clean(row.requirementMarks)
+    const markedRequired = /\[REQUIRED\]/i.test(marks)
+    const markedAdditional = /\[ADDITIONAL\]/i.test(marks)
     const menuState = control === 'MENU'
       ? ebayMenuCaptureState({ menuButtonFound: row.menuButtonFound, menuPanelFound: row.menuPanelFound, menuOptions: row.menuOptions, panelPlaceholder: placeholder })
       : { issue: '' as EbayMenuCaptureIssue, freeText: false }
+    const menuTotal = Number.isFinite(row.menuOptionsTotal) && (row.menuOptionsTotal as number) > 0 ? row.menuOptionsTotal as number : 0
     return {
       name,
-      group: /\[ESSENTIAL\]/i.test(id) ? 'ESSENTIAL'
-        : /\[OPTIONAL\]/i.test(id) ? 'OPTIONAL'
-          : /required|essential/i.test(groupLabel) ? 'ESSENTIAL'
-            : heading ? 'OPTIONAL'
-              : optionalY === undefined || row.y >= optionalY ? 'OPTIONAL' : 'ESSENTIAL',
+      group: markedRequired ? 'ESSENTIAL'
+        : markedAdditional ? 'OPTIONAL'
+          : /\[ESSENTIAL\]/i.test(id) ? 'ESSENTIAL'
+            : /\[OPTIONAL\]/i.test(id) ? 'OPTIONAL'
+              : /required|essential|必填/i.test(groupLabel) ? 'ESSENTIAL'
+                : heading ? 'OPTIONAL'
+                  : optionalY === undefined || row.y >= optionalY ? 'OPTIONAL' : 'ESSENTIAL',
       groupLabel,
       control: control === 'MENU' && row.menuMulti ? 'MENU_MULTI' : control,
-      required: /\*/.test(clean(row.labelText)) || /required-field/i.test(clean(row.labelClass)) || /required/i.test(groupLabel),
+      required: markedRequired
+        || /\*/.test(clean(row.labelText))
+        || /required-field/i.test(clean(row.labelClass))
+        || /required|必填/i.test(groupLabel)
+        || clean(row.ariaInvalid).toLowerCase() === 'true',
       placeholder,
       placeholderShown: control === 'MENU' ? value : placeholder,
       maxLength: Number.isFinite(maxLength) && maxLength > 0 ? maxLength : 0,
@@ -214,8 +239,9 @@ export function parseEbayItemSpecificsSection(raw?: EbayItemSpecificsSectionRaw)
       metaKind: TRENDING.test(meta) ? 'TRENDING' : meta ? 'SEARCH_COUNT' : '',
       options: pills.map(pill => ({ text: clean(pill?.text), pressed: Boolean(pill?.pressed) })),
       menuOptions: (row.menuOptions || []).map(item => clean(item)).filter(Boolean),
-      menuOptionsTotal: Number.isFinite(row.menuOptionsTotal) && (row.menuOptionsTotal as number) > 0 ? row.menuOptionsTotal as number : 0,
-      menuOptionsComplete: Boolean(row.menuOptions?.length) && (row.menuOptionsTotal || 0) <= (row.menuOptions || []).length,
+      menuOptionsTotal: menuTotal,
+      // 总数读不到（记 0）时绝不闭合白名单：拿已渲染条数冒充总数会把真值挡在门外。
+      menuOptionsComplete: Boolean(row.menuOptions?.length) && menuTotal > 0 && menuTotal <= (row.menuOptions || []).length,
       menuMulti: Boolean(row.menuMulti),
       menuCaptureIssue: menuState.issue,
       menuFreeText: menuState.freeText,

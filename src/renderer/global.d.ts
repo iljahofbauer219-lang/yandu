@@ -6,6 +6,7 @@ import type { EbayImageInspectionReport, EbayImageVisualInspectionReport, EbayIm
 import type { EbayVideoCapabilityVerificationRequest } from '../shared/contracts'
 import type { EbayBusinessPolicyKind, EbayLocalListingRequirements, EbayLocalRevisionPreparationResult, EbayStoreBusinessPolicy } from '../shared/contracts'
 import type { EbayItemSpecificsSection } from '../shared/ebayItemSpecificsModel'
+import type { EbayFitmentPlan } from '../shared/ebayFitmentPlan'
 import type { EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import type { EbayShortlistItem } from '../shared/ebayResearch'
 import type { EbayTitleDecision, EbayTitleDecisionInput, EbayImageStage, EbayStageFactCard, EbayStageGroundingRequest, EbayStageModelRecommendation, EbayStageStoryboardCard, EbayStageStoryboardRequest } from '../shared/contracts'
@@ -433,6 +434,9 @@ declare global {
         businessPolicies(storeId:string,kind?:EbayBusinessPolicyKind):Promise<EbayStoreBusinessPolicy[]>
         prepareLocalProductRevision(localProductId:string):Promise<EbayLocalRevisionPreparationResult>
         fillCurrentTab(localProductId:string, mode:'auto'|'fixed', preset?:unknown):Promise<{url:string;mode:string;filledFields:string[];skippedFields:string[];warnings:string[];inferredFields:string[];filledAt:string}>
+        fitmentPlan(localProductId:string):Promise<EbayFitmentPlan|null>
+        applyFitment(localProductId:string,plan:EbayFitmentPlan):Promise<{status:'APPLIED'|'SKIPPED';reason:string;selectedTrims:string[];url:string;warnings?:string[]}>
+        fitmentSection(localProductId:string):Promise<{plan:EbayFitmentPlan;applied:string[];sourceUrl:string;readAt:string}|null>
         saveCurrentDraft(localProductId?:string):Promise<{status:'SAVED'|'FAILED';url:string;message:string;savedAt:string;draftId:string;draftUrl:string}>
         draftRows(storeId:string):Promise<{rows:Array<{draftId:string;title:string;quantity:number|null;href:string;updatedText:string;order:number}>;pageOk:boolean;reason:string;url:string}>
         findActiveListingIdByTitle(title:string):Promise<{itemId:string;draftId?:string;url:string}>

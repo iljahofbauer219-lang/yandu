@@ -4,6 +4,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { CandidateCollectionRecord, CandidateCollectionRun, CandidateUpdateRequest, CandidateWorkspace, CollectedOzonProduct, CollectedSupplyProduct, CollectorDuplicateProduct, CollectorDuplicateStage, CollectorPluginImportResult, ComparisonCostSettings, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonPromotionResult, ComparisonRecordView, ComparisonSupplierMatch, ComparisonUpdateRequest, ComplianceAlert, ComplianceAlertStatus, ComplianceAuditEvent, ComplianceBatchRecheckResult, ComplianceCategoryTemplate, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementAction, ComplianceEnforcementCase, ComplianceEnforcementStatus, ComplianceFinding, ComplianceKnowledgeWorkspace, ComplianceProductProfile, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReleasePermit, ComplianceReviewStatus, ComplianceRule, ComplianceRuleDraft, ComplianceRuleVersion, ComplianceSource, ComplianceSourceChange, ComplianceSourceChangeDecision, ComplianceSourceChangeReviewResult, ComplianceTaskRecord, ComplianceTaskStatus, DelistedPalletItem, EbayAcceptanceBatch, EbayBusinessPolicyKind, EbayCategoryChange, EbayCategorySyncSummary, EbayCategoryWorkspace, EbayCollectedProduct, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayDirectoryProductScanCategory, EbayDirectoryProductSyncCheckpoint, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductSnapshot, EbayLocalProductSnapshotInput, EbayMarketResearchDecisionRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayProductDetails, EbayProductSyncChange, EbayProductSyncRun, EbayPublishComplianceValidation, EbayPublishTask, EbayScrapedPolicyOption, EbayStore, EbayStoreBusinessPolicy, EbayStoreCategory, EbayTitleDecision, EbayTitleDecisionInput, EbayTitleHandoff, EbayTitleStageDraft, EbayTitleStageDraftInput, EliminatedOrigin, EliminatedProductRecord, EliminatedRecordStatus, EliminateRequest, InboundErpIntakeInput, InboundOrigin, InboundProcessingItem, InboundSnapshot, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishDraftUpdate, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, SelectionCatalogItem, SelectionDecision, SelectionImportRequest, SelectionTask, SupplyProductDownload, SupplyWarehouseCode, SupplyWarehouseProduct } from '../../shared/contracts'
 import type { EbayItemSpecificsSection } from '../../shared/ebayItemSpecificsModel'
+import type { EbayFitmentPlan } from '../../shared/ebayFitmentPlan'
 import type { EbayShortlistItem, ResearchCollectedItem } from '../../shared/ebayResearch'
 import { complianceCheckFingerprint } from '../../shared/complianceFingerprint'
 import { PALLET_HOME_URLS } from '../../shared/supplyPlatformSessions'
@@ -399,6 +400,17 @@ export class AppDatabase {
         read_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (store_id, category_key)
+      );
+      /* B2：适用性（Compatibility）落库——记下当时确认过的计划与页面实际勾选的车款，
+         供下次进入发布编辑器时核对；不挂外键，产品删除后的孤儿行无害（读取只按现有产品 id 查）。 */
+      CREATE TABLE IF NOT EXISTS ebay_fitment_sections (
+        product_id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL,
+        plan_json TEXT NOT NULL,
+        applied_json TEXT NOT NULL DEFAULT '[]',
+        source_url TEXT NOT NULL DEFAULT '',
+        read_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS ebay_market_research (
         id TEXT PRIMARY KEY,
@@ -1903,6 +1915,29 @@ export class AppDatabase {
       return {section,sourceUrl:row.source_url||'',readAt:row.read_at||''}
     } catch {
       console.warn('[ebay-specifics-section] 持久化行内容损坏，按没读过处理：',productId)
+      return null
+    }
+  }
+
+  /**
+   * B2：适用性落库（2026-12-16 用户拍板）——按产品 id 整行 UPSERT 确认过的计划与页面实际勾选的车款。
+   * 坏 JSON 按没写过处理并点名，绝不抛错把编辑器带崩。
+   */
+  saveEbayFitmentSection(input:{productId:string;storeId:string;plan:EbayFitmentPlan;applied:string[];sourceUrl:string;readAt:string}):void {
+    const now=new Date().toISOString()
+    this.database.prepare(`INSERT INTO ebay_fitment_sections (product_id,store_id,plan_json,applied_json,source_url,read_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(product_id) DO UPDATE SET store_id=excluded.store_id,plan_json=excluded.plan_json,applied_json=excluded.applied_json,source_url=excluded.source_url,read_at=excluded.read_at,updated_at=excluded.updated_at`).run(input.productId,input.storeId,JSON.stringify(input.plan),JSON.stringify(input.applied||[]),input.sourceUrl||'',input.readAt||now,now)
+  }
+
+  getEbayFitmentSection(productId:string):{plan:EbayFitmentPlan;applied:string[];sourceUrl:string;readAt:string}|null {
+    const row=this.database.prepare('SELECT plan_json,applied_json,source_url,read_at FROM ebay_fitment_sections WHERE product_id=?').get(productId) as {plan_json:string;applied_json:string;source_url:string;read_at:string}|undefined
+    if(!row)return null
+    try {
+      const plan=JSON.parse(row.plan_json) as EbayFitmentPlan
+      if(!plan||typeof plan.make!=='string'||typeof plan.model!=='string'||!Array.isArray(plan.years))return null
+      const applied=JSON.parse(row.applied_json||'[]')
+      return {plan,applied:Array.isArray(applied)?applied.map(item=>String(item)):[],sourceUrl:row.source_url||'',readAt:row.read_at||''}
+    } catch {
+      console.warn('[ebay-fitment-section] 持久化行内容损坏，按没写过处理：',productId)
       return null
     }
   }
