@@ -24,6 +24,8 @@ import { SupplyProductDownloadService } from './services/SupplyProductDownloadSe
 import { AiAssetAuthError, recoverGeneratedMediaUrls, rehostVideoFileToServer } from './services/AiAssetRehostService'
 import { generatePersistedImage, savePersistedOptimizationDraft } from './services/AiImagePersistence'
 import { requireInboundEditPermission } from './services/InboundPermissionGuard'
+import { SharedCandidateCoordinator } from './services/SharedCandidateCoordinator'
+import { registerSharedCandidateIpc } from './ipc/sharedCandidateIpc'
 import { resolveMacUpdaterZipPath } from './macUpdaterCache'
 import { hasFreeSpaceForUpdate, UPDATE_REQUIRED_FREE_BYTES } from './updateFreeSpace'
 import { attachUpdaterDiagnostics, formatDownloadProgress } from './updateDiagnostics'
@@ -181,6 +183,7 @@ let mainWindow: BaseWindow | null = null
 let shellWebContents: Electron.WebContents | null = null
 let workspace: BrowserWorkspace | null = null
 let database: AppDatabase | null = null
+let sharedCandidates: SharedCandidateCoordinator | null = null
 let feishuBot: FeishuBotService | null = null
 let runningTaskId: string | null = null
 let complianceSyncScheduled = false
@@ -2261,6 +2264,7 @@ async function backfillDownloadEstimatedTotals(): Promise<void> {
 function createWindow() {
   registerMediaProtocol()
   database ??= new AppDatabase()
+  sharedCandidates ??= new SharedCandidateCoordinator({ store: database })
   scheduleComplianceSourceSync()
   void backfillDownloadEstimatedTotals()
   mainWindow = new BaseWindow({
@@ -3391,11 +3395,17 @@ ipcMain.handle('browser:collector:sync-server-collected', (_event, urls: string[
 ipcMain.handle('browser:collector:list', () => workspace?.getBuiltInCollectorState())
 ipcMain.handle('browser:collector:remove', (_event, url: string) => workspace?.removeBuiltInCollectorProduct(url))
 ipcMain.handle('browser:collector:cancel', () => workspace?.stopBuiltInCollector())
-ipcMain.handle('browser:collector:confirm', async () => {
+ipcMain.handle('browser:collector:confirm', async (_event, orgId: string, accessToken: string) => {
   if (!workspace) throw new Error('采集浏览器尚未初始化')
   const state = await workspace.getBuiltInCollectorState()
   const result = importCollectorProducts(validateBuiltInCollectorProducts(state.products))
   await workspace.stopBuiltInCollector()
+  if (orgId && accessToken && sharedCandidates) {
+    for (const platformCode of [...new Set(result.mapped.map(item => item.platformCode))]) {
+      const products = result.mapped.filter(item => item.platformCode === platformCode)
+      await sharedCandidates.enqueue(orgId, createCollectorTask(platformCode as SupplyPlatformCode), products, accessToken)
+    }
+  }
   return result
 })
 ipcMain.handle('browser:ebay-plugin:start', () => workspace?.startEbayPlugin())
@@ -3419,44 +3429,18 @@ ipcMain.handle('task:create', (_event, draft: SelectionTaskDraft) => {
 })
 
 ipcMain.handle('task:latest', () => database?.getLatestWorkspace() ?? null)
-ipcMain.handle('candidate:list', () => database?.getCandidateWorkspace() ?? { products: [], supplyProducts: [], runs: [], records: [] })
-ipcMain.handle('candidate:delete', (_event, request: CandidateUpdateRequest) => database?.setCandidatesDeleted(request, true))
-ipcMain.handle('candidate:restore', (_event, request: CandidateUpdateRequest) => database?.setCandidatesDeleted(request, false))
-ipcMain.handle('candidate:purge', (_event, request: CandidateUpdateRequest) => database?.purgeCandidates(request))
-ipcMain.handle('candidate:reread', async (_event, request: { platformCode: string; url: string }, accessToken: string) => {
-  if (!database) throw new Error('候选商品数据库尚未初始化')
-  await requireInboundEditPermission(accessToken)
-  if (!workspace) throw new Error('浏览器工作区未就绪')
-  const facts = await workspace.rereadSupplyCandidate(request.url)
-  // 空串/null 与降级类目不覆盖既有值；仓库行与候选各自独立，候选被消费后仓库仍可重读
-  const warehouseFacts = database.updateSupplyWarehouseFacts(request.platformCode, request.url, facts)
-  const merged = database.updateSupplyCandidateFacts(request.platformCode, request.url, facts)
-  const product = (merged || warehouseFacts || facts) as unknown as CollectedSupplyProduct
-  const hasGigaIndex = product.gigaIndex !== null && product.gigaIndex !== undefined
-  const score = hasGigaIndex ? Math.max(0, Math.min(100, Math.round(product.gigaIndex as number))) : 0
-  const derived = {
-    supplierBadges: hasGigaIndex ? ['GIGA_INDEX'] : [],
-    score,
-    grade: hasGigaIndex ? (score >= 80 ? 'A' : score >= 65 ? 'B' : 'C') : 'REJECTED',
-    dataCompleteness: Math.round([product.imageUrl, product.priceText, product.shippingFeeText, product.sellableInventory !== null && product.sellableInventory !== undefined, hasGigaIndex, product.sourceCategory?.pathIds.length].filter(Boolean).length / 6 * 100),
-    recommendation: hasGigaIndex ? `GIGA Index ${product.gigaIndex} · 候选重读` : product.gigaIndexText ? `GIGA Index ${product.gigaIndexText} · 非数值不评分` : 'GIGA Index待补采，暂不评分',
-    riskFlags: [!product.priceText ? '价格待补采' : '', !product.supplierName ? '供应商待补采' : '', product.sourceCategory?.status !== 'EXACT' ? '类目待核实' : ''].filter(Boolean)
-  }
-  if (warehouseFacts) database.updateSupplyWarehouseFacts(request.platformCode, request.url, derived)
-  if (merged) database.updateSupplyCandidateFacts(request.platformCode, request.url, derived)
-  return database.getCandidateWorkspace()
+registerSharedCandidateIpc({
+  handle: (channel, listener) => ipcMain.handle(channel, listener as never),
+  getDatabase: () => database,
+  getWorkspace: () => workspace,
+  getCoordinator: () => sharedCandidates,
+  requireEditPermission: requireInboundEditPermission
 })
 ipcMain.handle('selection:list', () => database?.getSelectionCatalog() ?? [])
 ipcMain.handle('selection:import', (_event, request: SelectionImportRequest) => database?.importSelection(request))
 ipcMain.handle('selection:decide', (_event, id: string, decision: SelectionDecision) => database?.updateSelectionDecision(id, decision))
 ipcMain.handle('selection:categorize', (_event, id: string, category: string, subcategory: string, tertiaryCategory: string) => database?.updateSelectionCategory(id, category, subcategory, tertiaryCategory))
 ipcMain.handle('selection:return-to-candidates', (_event, id: string) => database?.returnSelectionToCandidates(id))
-ipcMain.handle('elimination:list', () => database?.listEliminatedProducts() ?? [])
-ipcMain.handle('elimination:eliminate', (_event, input: EliminateRequest) => database?.eliminateProduct(input))
-ipcMain.handle('elimination:reenable', (_event, id: string) => database?.reenableEliminated(id))
-ipcMain.handle('elimination:delete', (_event, ids: string[]) => database?.deleteEliminated(ids ?? []))
-ipcMain.handle('elimination:settings:get', (_event, key: string) => database?.getEliminationSetting(key) ?? '')
-ipcMain.handle('elimination:settings:set', (_event, key: string, value: string) => database?.setEliminationSetting(key, value))
 ipcMain.handle('comparison:list', () => database?.getComparisons() ?? [])
 ipcMain.handle('comparison:import', (_event, request: ComparisonImportRequest) => database?.importComparison(request))
 ipcMain.handle('comparison:update', (_event, request: ComparisonUpdateRequest) => database?.updateComparison(request))

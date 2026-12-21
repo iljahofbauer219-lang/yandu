@@ -1,18 +1,23 @@
 import { randomUUID } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
+import { candidateUrlKey, deriveSupplyCandidateFacts, fingerprintSharedCandidateImport, mergeCandidateFacts, supplyCandidateIdentity } from '@sourcing/candidate-domain'
 import { prisma } from '../../lib/prisma.js'
 import { httpError } from '../../lib/errors.js'
-import { isUsableCandidateImage, planCollectedMarksBackfill, type CollectedMarkBackfillItem } from './utils.js'
+import { planCollectedMarksBackfill, type CollectedMarkBackfillItem } from './utils.js'
 import type {
   CandidateCollectionRecord,
   CandidateCollectionRun,
+  CandidateFactsPatch,
   CandidateUpdateRequest,
   CandidateWorkspace,
   CollectedOzonProduct,
   CollectedSupplyProduct,
   CollectorDuplicateProduct,
   CollectorDuplicateStage,
-  CollectorPluginImportResult,
+  SharedCandidateDecision,
+  SharedCandidateDisposition,
+  SharedCandidateImportRequest,
+  SharedCandidateImportResult,
   ComparisonCostSettings,
   ComparisonImportRequest,
   ComparisonPromotionRequest,
@@ -76,8 +81,7 @@ export class CollectionRepository {
   // ---------------------------------------------------------------- intake 去重登记
 
   private intakeIdentity(platformCode: string, productId: string, url: string) {
-    const normalizedId = productId.trim()
-    return normalizedId ? `${platformCode}:${normalizedId}` : `${platformCode}:URL:${url}`
+    return supplyCandidateIdentity({ platformCode, productId, url })
   }
 
   private async registerProductIntake(platformCode: string, productId: string, url: string, title: string, stage: CollectorDuplicateStage, seenAt: string, deletedAt: string | null = null) {
@@ -126,6 +130,13 @@ export class CollectionRepository {
         AND (payload->>'productId' = ${product.productId} OR url = ${product.url})
       LIMIT 1`
     if (candidate.length) return { platformCode: product.platformCode, productId: product.productId, title: product.title, stage: 'CANDIDATE', message: '该商品已在采集候选' }
+    const deletedCandidate = await this.db.$queryRaw<Array<{ url: string }>>`
+      SELECT url FROM supply_candidates
+      WHERE org_id = ${this.orgId} AND deleted_at IS NOT NULL
+        AND COALESCE(payload->>'platformCode', '1688') = ${product.platformCode}
+        AND (payload->>'productId' = ${product.productId} OR url = ${product.url})
+      LIMIT 1`
+    if (deletedCandidate.length) return { platformCode: product.platformCode, productId: product.productId, title: product.title, stage: 'HISTORY', message: '该商品曾收录，已从候选删除' }
     const history = await this.db.productIntakeRegistry.findUnique({
       where: { orgId_identityKey: { orgId: this.orgId, identityKey } },
       select: { identityKey: true }
@@ -391,72 +402,108 @@ export class CollectionRepository {
     })
   }
 
-  async importPluginSupplyCandidates(task: SelectionTask, products: CollectedSupplyProduct[]): Promise<CollectorPluginImportResult> {
-    if (!products.length) return { imported: 0, updated: 0, total: 0, blocked: 0, duplicates: [] }
-    const duplicates: CollectorDuplicateProduct[] = []
-    const accepted: CollectedSupplyProduct[] = []
-    const incoming = new Set<string>()
-    for (const product of products) {
-      const identity = this.intakeIdentity(product.platformCode, product.productId, product.url)
-      const duplicate = await this.duplicateForProduct(product)
-      if (duplicate) duplicates.push(duplicate)
-      else if (incoming.has(identity)) duplicates.push({ platformCode: product.platformCode, productId: product.productId, title: product.title, stage: 'CANDIDATE', message: '本次选择中存在重复商品' })
-      else {
-        incoming.add(identity)
-        accepted.push(product)
-      }
-    }
-    if (!accepted.length) {
-      const rows = await this.db.$queryRaw<Array<{ total: bigint }>>`
-        SELECT COUNT(DISTINCT url) AS total FROM supply_candidates
-        WHERE org_id = ${this.orgId} AND deleted_at IS NULL AND COALESCE(payload->>'platformCode', '1688') = ${task.supplyPlatforms[0]}`
-      return { imported: 0, updated: 0, total: Number(rows[0]?.total || 0), blocked: duplicates.length, duplicates }
-    }
-    await this.saveTask(task)
-    const now = new Date().toISOString()
-    const runId = randomUUID()
-    await this.inTx(async repo => {
-      for (const [index, product] of accepted.entries()) {
-        const previousRows = await repo.db.$queryRaw<Array<{ payload: unknown }>>`
-          SELECT p.payload FROM supply_candidates p
-          JOIN selection_tasks t ON t.id = p.task_id AND t.org_id = p.org_id
-          WHERE p.org_id = ${repo.orgId} AND p.url = ${product.url} AND COALESCE(p.payload->>'platformCode', '1688') = ${product.platformCode}
-          ORDER BY t.created_at DESC`
-        const previousProducts = previousRows.map(row => parsePayload<CollectedSupplyProduct>(row.payload))
-        let imageUrl = product.imageUrl
-        if (!isUsableCandidateImage(imageUrl)) {
-          const existing = previousProducts.map(item => item.imageUrl).find(isUsableCandidateImage)
-          if (existing) imageUrl = existing
-        }
-        const previousCategory = previousProducts.map(item => item.sourceCategory).find(Boolean)
-        const categoryRank = (status?: string) => status === 'EXACT' ? 3 : status === 'PARTIAL' ? 2 : status === 'NEEDS_REVIEW' ? 1 : 0
-        const sourceCategory = categoryRank(previousCategory?.status) > categoryRank(product.sourceCategory?.status) ? previousCategory : product.sourceCategory
-        const savedProduct = { ...product, imageUrl, sourceCategory }
-        await repo.db.supplyCandidate.upsert({
-          where: { taskId_url: { taskId: task.id, url: product.url } },
-          create: { taskId: task.id, orgId: repo.orgId, url: product.url, payload: savedProduct as unknown as Prisma.JsonObject, score: product.score, selected: 0, sortOrder: index },
-          update: { payload: savedProduct as unknown as Prisma.JsonObject, score: product.score, selected: 0, sortOrder: index, deletedAt: null }
+  async importSharedCandidates(request: SharedCandidateImportRequest): Promise<{ result: SharedCandidateImportResult; replayed: boolean }> {
+    const requestFingerprint = fingerprintSharedCandidateImport(request)
+    return this.inTx(async repo => {
+      if (request.operationId) {
+        await repo.db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`${repo.orgId}:${request.operationId}`}))::text AS locked`
+        const operation = await repo.db.sharedCandidateImportOperation.findUnique({
+          where: { orgId_operationId: { orgId: repo.orgId, operationId: request.operationId } }
         })
-        await repo.registerProductIntake(product.platformCode, product.productId, product.url, product.title, 'CANDIDATE', now)
-      }
-      await repo.db.candidateCollectionRun.create({
-        data: {
-          id: runId, orgId: repo.orgId, taskId: task.id, candidateArea: 'SUPPLY', platformCode: task.supplyPlatforms[0] || '1688',
-          collectionMethod: 'PRODUCT_URL', sourceEntry: '内置选择采集', requestedCount: products.length, collectedCount: accepted.length,
-          newCount: accepted.length, updatedCount: 0, selectedCount: 0, status: 'COMPLETED', startedAt: now, completedAt: now
+        if (operation && operation.requestFingerprint !== requestFingerprint) {
+          throw httpError(409, 'SHARED_IMPORT_OPERATION_CONFLICT', '共享导入操作编号已用于其他内容，请保留记录并联系管理员核对')
         }
-      })
-      await repo.db.candidateCollectionRecord.createMany({
-        data: accepted.map((product, index) => ({
-          collectionRunId: runId, orgId: repo.orgId, candidateArea: 'SUPPLY', candidateKey: `${product.platformCode}:${product.url}`,
-          platformCode: product.platformCode, collectionMethod: 'PRODUCT_URL', sourceEntry: '内置选择采集', sourceRank: index, collectedAt: now
-        }))
-      })
+        if (operation?.response) {
+          return { result: operation.response as unknown as SharedCandidateImportResult, replayed: true }
+        }
+        if (!operation) {
+          await repo.db.sharedCandidateImportOperation.create({
+            data: { orgId: repo.orgId, operationId: request.operationId, requestFingerprint }
+          })
+        }
+      }
+
+      const duplicates: CollectorDuplicateProduct[] = []
+      const decisions: SharedCandidateDecision[] = []
+      const accepted: CollectedSupplyProduct[] = []
+      const incoming = new Set<string>()
+      const identities = [...new Set(request.products.map(product => supplyCandidateIdentity(product)))].sort()
+      for (const identity of identities) {
+        await repo.db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`${repo.orgId}:${identity}`}))::text AS locked`
+      }
+      const addDecision = (product: CollectedSupplyProduct, disposition: SharedCandidateDisposition, message: string) => {
+        decisions.push({
+          operationId: request.operationId ?? '',
+          candidateKey: candidateUrlKey(product),
+          identityKey: supplyCandidateIdentity(product),
+          disposition,
+          message
+        })
+      }
+      for (const product of request.products) {
+        const identity = supplyCandidateIdentity(product)
+        const duplicate = await repo.duplicateForProduct(product)
+        if (duplicate) {
+          duplicates.push(duplicate)
+          addDecision(product, duplicate.stage === 'CANDIDATE' ? 'ACTIVE_CANDIDATE' : duplicate.stage, duplicate.message)
+        } else if (incoming.has(identity)) {
+          const message = '本次选择中存在重复商品'
+          duplicates.push({ platformCode: product.platformCode, productId: product.productId, title: product.title, stage: 'CANDIDATE', message })
+          addDecision(product, 'BATCH_DUPLICATE', message)
+        } else {
+          incoming.add(identity)
+          accepted.push(product)
+          addDecision(product, 'INSERTED', '已加入共享候选')
+        }
+      }
+
+      const now = new Date().toISOString()
+      if (accepted.length) {
+        await repo.saveTask(request.task)
+        const runId = randomUUID()
+        for (const [index, product] of accepted.entries()) {
+          await repo.db.supplyCandidate.create({
+            data: { taskId: request.task.id, orgId: repo.orgId, url: product.url, payload: product as unknown as Prisma.JsonObject, score: product.score, selected: 0, sortOrder: index }
+          })
+          await repo.registerProductIntake(product.platformCode, product.productId, product.url, product.title, 'CANDIDATE', now)
+        }
+        await repo.db.candidateCollectionRun.create({
+          data: {
+            id: runId, orgId: repo.orgId, taskId: request.task.id, candidateArea: 'SUPPLY', platformCode: request.task.supplyPlatforms[0] || '1688',
+            collectionMethod: 'PRODUCT_URL', sourceEntry: '内置选择采集', requestedCount: request.products.length, collectedCount: accepted.length,
+            newCount: accepted.length, updatedCount: 0, selectedCount: 0, status: 'COMPLETED', startedAt: now, completedAt: now
+          }
+        })
+        await repo.db.candidateCollectionRecord.createMany({
+          data: accepted.map((product, index) => ({
+            collectionRunId: runId, orgId: repo.orgId, candidateArea: 'SUPPLY', candidateKey: candidateUrlKey(product),
+            platformCode: product.platformCode, collectionMethod: 'PRODUCT_URL', sourceEntry: '内置选择采集', sourceRank: index, collectedAt: now
+          }))
+        })
+      }
+
+      const rows = request.products.length
+        ? await repo.db.$queryRaw<Array<{ total: bigint }>>`
+          SELECT COUNT(DISTINCT url) AS total FROM supply_candidates
+          WHERE org_id = ${repo.orgId} AND deleted_at IS NULL AND COALESCE(payload->>'platformCode', '1688') = ${request.task.supplyPlatforms[0]}`
+        : []
+      const result: SharedCandidateImportResult = {
+        imported: accepted.length,
+        updated: 0,
+        total: Number(rows[0]?.total || 0),
+        blocked: duplicates.length,
+        duplicates,
+        decisions,
+        workspace: await repo.getCandidateWorkspace()
+      }
+      if (request.operationId) {
+        await repo.db.sharedCandidateImportOperation.update({
+          where: { orgId_operationId: { orgId: repo.orgId, operationId: request.operationId } },
+          data: { response: result as unknown as Prisma.JsonObject, completedAt: new Date() }
+        })
+      }
+      return { result, replayed: false }
     })
-    const rows = await this.db.$queryRaw<Array<{ total: bigint }>>`
-      SELECT COUNT(DISTINCT url) AS total FROM supply_candidates
-      WHERE org_id = ${this.orgId} AND deleted_at IS NULL AND COALESCE(payload->>'platformCode', '1688') = ${task.supplyPlatforms[0]}`
-    return { imported: accepted.length, updated: 0, total: Number(rows[0]?.total || 0), blocked: duplicates.length, duplicates }
   }
 
   // ---------------------------------------------------------------- 候选工作区
@@ -485,6 +532,68 @@ export class CollectionRepository {
       products: productRows.map(item => parsePayload<CollectedOzonProduct>(item.payload)),
       supplyProducts: supplyRows.map(item => parsePayload<CollectedSupplyProduct>(item.payload))
     }
+  }
+
+  async rereadCandidateFacts(request: {
+    platformCode: string
+    url: string
+    facts: CandidateFactsPatch
+  }): Promise<{ workspace: CandidateWorkspace; facts: CollectedSupplyProduct }> {
+    return this.inTx(async repo => {
+      const candidateRows = await repo.db.$queryRaw<Array<{ taskId: string; url: string; payload: unknown }>>`
+        SELECT task_id AS "taskId", url, payload FROM supply_candidates
+        WHERE org_id = ${repo.orgId} AND url = ${request.url}
+          AND COALESCE(payload->>'platformCode', '1688') = ${request.platformCode}`
+      const warehouseRows = await repo.db.supplyWarehouseProduct.findMany({
+        where: {
+          orgId: repo.orgId,
+          warehouseCode: request.platformCode === 'GIGACLOUD' ? 'GIGACLOUD' : '1688',
+          sourceUrl: request.url
+        }
+      })
+      if (!candidateRows.length && !warehouseRows.length) {
+        throw httpError(404, 'SHARED_CANDIDATE_REREAD_NOT_FOUND', '共享候选和正式入库均未找到该商品，未执行重读回写')
+      }
+
+      const now = new Date().toISOString()
+      let responseFacts: CollectedSupplyProduct | undefined
+      for (const row of candidateRows) {
+        const oldFacts = parsePayload<Record<string, unknown>>(row.payload)
+        const facts = deriveSupplyCandidateFacts(mergeCandidateFacts(oldFacts, request.facts)) as unknown as CollectedSupplyProduct
+        await repo.db.supplyCandidate.update({
+          where: { taskId_url: { taskId: row.taskId, url: row.url } },
+          data: { payload: facts as unknown as Prisma.JsonObject, score: facts.score }
+        })
+        responseFacts ??= facts
+      }
+      for (const row of warehouseRows) {
+        const payload = parsePayload<Record<string, unknown>>(row.payload)
+        const oldFacts = {
+          ...payload,
+          platformCode: payload.platformCode ?? row.warehouseCode,
+          productId: payload.productId ?? row.productId,
+          url: payload.url ?? row.sourceUrl,
+          title: payload.title ?? row.title,
+          imageUrl: payload.imageUrl ?? row.imageUrl,
+          priceText: payload.priceText ?? row.priceText,
+          supplierName: payload.supplierName ?? row.supplierName
+        }
+        const facts = deriveSupplyCandidateFacts(mergeCandidateFacts(oldFacts, request.facts)) as unknown as CollectedSupplyProduct
+        await repo.db.supplyWarehouseProduct.update({
+          where: { id: row.id },
+          data: {
+            payload: facts as unknown as Prisma.JsonObject,
+            title: facts.title,
+            imageUrl: facts.imageUrl,
+            priceText: facts.priceText,
+            supplierName: facts.supplierName,
+            updatedAt: now
+          }
+        })
+        responseFacts ??= facts
+      }
+      return { workspace: await repo.getCandidateWorkspace(), facts: responseFacts! }
+    })
   }
 
   async getCandidateWorkspace(): Promise<CandidateWorkspace> {

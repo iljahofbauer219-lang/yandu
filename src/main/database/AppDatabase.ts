@@ -9,7 +9,8 @@ import type { EbayShortlistItem, ResearchCollectedItem } from '../../shared/ebay
 import { complianceCheckFingerprint } from '../../shared/complianceFingerprint'
 import { PALLET_HOME_URLS } from '../../shared/supplyPlatformSessions'
 import { adapterForCode } from '../../shared/collectorAdapters'
-import { mergeCandidateFacts } from '../../shared/candidateFactsMerge'
+import { mergeCandidateFacts, fingerprintSharedCandidateImport } from '@sourcing/candidate-domain'
+import type { SharedCandidateOutboxItem } from '@sourcing/candidate-domain/workspace'
 import { badgeFallbackScore } from '../../shared/badgeScore'
 import { EBAY_COMPLIANCE_KNOWLEDGE_VERSION } from '../../shared/ebayComplianceKnowledge'
 import { normalizeEnglishDescription } from '../../shared/ebaySpecificsEnglish'
@@ -706,6 +707,27 @@ export class AppDatabase {
         FOREIGN KEY (collection_run_id) REFERENCES candidate_collection_runs(id) ON DELETE CASCADE
       );
       CREATE INDEX IF NOT EXISTS idx_candidate_records_candidate ON candidate_collection_records(candidate_area, candidate_key, collected_at DESC);
+      CREATE TABLE IF NOT EXISTS shared_candidate_snapshots (
+        org_id TEXT PRIMARY KEY,
+        workspace_json TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS shared_candidate_outbox (
+        id TEXT NOT NULL,
+        org_id TEXT NOT NULL,
+        task_json TEXT NOT NULL,
+        products_json TEXT NOT NULL,
+        request_fingerprint TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('PENDING','RETRY','BLOCKED')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, id)
+      );
+      CREATE INDEX IF NOT EXISTS shared_candidate_outbox_org_status_idx
+        ON shared_candidate_outbox(org_id, status, created_at);
       CREATE TABLE IF NOT EXISTS product_intake_registry (
         identity_key TEXT PRIMARY KEY,
         platform_code TEXT NOT NULL,
@@ -3047,6 +3069,107 @@ export class AppDatabase {
     const productRows = this.database.prepare(`SELECT payload FROM market_candidates WHERE latest_task_id = ? ORDER BY updated_at DESC`).all(task.id) as Array<{ payload: string }>
     const supplyRows = this.database.prepare(`SELECT payload FROM supply_candidates WHERE task_id = ? ORDER BY selected DESC, score DESC, sort_order`).all(task.id) as Array<{ payload: string }>
     return { task, products: productRows.map(item => JSON.parse(item.payload) as CollectedOzonProduct), supplyProducts: supplyRows.map(item => JSON.parse(item.payload) as CollectedSupplyProduct) }
+  }
+
+  private requireSharedCandidateOrg(orgId: string): void {
+    if (!orgId.trim()) throw new Error('共享候选组织标识不能为空')
+  }
+
+  private writeSharedCandidateSnapshot(orgId: string, workspace: CandidateWorkspace, fetchedAt: string): void {
+    if (!Array.isArray(workspace.products) || !Array.isArray(workspace.supplyProducts) || !Array.isArray(workspace.runs) || !Array.isArray(workspace.records)) {
+      throw new Error('共享候选快照格式无效，已保留原快照')
+    }
+    const updatedAt = new Date().toISOString()
+    this.database.prepare(`
+      INSERT INTO shared_candidate_snapshots (org_id, workspace_json, fetched_at, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(org_id) DO UPDATE SET workspace_json = excluded.workspace_json, fetched_at = excluded.fetched_at, updated_at = excluded.updated_at
+    `).run(orgId, JSON.stringify(workspace), fetchedAt, updatedAt)
+  }
+
+  readSharedCandidateSnapshot(orgId: string): { workspace: CandidateWorkspace; fetchedAt: string } | null {
+    this.requireSharedCandidateOrg(orgId)
+    const row = this.database.prepare('SELECT workspace_json, fetched_at FROM shared_candidate_snapshots WHERE org_id = ?').get(orgId) as { workspace_json: string; fetched_at: string } | undefined
+    return row ? { workspace: JSON.parse(row.workspace_json) as CandidateWorkspace, fetchedAt: row.fetched_at } : null
+  }
+
+  replaceSharedCandidateSnapshot(orgId: string, workspace: CandidateWorkspace, fetchedAt: string): void {
+    this.requireSharedCandidateOrg(orgId)
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      this.writeSharedCandidateSnapshot(orgId, workspace, fetchedAt)
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  completeSharedCandidateImport(orgId: string, id: string, workspace: CandidateWorkspace, fetchedAt: string): void {
+    this.requireSharedCandidateOrg(orgId)
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      this.writeSharedCandidateSnapshot(orgId, workspace, fetchedAt)
+      this.database.prepare('DELETE FROM shared_candidate_outbox WHERE org_id = ? AND id = ?').run(orgId, id)
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  enqueueSharedCandidate(item: SharedCandidateOutboxItem): void {
+    this.requireSharedCandidateOrg(item.orgId)
+    const fingerprint = fingerprintSharedCandidateImport({ operationId: item.id, task: item.task, products: item.products })
+    if (item.requestFingerprint !== fingerprint) throw new Error('共享导入操作编号已用于其他内容，请保留记录并联系管理员核对')
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      const existing = this.database.prepare('SELECT request_fingerprint FROM shared_candidate_outbox WHERE org_id = ? AND id = ?').get(item.orgId, item.id) as { request_fingerprint: string } | undefined
+      if (existing) {
+        if (existing.request_fingerprint !== fingerprint) throw new Error('共享导入操作编号已用于其他内容，请保留记录并联系管理员核对')
+        this.database.exec('COMMIT')
+        return
+      }
+      this.database.prepare(`
+        INSERT INTO shared_candidate_outbox
+          (id, org_id, task_json, products_json, request_fingerprint, status, attempt_count, last_error, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(item.id, item.orgId, JSON.stringify(item.task), JSON.stringify(item.products), fingerprint, item.status, item.attemptCount, item.lastError, item.createdAt, item.updatedAt)
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  listSharedCandidateOutbox(orgId: string): SharedCandidateOutboxItem[] {
+    this.requireSharedCandidateOrg(orgId)
+    const rows = this.database.prepare(`
+      SELECT id, org_id, task_json, products_json, request_fingerprint, status, attempt_count, last_error, created_at, updated_at
+      FROM shared_candidate_outbox WHERE org_id = ? ORDER BY created_at, id
+    `).all(orgId) as unknown as Array<Record<string, unknown>>
+    return rows.map(row => ({
+      id: String(row.id), orgId: String(row.org_id),
+      task: JSON.parse(String(row.task_json)) as SelectionTask,
+      products: JSON.parse(String(row.products_json)) as CollectedSupplyProduct[],
+      requestFingerprint: String(row.request_fingerprint), status: row.status as SharedCandidateOutboxItem['status'],
+      attemptCount: Number(row.attempt_count), lastError: String(row.last_error),
+      createdAt: String(row.created_at), updatedAt: String(row.updated_at)
+    }))
+  }
+
+  markSharedCandidateOutbox(id: string, orgId: string, status: SharedCandidateOutboxItem['status'], message: string): void {
+    this.requireSharedCandidateOrg(orgId)
+    this.database.prepare(`
+      UPDATE shared_candidate_outbox
+      SET status = ?, last_error = ?, attempt_count = attempt_count + 1, updated_at = ?
+      WHERE org_id = ? AND id = ?
+    `).run(status, message, new Date().toISOString(), orgId, id)
+  }
+
+  deleteSharedCandidateOutbox(id: string, orgId: string): void {
+    this.requireSharedCandidateOrg(orgId)
+    this.database.prepare('DELETE FROM shared_candidate_outbox WHERE org_id = ? AND id = ?').run(orgId, id)
   }
 
   getCandidateWorkspace(): CandidateWorkspace {

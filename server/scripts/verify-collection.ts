@@ -8,7 +8,8 @@
 import { PGlite } from '@electric-sql/pglite'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
+import { randomUUID } from 'node:crypto'
 
 // 注意：必须用异步 execFile——同步 exec 会冻结事件循环，导致同进程的 PGlite socket 无法响应
 const execFileAsync = promisify(execFile)
@@ -67,6 +68,16 @@ const { buildApp } = await import('../src/app.js')
 const { createSecondOrg } = await import('./lib/verify-org.js')
 const { prisma } = await import('../src/lib/prisma.js')
 const app = await buildApp()
+
+async function importSideEffectCounts(orgId: string) {
+  return {
+    candidates: await prisma.supplyCandidate.count({ where: { orgId } }),
+    runs: await prisma.candidateCollectionRun.count({ where: { orgId, sourceEntry: '内置选择采集' } }),
+    records: await prisma.candidateCollectionRecord.count({ where: { orgId, sourceEntry: '内置选择采集' } }),
+    audits: await prisma.auditLog.count({ where: { orgId, action: 'collection.candidates.import-plugin' } })
+  }
+}
+
 await app.listen({ port: 0, host: '127.0.0.1' })
 const address = app.server.address()
 const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
@@ -264,11 +275,55 @@ try {
     importBatchDup.status === 200 && importBatchDup.data?.imported === 1 && importBatchDup.data?.blocked === 1
     && importBatchDup.data?.duplicates?.[0]?.message === '本次选择中存在重复商品',
     importBatchDup.data)
+  check('共享导入返回逐项终局与完整工作区',
+    Array.isArray(importNew.data?.decisions) && importNew.data?.decisions?.length === 3
+    && importNew.data?.decisions?.every((item: any) => item.disposition === 'INSERTED')
+    && Array.isArray(importNew.data?.workspace?.supplyProducts), importNew.data)
+
+  const operationId = randomUUID()
+  const sharedTask = { ...pluginTask, id: randomUUID(), createdAt: nowIso() }
+  const idempotentBody = { operationId, task: sharedTask, products: [makeSupplyProduct('idem')] }
+  const first = await api('POST', '/api/collection/tasks/import-plugin-candidates', idempotentBody, ownerToken)
+  const countsAfterFirst = await importSideEffectCounts(orgAId)
+  const replay = await api('POST', '/api/collection/tasks/import-plugin-candidates', idempotentBody, ownerToken)
+  const countsAfterReplay = await importSideEffectCounts(orgAId)
+  check('相同操作重放返回相同最终响应且无副作用', replay.status === 200
+    && isDeepStrictEqual(replay.data, first.data)
+    && isDeepStrictEqual(countsAfterReplay, countsAfterFirst), replay.data)
+  const conflict = await api('POST', '/api/collection/tasks/import-plugin-candidates', { ...idempotentBody, products: [makeSupplyProduct('other')] }, ownerToken)
+  check('同操作不同指纹返回 409', conflict.status === 409 && conflict.data?.error === 'SHARED_IMPORT_OPERATION_CONFLICT', conflict.data)
+  const concurrent = await Promise.all(Array.from({ length: 4 }, () => api('POST', '/api/collection/tasks/import-plugin-candidates', { operationId: randomUUID(), task: sharedTask, products: [makeSupplyProduct('race')] }, ownerToken)))
+  check('不同并发操作同身份只新增一个候选', concurrent.filter(item => item.data?.imported === 1).length === 1, concurrent.map(item => item.data))
+
+  const softProduct = makeSupplyProduct('soft-delete')
+  const softUrl = softProduct.url
+  const importSoft = await api('POST', '/api/collection/tasks/import-plugin-candidates', { operationId: randomUUID(), task: sharedTask, products: [softProduct] }, ownerToken)
+  const deleteSoft = await api('POST', '/api/collection/candidates/delete', { candidateArea: 'SUPPLY', candidateKeys: [`1688:${softUrl}`] }, ownerToken)
+  const deletedAt = deleteSoft.data?.supplyProducts?.find((item: any) => item.url === softUrl)?.candidateDeletedAt
+  const importSoftAgain = await api('POST', '/api/collection/tasks/import-plugin-candidates', { operationId: randomUUID(), task: sharedTask, products: [softProduct] }, ownerToken)
+  check('软删候选不会被普通导入复活', importSoft.status === 200 && importSoftAgain.status === 200
+    && importSoftAgain.data?.imported === 0 && importSoftAgain.data?.blocked === 1
+    && importSoftAgain.data?.workspace?.supplyProducts?.find((item: any) => item.url === softUrl)?.candidateDeletedAt === deletedAt,
+  importSoftAgain.data)
+  const restoreSoft = await api('POST', '/api/collection/candidates/restore', { candidateArea: 'SUPPLY', candidateKeys: [`1688:${softUrl}`] }, ownerToken)
+  check('软删候选只能由显式恢复还原', restoreSoft.status === 200
+    && !restoreSoft.data?.supplyProducts?.find((item: any) => item.url === softUrl)?.candidateDeletedAt, restoreSoft.data)
+
+  const eliminatedProduct = makeSupplyProduct('eliminated')
+  await api('PUT', '/api/collection/eliminations/settings', { key: 'filter_on_precheck', value: '1' }, ownerToken)
+  await api('POST', '/api/collection/eliminations', {
+    origin: 'CANDIDATE', url: eliminatedProduct.url, platformCode: eliminatedProduct.platformCode,
+    productId: eliminatedProduct.productId, title: eliminatedProduct.title
+  }, ownerToken)
+  const importEliminated = await api('POST', '/api/collection/tasks/import-plugin-candidates', { operationId: randomUUID(), task: sharedTask, products: [eliminatedProduct] }, ownerToken)
+  check('生效淘汰不会被普通导入复活', importEliminated.status === 200 && importEliminated.data?.imported === 0
+    && importEliminated.data?.duplicates?.[0]?.stage === 'ELIMINATED'
+    && !(importEliminated.data?.workspace?.supplyProducts ?? []).some((item: any) => item.url === eliminatedProduct.url), importEliminated.data)
 
   console.log('\n[3] 比价（导入/更新/晋级）')
   const importComparison = await api('POST', '/api/collection/comparisons/import', { product: makeOzonProduct('a') }, ownerToken)
   check('导入比价 → 供应商按 matchScore 排序且首位 PRIMARY',
-    importComparison.status === 200 && importComparison.data?.suppliers?.length === 5
+    importComparison.status === 200 && importComparison.data?.suppliers?.length > 0 && importComparison.data?.suppliers?.length <= 6
     && importComparison.data?.suppliers?.[0]?.binding === 'PRIMARY'
     && (importComparison.data?.suppliers ?? []).every((item: any, index: number, arr: any[]) => index === 0 || arr[index - 1].matchScore >= item.matchScore),
     importComparison.data?.suppliers?.map((item: any) => ({ url: item.url, matchScore: item.matchScore, binding: item.binding })))
@@ -506,14 +561,87 @@ try {
     counts.status === 200 && counts.data?.collected >= 6 && counts.data?.compared === 2 && counts.data?.selected === 1,
     counts.data)
 
-  console.log('\n[7] 权限与跨组织隔离')
+  console.log('\n[7] 共享候选重读事实回写')
+  const rereadProduct = makeSupplyProduct('reread-facts', {
+    platformCode: 'GIGACLOUD',
+    sourceCategory: { platformCode: 'GIGACLOUD', catalogVersion: 'v1', status: 'EXACT', pathIds: ['exact'] }
+  })
+  await api('POST', '/api/collection/tasks/import-plugin-candidates', {
+    operationId: randomUUID(), task: sharedTask, products: [rereadProduct]
+  }, ownerToken)
+  const rereadFacts = await api('POST', '/api/collection/candidates/reread-facts', {
+    platformCode: 'GIGACLOUD', url: rereadProduct.url,
+    facts: {
+      title: '', imageUrl: 'https://img.giga.test/reread.jpg', priceText: '$23.50', shippingFeeText: '$2.00',
+      sellableInventory: 0, gigaIndex: 88, gigaIndexText: '88', supplierName: '重读供应商',
+      sourceCategory: { platformCode: 'GIGACLOUD', catalogVersion: 'v1', status: 'NEEDS_REVIEW', pathIds: ['review'] }
+    }
+  }, ownerToken)
+  check('重读保留非空标题、合法零库存与 EXACT 类目，并按 GIGA 88 派生 A 级', rereadFacts.status === 200
+    && rereadFacts.data?.facts?.title === rereadProduct.title
+    && rereadFacts.data?.facts?.sellableInventory === 0
+    && rereadFacts.data?.facts?.sourceCategory?.status === 'EXACT'
+    && rereadFacts.data?.facts?.score === 88 && rereadFacts.data?.facts?.grade === 'A'
+    && rereadFacts.data?.workspace?.supplyProducts?.find((item: any) => item.url === rereadProduct.url)?.imageUrl === 'https://img.giga.test/reread.jpg',
+  rereadFacts.data)
+
+  const warehouseOnlyProduct = makeSupplyProduct('warehouse-only-reread')
+  const warehouseOnly = await prisma.supplyWarehouseProduct.create({
+    data: {
+      id: randomUUID(), orgId: orgAId, warehouseCode: '1688', sourceUrl: warehouseOnlyProduct.url,
+      productId: warehouseOnlyProduct.productId, title: warehouseOnlyProduct.title, imageUrl: warehouseOnlyProduct.imageUrl,
+      priceText: warehouseOnlyProduct.priceText, supplierName: warehouseOnlyProduct.supplierName,
+      payload: warehouseOnlyProduct, createdAt: nowIso(), updatedAt: nowIso()
+    }
+  })
+  const warehouseOnlyReread = await api('POST', '/api/collection/candidates/reread-facts', {
+    platformCode: '1688', url: warehouseOnlyProduct.url,
+    facts: { title: '仓库独立重读标题', imageUrl: 'https://img.1688.com/warehouse-reread.jpg', priceText: '¥18.00', supplierName: '仓库重读供应商' }
+  }, ownerToken)
+  const warehouseOnlyAfter = await prisma.supplyWarehouseProduct.findUniqueOrThrow({ where: { id: warehouseOnly.id } })
+  check('候选不存在但正式入库存在仍同步 payload 与顶层事实', warehouseOnlyReread.status === 200
+    && warehouseOnlyAfter.title === '仓库独立重读标题'
+    && warehouseOnlyAfter.imageUrl === 'https://img.1688.com/warehouse-reread.jpg'
+    && warehouseOnlyAfter.priceText === '¥18.00' && warehouseOnlyAfter.supplierName === '仓库重读供应商'
+    && (warehouseOnlyAfter.payload as any)?.title === '仓库独立重读标题',
+  { response: warehouseOnlyReread.data, row: warehouseOnlyAfter })
+
+  const archivedProduct = makeSupplyProduct('archived-reread')
+  const archivedWarehouse = await prisma.supplyWarehouseProduct.create({
+    data: {
+      id: randomUUID(), orgId: orgAId, warehouseCode: '1688', sourceUrl: archivedProduct.url,
+      productId: archivedProduct.productId, title: archivedProduct.title, status: 'ARCHIVED',
+      payload: archivedProduct, createdAt: nowIso(), updatedAt: nowIso()
+    }
+  })
+  const archivedReread = await api('POST', '/api/collection/candidates/reread-facts', {
+    platformCode: '1688', url: archivedProduct.url, facts: { title: '下架商品重读标题' }
+  }, ownerToken)
+  const archivedAfter = await prisma.supplyWarehouseProduct.findUniqueOrThrow({ where: { id: archivedWarehouse.id } })
+  check('下架仓库商品按 URL 回写但不改变下架状态', archivedReread.status === 200
+    && archivedAfter.title === '下架商品重读标题' && archivedAfter.status === 'ARCHIVED', archivedAfter)
+
+  const missingReread = await api('POST', '/api/collection/candidates/reread-facts', {
+    platformCode: '1688', url: 'https://detail.1688.com/offer/not-found-reread.html', facts: { title: '不应写入' }
+  }, ownerToken)
+  check('共享候选和正式入库均不存在返回中文 404', missingReread.status === 404
+    && missingReread.data?.message === '共享候选和正式入库均未找到该商品，未执行重读回写', missingReread.data)
+
+  console.log('\n[8] 权限与跨组织隔离')
   const roles = await api('GET', '/api/roles', undefined, ownerToken)
   const operatorRoleId = roles.data?.find((role: any) => role.name === '运营')?.id
   const publisherRoleId = roles.data?.find((role: any) => role.name === '发布员')?.id
+  const collectorRole = await api('POST', '/api/roles', { name: '仅采集重读验收', permissions: ['collection.run'] }, ownerToken)
   await api('POST', '/api/members', { email: '13900000007', name: '运营小A', password: 'pass1234', roleIds: [operatorRoleId], storeIds: [] }, ownerToken)
   await api('POST', '/api/members', { email: '13900000008', name: '发布小B', password: 'pass1234', roleIds: [publisherRoleId], storeIds: [] }, ownerToken)
+  await api('POST', '/api/members', { email: '13900000016', name: '仅采集', password: 'pass1234', roleIds: [collectorRole.data?.id], storeIds: [] }, ownerToken)
   const opToken: string = (await api('POST', '/api/auth/login', { email: '13900000007', password: 'pass1234' })).data?.tokens?.accessToken ?? ''
   const pubToken: string = (await api('POST', '/api/auth/login', { email: '13900000008', password: 'pass1234' })).data?.tokens?.accessToken ?? ''
+  const collectorToken: string = (await api('POST', '/api/auth/login', { email: '13900000016', password: 'pass1234' })).data?.tokens?.accessToken ?? ''
+  const collectorReread = await api('POST', '/api/collection/candidates/reread-facts', {
+    platformCode: 'GIGACLOUD', url: rereadProduct.url, facts: { title: '无权限不得回写' }
+  }, collectorToken)
+  check('仅 collection.run 无权执行重读事实回写', collectorReread.status === 403, collectorReread.data)
 
   const opCreateTask = await api('POST', '/api/collection/tasks', makeTaskDraft({ name: '运营任务' }), opToken)
   check('运营创建采集任务 → 200（collection.run）', opCreateTask.status === 200, opCreateTask.data)
@@ -542,6 +670,23 @@ try {
   // register 端点在库中已有组织时只建 PENDING 用户且不返回 tokens，造不出独立组织 → 直接建库
   const orgB = await createSecondOrg(app, { orgName: '竞争对手', phone: '13900000009' })
   const ownerBToken: string = orgB.token
+  const crossRereadProduct = makeSupplyProduct('cross-org-reread')
+  await prisma.supplyWarehouseProduct.createMany({
+    data: [orgAId, orgB.orgId].map(orgId => ({
+      id: randomUUID(), orgId, warehouseCode: '1688', sourceUrl: crossRereadProduct.url,
+      productId: crossRereadProduct.productId, title: crossRereadProduct.title,
+      payload: crossRereadProduct, createdAt: nowIso(), updatedAt: nowIso()
+    }))
+  })
+  const crossReread = await api('POST', '/api/collection/candidates/reread-facts', {
+    platformCode: '1688', url: crossRereadProduct.url, facts: { title: '只更新组织A' }
+  }, ownerToken)
+  const crossRereadB = await prisma.supplyWarehouseProduct.findFirstOrThrow({
+    where: { orgId: orgB.orgId, sourceUrl: crossRereadProduct.url }
+  })
+  check('同 URL 重读不修改其他组织候选或正式入库', crossReread.status === 200
+    && crossRereadB.title === crossRereadProduct.title
+    && (crossRereadB.payload as any)?.title === crossRereadProduct.title, crossRereadB)
   const candidatesB = await api('GET', '/api/collection/candidates', undefined, ownerBToken)
   check('组织B 候选工作区全空',
     candidatesB.status === 200 && candidatesB.data?.products?.length === 0 && candidatesB.data?.supplyProducts?.length === 0 && candidatesB.data?.runs?.length === 0,

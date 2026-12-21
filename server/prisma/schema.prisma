@@ -43,6 +43,7 @@ model Organization {
   supplyCandidates               SupplyCandidate[]
   candidateCollectionRuns        CandidateCollectionRun[]
   candidateCollectionRecords     CandidateCollectionRecord[]
+  sharedCandidateImportOperations SharedCandidateImportOperation[]
   productIntakeRegistries        ProductIntakeRegistry[]
   comparisonRecords              ComparisonRecord[]
   selectionRecords               SelectionRecord[]
@@ -638,6 +639,19 @@ model SupplyCandidate {
   @@index([taskId, selected, score])
   @@index([orgId])
   @@map("supply_candidates")
+}
+
+model SharedCandidateImportOperation {
+  orgId              String       @map("org_id")
+  operationId        String       @map("operation_id")
+  requestFingerprint String       @map("request_fingerprint")
+  response           Json?
+  createdAt          DateTime     @default(now()) @map("created_at")
+  completedAt        DateTime?    @map("completed_at")
+  org                Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([orgId, operationId])
+  @@map("shared_candidate_import_operations")
 }
 
 model CandidateCollectionRun {

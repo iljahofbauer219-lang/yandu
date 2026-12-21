@@ -88,6 +88,9 @@ import { ArticleCrawlerPanel } from './ArticleCrawlerPanel'
 import { PalletWarehousePage } from './erp/PalletWarehousePage'
 import { fetchErpCapabilities } from './erp/erpApi'
 import { runWithSessionRetry, SESSION_EXPIRED_EVENT } from './serverApi'
+import { sharedCollectedUrls, type SharedCandidateSyncState, type SharedCandidateView } from '@sourcing/candidate-domain/workspace'
+import { startSharedCandidatePolling } from './sharedCandidatePolling'
+import SharedCandidateSyncBar from './SharedCandidateSyncBar'
 import { CollectWorkbench } from './erp/CollectWorkbench'
 import { PanelCollapseButton, PanelExpandRail, TitlebarPanelToggle, usePanelCollapse } from './panel-collapse'
 import type { PanelCollapseControl } from './panel-collapse'
@@ -1413,6 +1416,8 @@ export function App() {
   const catalogPanel = usePanelCollapse('catalog-panel', { active: page === 'review' })
   // 淘汰操作人快照：写入淘汰记录供追溯
   const operatorLabel = profile ? `${profile.name}（${profile.email}）` : '未知操作人'
+  const sharedOrgId = profile?.org?.id ?? ''
+  const readSharedCandidates = () => runWithSessionRetry(token => window.desktop.candidates.list(sharedOrgId, token))
   // AI采集顶页分区筛选（对应导航站 region-tabs）；切换后滚动定位到对应分区白卡
   const [collectRegion,setCollectRegion]=useState<'ALL'|AiCollectRegionKey>('ALL')
   const [collectQuery,setCollectQuery]=useState('')
@@ -1513,6 +1518,7 @@ export function App() {
   useEffect(()=>{setPreviewProducts([]);setPreviewSupplyProducts([]);setPreviewSelectedUrls(new Set());setPreviewQuery('')},[task.supplyPlatforms[0]])
   const [products, setProducts] = useState<CollectedOzonProduct[]>([])
   const [supplyProducts, setSupplyProducts] = useState<CollectedSupplyProduct[]>([])
+  const [supplySync, setSupplySync] = useState<SharedCandidateSyncState>({ status: 'SIGNED_OUT', pendingCount: 0, lastSyncedAt: null, message: '登录后查看共享候选' })
   const candidateViewSession = readCandidateViewSession(key => { try { return sessionStorage.getItem(key) } catch { return null } })
   const [candidateArea, setCandidateArea] = useState<'SUPPLY' | 'MARKET'>(candidateViewSession?.area ?? 'MARKET')
   const [candidateView, setCandidateView] = useState<'ALL' | 'BATCH' | 'METHOD'>('ALL')
@@ -1628,7 +1634,7 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    void Promise.all([window.desktop.tasks.latest(), window.desktop.candidates.list()]).then(([saved, candidates]) => {
+    void Promise.all([window.desktop.tasks.latest(), readSharedCandidates()]).then(([saved, candidates]) => {
       setProducts(candidates.products)
       setSupplyProducts(candidates.supplyProducts)
       setCandidateRuns(candidates.runs)
@@ -1912,7 +1918,7 @@ export function App() {
     setError(''); setRunning(true)
     try {
       await window.desktop.tasks.confirmPreview({ taskId:activeTask.id, selectedUrls:[...previewSelectedUrls] })
-      const candidates = await window.desktop.candidates.list()
+      const candidates = await readSharedCandidates()
       setProducts(candidates.products)
       setSupplyProducts(candidates.supplyProducts)
       setCandidateRuns(candidates.runs)
@@ -1933,7 +1939,7 @@ export function App() {
       setPage('tasks'); setPlatform('1688'); setError(''); setRunning(true)
       try {
         await window.desktop.tasks.start(selectedTask.id)
-        const candidates = await window.desktop.candidates.list()
+        const candidates = await readSharedCandidates()
         setProducts(candidates.products)
         setSupplyProducts(candidates.supplyProducts)
         setCandidateRuns(candidates.runs)
@@ -1947,7 +1953,7 @@ export function App() {
     setRunning(true); setError('')
     try {
       await window.desktop.tasks.start(selectedTask.id)
-      const candidates = await window.desktop.candidates.list()
+      const candidates = await readSharedCandidates()
       setProducts(candidates.products)
       setSupplyProducts(candidates.supplyProducts)
       setCandidateRuns(candidates.runs)
@@ -2215,12 +2221,14 @@ export function App() {
   const candidateProvenance = (candidateKey: string) => candidateAreaRecords.filter(record => record.candidateKey === candidateKey)
   const visibleCandidateKeys = candidateArea === 'SUPPLY' ? visibleSupplyCandidates.map(product => `${product.platformCode}:${product.url}`) : visibleMarketCandidates.map(product => `OZON:${product.url}`)
 
-  const applyCandidateWorkspace = (workspace: Awaited<ReturnType<typeof window.desktop.candidates.list>>) => {
+  const applyCandidateWorkspace = (workspace: SharedCandidateView) => {
     setProducts(workspace.products)
     setSupplyProducts(workspace.supplyProducts)
     setCandidateRuns(workspace.runs)
     setCandidateRecords(workspace.records)
+    setSupplySync(workspace.sync)
     setSelectedCandidateKeys(new Set())
+    void window.desktop.browser.syncServerCollected(sharedCollectedUrls(workspace, 'GIGACLOUD')).catch(() => undefined)
     void window.desktop.workflow.counts().then(setWorkflowCounts)
   }
 
@@ -2230,7 +2238,7 @@ export function App() {
     if (!window.confirm(prompt)) return
     setError('')
     try {
-      const workspace = await window.desktop.candidates[action]({ candidateArea, candidateKeys })
+      const workspace = await runWithSessionRetry(token => window.desktop.candidates[action]({ orgId: sharedOrgId, candidateArea, candidateKeys }, token))
       applyCandidateWorkspace(workspace)
     } catch (reason) { setError(reason instanceof Error ? reason.message : '候选商品操作失败') }
   }
@@ -2243,15 +2251,15 @@ export function App() {
     setEliminateCandidate(null)
     setError('')
     try {
-      await window.desktop.eliminations.eliminate({ origin: 'CANDIDATE', url: product.url, platformCode: product.platformCode, productId: product.productId, title: product.title, imageUrl: product.imageUrl || '', priceText: product.priceText || '', reason, operator: operatorLabel })
-      applyCandidateWorkspace(await window.desktop.candidates.list())
+      await runWithSessionRetry(token => window.desktop.eliminations.eliminate(sharedOrgId, { origin: 'CANDIDATE', url: product.url, platformCode: product.platformCode, productId: product.productId, title: product.title, imageUrl: product.imageUrl || '', priceText: product.priceText || '', reason, operator: operatorLabel }, token))
+      applyCandidateWorkspace(await readSharedCandidates())
     } catch (reasonError) { setError(reasonError instanceof Error ? reasonError.message : '淘汰失败') }
   }
 
   // 淘汰产品页重新启用会回滚原记录决策：同步刷新优选/候选内存态，避免返回旧页看到陈旧状态
   const refreshSelectionAndCandidates = async () => {
     setSelectionItems(await window.desktop.selections.list())
-    applyCandidateWorkspace(await window.desktop.candidates.list())
+    applyCandidateWorkspace(await readSharedCandidates())
   }
 
   const toggleCandidateSelection = (candidateKey: string) => setSelectedCandidateKeys(current => {
@@ -2276,7 +2284,7 @@ export function App() {
     const candidateKey = `${platformCode}:${url}`
     setRereadingCandidateKeys(current => new Set(current).add(candidateKey))
     try {
-      await runWithSessionRetry(token => window.desktop.candidates.reread({ platformCode, url }, token))
+      await runWithSessionRetry(token => window.desktop.candidates.reread({ orgId: sharedOrgId, platformCode, url }, token))
       const [active, delisted] = await Promise.all([
         window.desktop.warehouses.list(),
         window.desktop.warehouses.listDelisted()
@@ -2421,30 +2429,38 @@ export function App() {
     setBuiltInCollectorRecognized(state.recognizedCount)
   }
 
-  // 已采集红勾全员统一：从服务端组织级候选池拉 GIGACLOUD sourceUrl 集回推注入器；服务端失败保留现有标记，不得误报未采集
-  const refreshServerCollectedMarks=async()=>{
-    try{
-      const workspace=await apiFetch<{ supplyProducts:Array<{ url:string; platformCode:string }> }>('/api/collection/candidates')
-      const urls=(workspace.supplyProducts||[]).filter(item=>item.platformCode==='GIGACLOUD'&&item.url).map(item=>item.url)
-      await window.desktop.browser.syncServerCollected(urls)
-    }catch{/* 服务端失败保留现有标记 */}
+  // 共享候选轮询读取：刷新 SUPPLY 列表、同步状态与红勾，保留用户当前勾选；失败保留现有视图
+  const readSharedCandidateView = async () => {
+    const workspace = await runWithSessionRetry(token => window.desktop.candidates.sync(sharedOrgId, token))
+    setProducts(workspace.products)
+    setSupplyProducts(workspace.supplyProducts)
+    setCandidateRuns(workspace.runs)
+    setCandidateRecords(workspace.records)
+    setSupplySync(workspace.sync)
+    await window.desktop.browser.syncServerCollected(sharedCollectedUrls(workspace, 'GIGACLOUD')).catch(() => undefined)
   }
-  useEffect(()=>{
-    if(!builtInCollectorActive)return
-    void refreshServerCollectedMarks()
-    const timer=setInterval(()=>{ void refreshServerCollectedMarks() },60_000)
-    return()=>clearInterval(timer)
-  },[builtInCollectorActive])
+  // 组织切换：先清空旧组织 SUPPLY 与红勾，再按固定 60 秒轮询新组织（不依赖采集器开关）
+  useEffect(() => {
+    setSupplyProducts([])
+    setSelectedCandidateKeys(new Set())
+    void window.desktop.browser.syncServerCollected([]).catch(() => undefined)
+    if (!sharedOrgId) { setSupplySync({ status: 'SIGNED_OUT', pendingCount: 0, lastSyncedAt: null, message: '登录后查看共享候选' }); return }
+    return startSharedCandidatePolling(readSharedCandidateView, { intervalMs: 60_000, enabled: true })
+  }, [sharedOrgId])
+  const syncSharedCandidates = () => {
+    if (!sharedOrgId) return Promise.resolve()
+    return runWithSessionRetry(token => supplySync.status === 'BLOCKED'
+      ? window.desktop.candidates.retry(sharedOrgId, token)
+      : window.desktop.candidates.sync(sharedOrgId, token)
+    ).then(applyCandidateWorkspace).catch(reason => setError(friendlySupplyError(reason instanceof Error ? reason.message : String(reason)).text))
+  }
   const confirmBuiltInCollector = async () => {
     if (!builtInCollectorProducts.length || builtInCollectorConfirming) return
     setBuiltInCollectorConfirming(true)
     setError('')
     try {
-      const result = await window.desktop.browser.confirmCollector()
-      const candidates = await window.desktop.candidates.list()
-      setSupplyProducts(candidates.supplyProducts)
-      setCandidateRuns(candidates.runs)
-      setCandidateRecords(candidates.records)
+      const result = await runWithSessionRetry(token => window.desktop.browser.confirmCollector(sharedOrgId, token))
+      applyCandidateWorkspace(await readSharedCandidates())
       setCandidateArea('SUPPLY')
       setCandidatePlatform('GIGACLOUD')
       const collectorState = await window.desktop.browser.startCollector()
@@ -2453,16 +2469,6 @@ export function App() {
       setBuiltInCollectorRecognized(collectorState.recognizedCount)
       const duplicateDetail=result.duplicates.slice(0,6).map(item=>`${item.productId||'无ID'}：${item.message}`).join('；')
       setBuiltInCollectorMessage(`采集完成：新增 ${result.imported} 个，阻止重复 ${result.blocked} 个；候选总数 ${result.total} 个${duplicateDetail?`。${duplicateDetail}`:''}`)
-      // 组织级共享：本地落库后回写服务端候选池（幂等去重），再刷新全员标记；服务端失败点名但不阻断本地结果
-      try{
-        if(result.mapped?.length){
-          const latest=await apiFetch<{ task?: SelectionTask } | SelectionTask>('/api/collection/tasks/latest')
-          const serverTask=(latest as { task?: SelectionTask }).task ?? (latest as SelectionTask)
-          if(serverTask?.id) await apiFetch('/api/collection/tasks/import-plugin-candidates',{ method:'POST', body:{ task:serverTask, products:result.mapped } })
-        }
-      }catch(reason){ setBuiltInCollectorMessage(current=>`${current} 服务端共享标记未写入：${reason instanceof Error?reason.message:'未知错误'}`) }
-      await refreshServerCollectedMarks()
-      await window.desktop.workflow.counts().then(setWorkflowCounts)
     } catch (reason) { setError(reason instanceof Error ? reason.message : '确认采集失败') }
     finally { setBuiltInCollectorConfirming(false) }
   }
@@ -2728,6 +2734,7 @@ export function App() {
         <ThreeLevelCatalog paths={candidateCatalogPaths} selected={candidateCategory} onSelect={setCandidateCategory} panel={candidatesPanel} railLabel="候选目录" alignHeading/>
         <div className="candidate-catalog-main">
         <div className="warehouse-page-heading candidate-heading-merged"><div className="candidate-heading-title-row"><b>{activeWarehouseProfile.name} · 采集候选</b><em>{candidateArea==='SUPPLY'?visibleSupplyCandidates.length:visibleMarketCandidates.length}</em></div><div className={`candidate-filterbar${deletedCandidateCount>0||candidateStatus==='DELETED'?' has-deleted-entry':''}`}><input value={candidateQuery} onChange={event=>setCandidateQuery(event.target.value)} placeholder="搜索商品标题、商品ID或供应商"/><select value={candidateRunId} onChange={event=>setCandidateRunId(event.target.value)}><option value="ALL">全部采集批次</option>{candidatePlatformRuns.filter(run=>candidateMethod==='ALL'||run.collectionMethod===candidateMethod).map(run=><option key={run.id} value={run.id}>{new Date(run.completedAt).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}｜{methodName(run.collectionMethod)}｜{run.collectedCount}个</option>)}</select>{candidateStatus==='DELETED'?<button type="button" className="active candidate-deleted-entry" onClick={()=>{setCandidateStatus('ALL');setCandidateBatchMode(false);setSelectedCandidateKeys(new Set())}}>返回全部</button>:deletedCandidateCount>0?<button type="button" className="candidate-deleted-entry" onClick={()=>{setCandidateStatus('DELETED');setCandidateBatchMode(true);setSelectedCandidateKeys(new Set())}}>已删除 <em>{deletedCandidateCount}</em></button>:null}<button className={candidateBatchMode?'active candidate-batch-toggle':'candidate-batch-toggle'} onClick={()=>{setCandidateBatchMode(!candidateBatchMode);setSelectedCandidateKeys(new Set())}}>{candidateBatchMode?'退出批量':'批量管理'}</button></div><div className="candidate-heading-bottom"><div className="candidate-zone-summary"><span>候选商品 <b>{candidatePlatformOptions.find(option=>option.code===candidatePlatform)?.count || 0}</b></span><span>采集批次 <b>{candidatePlatformRuns.length}</b></span><span>采集方式 <b>{candidateMethodGroups.length}</b></span><span>当前显示 <b>{candidateArea==='SUPPLY'?visibleSupplyCandidates.length:visibleMarketCandidates.length}</b></span></div><div className="candidate-heading-switch"><button type="button" className="eliminated-entry-link" onClick={()=>setPage('eliminated')}>淘汰产品 →</button><div className="candidate-view-switch"><button className={candidateMethod==='ALL'?'active':''} onClick={()=>{setCandidateMethod('ALL');setCandidateRunId('ALL');setCandidateView('ALL')}}>全部商品</button><button className={candidateMethod==='KEYWORD'?'active':''} onClick={()=>{setCandidateMethod('KEYWORD');setCandidateRunId('ALL');setCandidateView('ALL')}}>关键词搜索</button><button className={candidateMethod==='PRODUCT_URL'?'active':''} onClick={()=>{setCandidateMethod('PRODUCT_URL');setCandidateRunId('ALL');setCandidateView('ALL')}}>单链接采集</button><button className={candidateMethod==='CATEGORY_URL'?'active':''} onClick={()=>{setCandidateMethod('CATEGORY_URL');setCandidateRunId('ALL');setCandidateView('ALL')}}>类目页采集</button></div></div></div></div>
+        {candidateArea==='SUPPLY'&&<SharedCandidateSyncBar sync={supplySync} onSync={()=>void syncSharedCandidates()}/>}
         {candidateBatchMode&&<div className="candidate-batchbar"><label><input type="checkbox" checked={visibleCandidateKeys.length>0&&visibleCandidateKeys.every(key=>selectedCandidateKeys.has(key))} onChange={event=>setSelectedCandidateKeys(event.target.checked?new Set(visibleCandidateKeys):new Set())}/>全选当前结果</label><span>已选 <b>{selectedCandidateKeys.size}</b> 个</span><button className={candidateStatus==='DELETED'?'':'danger'} disabled={!selectedCandidateKeys.size} onClick={()=>void updateCandidates(candidateStatus==='DELETED'?'restore':'purge',[...selectedCandidateKeys])}>{candidateStatus==='DELETED'?'恢复已选':'删除已选'}</button>{candidateStatus==='DELETED'&&<button className="danger" disabled={!selectedCandidateKeys.size} onClick={()=>void updateCandidates('purge',[...selectedCandidateKeys])}>彻底删除</button>}</div>}
         {candidateView === 'BATCH' ? <div className="candidate-group-grid">{candidatePlatformRuns.length===0?<EmptyState title="暂无采集批次" description="该平台完成采集后，会在这里形成独立批次。" action="去采集" onAction={()=>setPage('tasks')}/>:candidatePlatformRuns.map(run=><button key={run.id} className="candidate-group-card" onClick={()=>{setCandidateRunId(run.id);setCandidateMethod('ALL');setCandidateView('ALL')}}><small>{new Date(run.completedAt).toLocaleString('zh-CN')}</small><b>{run.platformCode} · {methodName(run.collectionMethod)}</b><p>{run.sourceEntry || '未记录采集入口'}</p><div><span>采集 {run.collectedCount}</span><span>新增 {run.newCount}</span><span>更新 {run.updatedCount}</span><span>AI入选 {run.selectedCount}</span></div></button>)}</div> : candidateView === 'METHOD' ? <div className="candidate-group-grid">{candidateMethodGroups.length===0?<EmptyState title="暂无采集方式记录" description="该平台完成采集后会按关键词、单链接和类目页自动归类。" action="去采集" onAction={()=>setPage('tasks')}/>:candidateMethodGroups.map(group=><button key={group.method} className="candidate-group-card" onClick={()=>{setCandidateMethod(group.method);setCandidateRunId('ALL');setCandidateView('ALL')}}><small>COLLECTION METHOD</small><b>{methodName(group.method)}</b><p>共 {group.runs.length} 个采集批次</p><div><span>去重商品 {group.productCount}</span><span>AI入选 {group.selectedCount}</span></div></button>)}</div> : candidateArea === 'SUPPLY' ? <>
           {visibleSupplyCandidates.length === 0 ? <EmptyState title="暂无供应链候选" description={preferredHiddenCandidateCount>0?'已优选或已正式入库商品已移入对应仓库，不再重复显示在采集候选。':'当前筛选条件下没有候选商品。'} action="清除筛选" onAction={()=>{setCandidateRunId('ALL');setCandidateMethod('ALL');setCandidateStatus('ALL')}} /> : <div className="product-grid">{visibleSupplyCandidates.map(product=>{const candidateKey=`${product.platformCode}:${product.url}`;const sources=candidateProvenance(candidateKey);const source=sources[0];const catalog=candidateCatalogPath(product);const preferred=isPreferredSupply(product);return <SupplyCandidateCard key={`supply-${product.url}`} product={product} candidateKey={candidateKey} sourceCount={sources.length} sourceText={source?`${methodName(source.collectionMethod)} · ${source.sourceEntry}`:'采集来源待补充'} catalog={catalog} batchMode={candidateBatchMode} checked={selectedCandidateKeys.has(candidateKey)} preferred={preferred} canEdit={erpCanEdit} onToggle={()=>toggleCandidateSelection(candidateKey)} onRestore={()=>void updateCandidates('restore',[candidateKey])} onPurge={()=>void updateCandidates('purge',[candidateKey])} onPrefer={()=>preferred?setPage('comparison'):preferSupplyCandidate(product)} onOpen={()=>openSupplyProduct(product)} rereading={rereadingCandidateKeys.has(candidateKey)} onReread={()=>void rereadCandidate(product)} onEliminate={()=>setEliminateCandidate(product)}/>})}</div>}
@@ -2922,6 +2929,8 @@ function CatalogWorkspace({paths,children,panel}:{paths:CatalogPath[];children:(
 }
 
 function SelectionWorkspace({ warehouseName, items, onItemsChange, onDecision, onCandidates, onReturnCandidate, onOpen, operator, joinSupply, sourceTextFor, panel }: { warehouseName:string; items: SelectionCatalogItem[]; onItemsChange: (items: SelectionCatalogItem[]) => void; onDecision: () => void; onCandidates: () => void; onReturnCandidate: (item: SelectionCatalogItem) => Promise<void>; onOpen: (item: SelectionCatalogItem) => void; operator: string; joinSupply: (url: string, productId?: string) => CollectedSupplyProduct | undefined; sourceTextFor: (url: string) => string; panel?:PanelCollapseControl }) {
+  const { profile } = useSession()
+  const orgId = profile?.org?.id ?? ''
   const catalog=useCatalog()
   const productCatalog=catalog.groups
   const [category, setCategory] = useState('ALL')
@@ -2934,7 +2943,7 @@ function SelectionWorkspace({ warehouseName, items, onItemsChange, onDecision, o
     setEliminateTarget(null)
     setEliminateError('')
     try {
-      await window.desktop.eliminations.eliminate({ origin: 'SELECTION', recordId: target.id, reason, operator })
+      await runWithSessionRetry(token => window.desktop.eliminations.eliminate(orgId, { origin: 'SELECTION', recordId: target.id, reason, operator }, token))
       onItemsChange(await window.desktop.selections.list())
       onDecision()
     } catch (error) { setEliminateError(error instanceof Error ? error.message : '淘汰失败') }

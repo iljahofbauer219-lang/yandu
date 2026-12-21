@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BrowserBounds, BrowserState, BrowserTab, BrowserTranslationMode, BrowserTranslationStatus, BuiltInCollectorState, CandidateUpdateRequest, CandidateWorkspace, CollectionPreviewConfirmRequest, CollectionPreviewResult, CollectorPluginImportResult, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonPromotionResult, ComparisonUpdateRequest, ComplianceAlert, ComplianceAlertStatus, ComplianceCategoryTemplate, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementCase, ComplianceEnforcementStatus, ComplianceKnowledgeWorkspace, ComplianceProductProfile, ComplianceProductProfileDraft, ComplianceReviewStatus, ComplianceRule, ComplianceRuleDraft, ComplianceSourceChangeDecision, ComplianceSourceChangeReviewResult, ComplianceTaskRecord, ComplianceTaskStatus, DelistedPalletItem, EbayAcceptanceBatch, EbayAcceptanceRunRequest, EbayBrowserPluginState, EbayCategoryWorkspace, EbayCollectionImportResult, EbayConfigurationStatus, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayContentOptimizationRequest, EbayContentOptimizationResult, EbayContentTranslationRequest, EbayContentTranslationResult, EbayDeliveryCountry, EbayDeliveryCountryResult, EbayDirectoryProductSyncCheckpoint, EbayDirectoryProductSyncProgress, EbayDirectoryProductSyncRequest, EbayDirectoryProductSyncResult, EbayImageCandidateReview, EbayImageCandidateReviewRequest, EbayImageGroundingPlan, EbayImageGroundingRequest, EbayImageRoleSuggestionRequest, EbayImageRoleSuggestionResult, EbayImageStage, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductMedia, EbayLocalProductMediaUploadInput, EbayLocalProductSnapshot, EbayLocalProductUpdateInput, EbayLoginResult, EbayMarketResearchDecisionRequest, EbayMarketResearchRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayOptimizationExportInput, EbayOptimizationExportResult, EbayPlatformCategoryOption, EbayProductSyncRun, EbayPublishComplianceValidation, EbayPublishTask, EbayReportImportResult, EbayStageFactCard, EbayStageGroundingRequest, EbayStageModelRecommendation, EbayStageStoryboardCard, EbayStageStoryboardRequest, EbayStore, EbaySyncResult, EbayTitleOptimizationRequest, EbayTitleOptimizationResult, EbayTitleStageDraft, EbayTitleStageDraftInput, EbayVideoStudioConfiguration, EbayVideoStudioProgress, EbayVideoStudioProject, EbayVideoStudioRequest, EliminatedProductRecord, EliminateRequest, ImageGenerationRequest, ImageGenerationResult, ImageMarketingTranslationRequest, ImageMarketingTranslationResult, ImageModelConnection, ImportedProductSource, InboundErpIntakeInput, InboundProcessingItem, InboundSnapshot, MarketplaceAccountProfile, MarketplaceCredentialInput, MarketplaceCredentialStatus, MarketplaceMediaAsset, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishDraftUpdate, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, Platform, RealShiftRequest, RealShiftResult, SelectionDecision, SelectionImportRequest, SelectionTaskDraft, SupplyActivationResult, SupplyProductDownload, SupplyWarehouseProduct, TaskProgress, WorkflowCounts } from '../shared/contracts'
 import type { ComplianceBatchRecheckResult, EbayImageInspectionReport } from '../shared/contracts'
+import type { CollectedSupplyProduct, SelectionTask } from '../shared/contracts'
+import type { SharedCandidateView } from '@sourcing/candidate-domain/workspace'
 import type { EbayMarketingFacts } from '../shared/ebayImageCategoryPlan'
 import type { EbayVideoCapabilityVerificationRequest } from '../shared/contracts'
 import type { EbayShortlistItem } from '../shared/ebayResearch'
@@ -290,7 +292,7 @@ contextBridge.exposeInMainWorld('desktop', {
     collectorState: (): Promise<BuiltInCollectorState> => ipcRenderer.invoke('browser:collector:list'),
     removeCollectorProduct: (url: string): Promise<BuiltInCollectorState> => ipcRenderer.invoke('browser:collector:remove', url),
     cancelCollector: (): Promise<void> => ipcRenderer.invoke('browser:collector:cancel'),
-    confirmCollector: (): Promise<CollectorPluginImportResult> => ipcRenderer.invoke('browser:collector:confirm'),
+    confirmCollector: (orgId: string, accessToken: string): Promise<CollectorPluginImportResult> => ipcRenderer.invoke('browser:collector:confirm', orgId, accessToken),
     startEbayPlugin: (): Promise<EbayBrowserPluginState> => ipcRenderer.invoke('browser:ebay-plugin:start'),
     ebayPluginState: (): Promise<EbayBrowserPluginState> => ipcRenderer.invoke('browser:ebay-plugin:state'),
     removeEbayPluginProduct: (url:string): Promise<EbayBrowserPluginState> => ipcRenderer.invoke('browser:ebay-plugin:remove',url),
@@ -334,11 +336,14 @@ contextBridge.exposeInMainWorld('desktop', {
     }
   },
   candidates: {
-    list: (): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:list'),
-    delete: (request: CandidateUpdateRequest): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:delete', request),
-    restore: (request: CandidateUpdateRequest): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:restore', request),
-    purge: (request: CandidateUpdateRequest): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:purge', request),
-    reread: (request: { platformCode: string; url: string }, accessToken: string): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:reread', request, accessToken)
+    list: (orgId: string, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:list', orgId, accessToken),
+    sync: (orgId: string, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:sync', orgId, accessToken),
+    retry: (orgId: string, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:retry', orgId, accessToken),
+    enqueue: (request: { orgId: string; task: SelectionTask; products: CollectedSupplyProduct[] }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:enqueue', request, accessToken),
+    delete: (request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:delete', request, accessToken),
+    restore: (request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:restore', request, accessToken),
+    purge: (request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:purge', request, accessToken),
+    reread: (request: { orgId: string; platformCode: string; url: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:reread', request, accessToken)
   },
   selections: {
     list: () => ipcRenderer.invoke('selection:list'),
@@ -348,10 +353,10 @@ contextBridge.exposeInMainWorld('desktop', {
     returnToCandidates: (id: string): Promise<void> => ipcRenderer.invoke('selection:return-to-candidates', id)
   },
   eliminations: {
-    list: (): Promise<EliminatedProductRecord[]> => ipcRenderer.invoke('elimination:list'),
-    eliminate: (input: EliminateRequest): Promise<EliminatedProductRecord> => ipcRenderer.invoke('elimination:eliminate', input),
-    reenable: (id: string): Promise<EliminatedProductRecord> => ipcRenderer.invoke('elimination:reenable', id),
-    delete: (ids: string[]): Promise<EliminatedProductRecord[]> => ipcRenderer.invoke('elimination:delete', ids),
+    list: (orgId: string, accessToken: string): Promise<EliminatedProductRecord[]> => ipcRenderer.invoke('elimination:list', orgId, accessToken),
+    eliminate: (orgId: string, input: EliminateRequest, accessToken: string): Promise<EliminatedProductRecord> => ipcRenderer.invoke('elimination:eliminate', orgId, input, accessToken),
+    reenable: (orgId: string, id: string, accessToken: string): Promise<EliminatedProductRecord> => ipcRenderer.invoke('elimination:reenable', orgId, id, accessToken),
+    delete: (orgId: string, ids: string[], accessToken: string): Promise<EliminatedProductRecord[]> => ipcRenderer.invoke('elimination:delete', orgId, ids, accessToken),
     getSetting: (key: string): Promise<string> => ipcRenderer.invoke('elimination:settings:get', key),
     setSetting: (key: string, value: string): Promise<string> => ipcRenderer.invoke('elimination:settings:set', key, value)
   },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeCandidateFacts } from '../candidateFactsMerge'
+import { deriveSupplyCandidateFacts, mergeCandidateFacts } from '../candidateFacts'
 
 const EXACT = { platformCode: 'GIGACLOUD', status: 'EXACT', pathNames: ['汽车配件与运输', '电动代步车', '电动代步车'], pathIds: ['1', '2', '3'], level1: { id: '1', name: '汽车配件与运输' }, level2: { id: '2', name: '电动代步车' }, level3: { id: '3', name: '电动代步车' }, catalogVersion: 'v1', capturedFrom: 'BREADCRUMB', capturedAt: '2026-01-01T00:00:00.000Z' }
 const DEGRADED = { platformCode: 'GIGACLOUD', status: 'NEEDS_REVIEW', pathNames: [], pathIds: [], catalogVersion: 'v1', capturedFrom: 'PAGE_CONTEXT', capturedAt: '2026-01-02T00:00:00.000Z' }
@@ -41,5 +41,12 @@ describe('mergeCandidateFacts', () => {
   it('采集留痕字段按新值覆盖', () => {
     expect(mergeCandidateFacts({ collectedAt: '2026-10-01T00:00:00.000Z', collectedBy: '张三' }, { collectedAt: '2026-10-10T00:00:00.000Z', collectedBy: '李四' }))
       .toMatchObject({ collectedAt: '2026-10-10T00:00:00.000Z', collectedBy: '李四' })
+  })
+})
+
+describe('deriveSupplyCandidateFacts', () => {
+  it('派生规则与现有主进程一致', () => {
+    expect(deriveSupplyCandidateFacts({ gigaIndex: 82, imageUrl: 'a.jpg', priceText: '10', shippingFeeText: '0', sellableInventory: 0, supplierName: '供应商', sourceCategory: { status: 'EXACT', pathIds: ['1'] } })).toMatchObject({ score: 82, grade: 'A', supplierBadges: ['GIGA_INDEX'], dataCompleteness: 100, riskFlags: [] })
+    expect(deriveSupplyCandidateFacts({ gigaIndex: null, gigaIndexText: '待补', priceText: '', supplierName: '' })).toMatchObject({ score: 0, grade: 'REJECTED', recommendation: 'GIGA Index 待补 · 非数值不评分' })
   })
 })

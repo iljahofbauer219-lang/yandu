@@ -5,9 +5,13 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { EliminatedProductRecord } from '../shared/contracts'
+import { runWithSessionRetry } from './serverApi'
+import { useSession } from './SessionGate'
 import './eliminated-products.css'
 
 export default function EliminatedProductsPage({ onBack, onDataChange }: { onBack: () => void; onDataChange?: () => void | Promise<void> }) {
+  const { profile } = useSession()
+  const orgId = profile?.org?.id ?? ''
   const [records, setRecords] = useState<EliminatedProductRecord[]>([])
   const [query, setQuery] = useState('')
   const [platform, setPlatform] = useState('ALL')
@@ -22,7 +26,7 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
   const reload = async () => {
     try {
       const [nextRecords, setting] = await Promise.all([
-        window.desktop.eliminations.list(),
+        runWithSessionRetry(token => window.desktop.eliminations.list(orgId, token)),
         window.desktop.eliminations.getSetting('filter_on_precheck')
       ])
       setRecords(nextRecords)
@@ -59,10 +63,10 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
       setBusy('')
     }
   }
-  const reenable = (record: EliminatedProductRecord) => run('重新启用', () => window.desktop.eliminations.reenable(record.id), `已重新启用：${record.title || record.sourceUrl}`)
+  const reenable = (record: EliminatedProductRecord) => run('重新启用', () => runWithSessionRetry(token => window.desktop.eliminations.reenable(orgId, record.id, token)), `已重新启用：${record.title || record.sourceUrl}`)
   const removeOne = (record: EliminatedProductRecord) => {
     if (!window.confirm(`确定删除这条淘汰记录吗？\n${record.title || record.sourceUrl}\n\n删除后该商品不再受淘汰预检查保护，可能被再次采集。`)) return Promise.resolve()
-    return run('删除记录', () => window.desktop.eliminations.delete([record.id]), '淘汰记录已删除')
+    return run('删除记录', () => runWithSessionRetry(token => window.desktop.eliminations.delete(orgId, [record.id], token)), '淘汰记录已删除')
   }
   // 批量重新启用为逐条 IPC（非原子）：用 allSettled 统计真实成功数，文案按实际结果报告
   const batchReenable = async () => {
@@ -70,7 +74,7 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
     setBusy('批量重新启用')
     setNotice('')
     try {
-      const results = await Promise.allSettled(ids.map(id => window.desktop.eliminations.reenable(id)))
+      const results = await Promise.allSettled(ids.map(id => runWithSessionRetry(token => window.desktop.eliminations.reenable(orgId, id, token))))
       const succeeded = results.filter(result => result.status === 'fulfilled').length
       const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
       await reload()
@@ -87,7 +91,7 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
   }
   const batchRemove = () => {
     if (!window.confirm(`确定删除选中的 ${checked.size} 条淘汰记录吗？删除后对应商品不再受淘汰预检查保护。`)) return Promise.resolve()
-    return run('批量删除', () => window.desktop.eliminations.delete([...checked]), `已删除 ${checked.size} 条淘汰记录`)
+    return run('批量删除', () => runWithSessionRetry(token => window.desktop.eliminations.delete(orgId, [...checked], token)), `已删除 ${checked.size} 条淘汰记录`)
   }
   const toggleFilter = async () => {
     const next = !filterOn

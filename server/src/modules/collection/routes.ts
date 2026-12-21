@@ -5,7 +5,7 @@ import { writeAudit } from '../../lib/audit.js'
 import { prisma } from '../../lib/prisma.js'
 import type { CurrentUser } from '../../plugins/auth.js'
 import { CollectionRepository } from './repository.js'
-import type { CollectedOzonProduct, CollectedSupplyProduct, SelectionTask } from './types.js'
+import type { CandidateFactsPatch, CollectedOzonProduct, CollectedSupplyProduct, SelectionTask } from './types.js'
 
 // ---------------------------------------------------------------- 请求 schema
 // 策略：窄列与关键字段严格校验，payload 级嵌套对象 .passthrough() 原样往返（与客户端 contracts 对齐）
@@ -55,6 +55,18 @@ const supplyProductSchema = z.object({
   selected: z.boolean().default(false),
   sourceCategory: supplySourceCategorySchema.optional()
 }).passthrough()
+
+const candidateFactsPatchSchema = z.object({
+  title: z.string().optional(),
+  imageUrl: z.string().optional(),
+  priceText: z.string().optional(),
+  shippingFeeText: z.string().optional(),
+  sellableInventory: z.number().int().nullable().optional(),
+  gigaIndex: z.number().nullable().optional(),
+  gigaIndexText: z.string().optional(),
+  supplierName: z.string().optional(),
+  sourceCategory: supplySourceCategorySchema.optional()
+}).strict()
 
 const taskStageSchema = z.enum([
   'CREATED', 'PREVIEW_RUNNING', 'PREVIEW_READY', 'CONFIRM_RUNNING',
@@ -261,9 +273,28 @@ export async function collectionRoutes(app: FastifyInstance) {
   })
 
   app.post('/tasks/import-plugin-candidates', { preHandler: [app.requirePermission('collection.run')] }, async request => {
-    const body = z.object({ task: taskSchema, products: z.array(supplyProductSchema).default([]) }).parse(request.body)
-    const result = await repoOf(request.currentUser.orgId).importPluginSupplyCandidates(body.task as SelectionTask, body.products as CollectedSupplyProduct[])
-    await audit(request, 'collection.candidates.import-plugin', 'SELECTION_TASK', body.task.id, { imported: result.imported, blocked: result.blocked })
+    const body = z.object({ operationId: z.string().uuid().optional(), task: taskSchema, products: z.array(supplyProductSchema).default([]) }).parse(request.body)
+    const { result, replayed } = await repoOf(request.currentUser.orgId).importSharedCandidates({
+      operationId: body.operationId,
+      task: body.task as SelectionTask,
+      products: body.products as CollectedSupplyProduct[]
+    })
+    if (!replayed) await audit(request, 'collection.candidates.import-plugin', 'SELECTION_TASK', body.task.id, { imported: result.imported, blocked: result.blocked })
+    return result
+  })
+
+  app.post('/candidates/reread-facts', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const body = z.object({
+      platformCode: supplyPlatformCodeSchema,
+      url: z.string().min(1),
+      facts: candidateFactsPatchSchema
+    }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).rereadCandidateFacts({
+      platformCode: body.platformCode,
+      url: body.url,
+      facts: body.facts as CandidateFactsPatch
+    })
+    await audit(request, 'collection.candidates.reread-facts', 'CANDIDATE', body.url, { platformCode: body.platformCode })
     return result
   })
 

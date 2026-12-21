@@ -17,6 +17,13 @@ files:
   - package.json
   - "!**/*.map"
   - "!node_modules/.bin"
+  # workspace 包 @sourcing/candidate-domain 是 pnpm 符号链接，electron-builder 收集器会跳过；
+  # 显式拷入 asar 的 node_modules，否则主进程 require 时启动崩溃（2026-12-21 Windows 1.0.28 事故）
+  - from: packages/candidate-domain
+    to: node_modules/@sourcing/candidate-domain
+    filter:
+      - dist/**/*
+      - package.json
 
 afterPack: tools/fix-packaged-python-links.cjs
 
@@ -44,6 +51,11 @@ mac:
     - "!**/*.map"
     - "!node_modules/.bin"
     - "!**/node_modules/@napi-rs/canvas-win32-x64-msvc/**"
+    - from: packages/candidate-domain
+      to: node_modules/@sourcing/candidate-domain
+      filter:
+        - dist/**/*
+        - package.json
   target:
     - target: dmg
       arch: [x64]

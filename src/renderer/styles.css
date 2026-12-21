@@ -83,6 +83,9 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .candidate-batchbar button { height:28px; padding:0 12px; color:var(--yd-content-brand-ink); background:#d7f3f1; border-color:#9addd8; font-size:9px; }
 .candidate-batchbar button.danger { color:#a33b3b; background:#fff2f1; border-color:#efc4c1; }
 .candidate-batchbar button:disabled { opacity:.45; cursor:not-allowed; }
+.candidate-sync-status { flex:none; display:flex; align-items:center; gap:10px; margin-bottom:10px; padding:6px 10px; color:#566065; background:#f3faf9; border:1px solid #c9ebe8; border-radius:10px; font-size:10px; }
+.candidate-sync-status span { margin-right:auto; }
+.candidate-sync-status button { height:26px; padding:0 12px; color:var(--yd-content-brand-ink); background:#d7f3f1; border:1px solid #9addd8; border-radius:8px; font-size:9px; cursor:pointer; }
 .candidate-product-card { position:relative; }
 .candidate-product-card.is-deleted { opacity:.72; background:#f7f7f7; }
 .candidate-page .product-grid { grid-auto-rows:auto; }

@@ -1,5 +1,6 @@
 import type { BrowserBounds, BrowserState, BrowserTab, BrowserTranslationMode, BrowserTranslationStatus, BuiltInCollectorState, CandidateUpdateRequest, CandidateWorkspace, CollectedOzonProduct, CollectedSupplyProduct, CollectionPreviewConfirmRequest, CollectionPreviewResult, CollectorPluginImportResult, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonPromotionResult, ComparisonRecordView, ComparisonUpdateRequest, ComplianceAlert, ComplianceAlertStatus, ComplianceCategoryTemplate, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementCase, ComplianceEnforcementStatus, ComplianceKnowledgeWorkspace, ComplianceProductProfile, ComplianceProductProfileDraft, ComplianceReviewStatus, ComplianceRule, ComplianceRuleDraft, ComplianceSourceChangeDecision, ComplianceSourceChangeReviewResult, ComplianceTaskRecord, ComplianceTaskStatus, DelistedPalletItem, EbayAcceptanceBatch, EbayAcceptanceRunRequest, EbayBrowserPluginState, EbayCategoryWorkspace, EbayCollectionImportResult, EbayConfigurationStatus, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayContentOptimizationRequest, EbayContentOptimizationResult, EbayContentTranslationRequest, EbayContentTranslationResult, EbayDeliveryCountry, EbayDeliveryCountryResult, EbayDirectoryProductSyncCheckpoint, EbayDirectoryProductSyncProgress, EbayDirectoryProductSyncRequest, EbayDirectoryProductSyncResult, EbayImageCandidateReview, EbayImageCandidateReviewRequest, EbayImageGroundingPlan, EbayImageGroundingRequest, EbayImageRoleSuggestionRequest, EbayImageRoleSuggestionResult, EbayListing, EbayLocalProduct, EbayLocalProductSnapshot, EbayLocalProductUpdateInput, EbayLoginResult, EbayMarketResearchDecisionRequest, EbayMarketResearchRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayOptimizationExportInput, EbayOptimizationExportResult, EbayPlatformCategoryOption, EbayProductSyncRun, EbayPublishComplianceValidation, EbayPublishTask, EbayReportImportResult, EbayStore, EbaySyncResult, EbayTitleOptimizationRequest, EbayTitleOptimizationResult, EbayTitleStageDraft, EbayTitleStageDraftInput, EbayVideoStudioConfiguration, EbayVideoStudioProgress, EbayVideoStudioProject, EbayVideoStudioRequest, EliminatedProductRecord, EliminateRequest, ImageGenerationRequest, ImageGenerationResult, ImageMarketingTranslationRequest, ImageMarketingTranslationResult, ImageModelConnection, ImportedProductSource, InboundErpIntakeInput, InboundProcessingItem, InboundSnapshot, MarketplaceAccountProfile, MarketplaceCredentialInput, MarketplaceCredentialStatus, MarketplaceMediaAsset, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishDraftUpdate, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, Platform, RealShiftRequest, RealShiftResult, SelectionCatalogItem, SelectionDecision, SelectionImportRequest, SelectionTask, SelectionTaskDraft, SupplyActivationResult, SupplyProductDownload, SupplyWarehouseProduct, TaskProgress, WorkflowCounts } from '../shared/contracts'
 import type { ComplianceBatchRecheckResult } from '../shared/contracts'
+import type { SharedCandidateView } from '@sourcing/candidate-domain/workspace'
 import type { EbayMarketingFacts } from '../shared/ebayImageCategoryPlan'
 import type { InboundCategorySuggestion } from '../shared/inboundCategorySuggestion'
 import type { EbayImageInspectionReport, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayLocalProductMedia, EbayLocalProductMediaUploadInput } from '../shared/contracts'
@@ -246,7 +247,7 @@ declare global {
         collectorState(): Promise<BuiltInCollectorState>
         removeCollectorProduct(url: string): Promise<BuiltInCollectorState>
         cancelCollector(): Promise<void>
-        confirmCollector(): Promise<CollectorPluginImportResult>
+        confirmCollector(orgId: string, accessToken: string): Promise<CollectorPluginImportResult>
         startEbayPlugin(): Promise<EbayBrowserPluginState>
         ebayPluginState(): Promise<EbayBrowserPluginState>
         removeEbayPluginProduct(url:string): Promise<EbayBrowserPluginState>
@@ -275,11 +276,14 @@ declare global {
         onProgress(callback: (progress: TaskProgress) => void): () => void
       }
       candidates: {
-        list(): Promise<CandidateWorkspace>
-        delete(request: CandidateUpdateRequest): Promise<CandidateWorkspace>
-        restore(request: CandidateUpdateRequest): Promise<CandidateWorkspace>
-        purge(request: CandidateUpdateRequest): Promise<CandidateWorkspace>
-        reread(request: { platformCode: string; url: string }, accessToken: string): Promise<CandidateWorkspace>
+        list(orgId: string, accessToken: string): Promise<SharedCandidateView>
+        sync(orgId: string, accessToken: string): Promise<SharedCandidateView>
+        retry(orgId: string, accessToken: string): Promise<SharedCandidateView>
+        enqueue(request: { orgId: string; task: SelectionTask; products: CollectedSupplyProduct[] }, accessToken: string): Promise<SharedCandidateView>
+        delete(request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView>
+        restore(request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView>
+        purge(request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView>
+        reread(request: { orgId: string; platformCode: string; url: string }, accessToken: string): Promise<SharedCandidateView>
       }
       selections: {
         list(): Promise<SelectionCatalogItem[]>
@@ -289,10 +293,10 @@ declare global {
         returnToCandidates(id: string): Promise<void>
       }
       eliminations: {
-        list(): Promise<EliminatedProductRecord[]>
-        eliminate(input: EliminateRequest): Promise<EliminatedProductRecord>
-        reenable(id: string): Promise<EliminatedProductRecord>
-        delete(ids: string[]): Promise<EliminatedProductRecord[]>
+        list(orgId: string, accessToken: string): Promise<EliminatedProductRecord[]>
+        eliminate(orgId: string, input: EliminateRequest, accessToken: string): Promise<EliminatedProductRecord>
+        reenable(orgId: string, id: string, accessToken: string): Promise<EliminatedProductRecord>
+        delete(orgId: string, ids: string[], accessToken: string): Promise<EliminatedProductRecord[]>
         getSetting(key: string): Promise<string>
         setSetting(key: string, value: string): Promise<string>
       }

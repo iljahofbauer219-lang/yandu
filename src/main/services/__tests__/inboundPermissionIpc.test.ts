@@ -30,24 +30,24 @@ describe('货盘删除权限接线', () => {
 })
 
 describe('候选与正式入库重读权限接线', () => {
-  it('主进程先校验 erp.warehouse.edit，再打开供应站读取并分别更新仓库与可选候选', () => {
-    const source = readSource('src/main/main.ts')
-    const start = source.indexOf("ipcMain.handle('candidate:reread'")
-    const handler = source.slice(start, source.indexOf('ipcMain.handle(', start + 20))
+  it('主进程先校验 erp.warehouse.edit，再打开供应站读取，服务端成功后才更新仓库', () => {
+    const source = readSource('src/main/ipc/sharedCandidateIpc.ts')
+    const start = source.indexOf("handle('candidate:reread'")
+    const handler = source.slice(start, source.indexOf("handle('elimination:list'", start))
     expect(handler).toContain('accessToken: string')
-    expect(handler.indexOf('await requireInboundEditPermission(accessToken)')).toBeGreaterThanOrEqual(0)
-    expect(handler.indexOf('await requireInboundEditPermission(accessToken)')).toBeLessThan(handler.indexOf('workspace.rereadSupplyCandidate'))
-    expect(handler).toContain('database.updateSupplyWarehouseFacts(request.platformCode, request.url, facts)')
-    expect(handler).toContain('database.updateSupplyCandidateFacts(request.platformCode, request.url, facts)')
+    expect(handler.indexOf('await requireEditPermission(accessToken)')).toBeGreaterThanOrEqual(0)
+    expect(handler.indexOf('await requireEditPermission(accessToken)')).toBeLessThan(handler.indexOf('workspace.rereadSupplyCandidate'))
+    expect(handler.indexOf('workspace.rereadSupplyCandidate')).toBeLessThan(handler.indexOf('applyRereadFacts'))
+    expect(handler.indexOf('applyRereadFacts')).toBeLessThan(handler.indexOf('database.updateSupplyWarehouseFacts'))
   })
 
-  it('preload、类型声明和渲染器传递 access token 并支持会话重试', () => {
+  it('preload、类型声明和渲染器传递 orgId 与 access token 并支持会话重试', () => {
     const preload = readSource('src/preload/preload.ts')
     const declarations = readSource('src/renderer/global.d.ts')
     const app = readSource('src/renderer/App.tsx')
-    expect(preload).toContain("reread: (request: { platformCode: string; url: string }, accessToken: string): Promise<CandidateWorkspace> => ipcRenderer.invoke('candidate:reread', request, accessToken)")
-    expect(declarations).toContain('reread(request: { platformCode: string; url: string }, accessToken: string): Promise<CandidateWorkspace>')
-    expect(app).toContain('runWithSessionRetry(token => window.desktop.candidates.reread({ platformCode, url }, token))')
+    expect(preload).toContain("reread: (request: { orgId: string; platformCode: string; url: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:reread', request, accessToken)")
+    expect(declarations).toContain('reread(request: { orgId: string; platformCode: string; url: string }, accessToken: string): Promise<SharedCandidateView>')
+    expect(app).toContain('runWithSessionRetry(token => window.desktop.candidates.reread({ orgId: sharedOrgId, platformCode, url }, token))')
   })
 
   it('重读成功后同时刷新候选、正式入库和下架列表', () => {

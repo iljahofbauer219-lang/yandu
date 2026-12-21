@@ -1,5 +1,6 @@
 packages:
   - 'server'
+  - 'packages/*'
 
 allowBuilds:
   '@ffmpeg-installer/darwin-x64': true
