@@ -104,6 +104,9 @@ def main():
         release_tag = 'yandu-erp:' + release_id
         qdest = shlex.quote(dest)
         remote('umask 077; mkdir -p ' + qdest + '/backup ' + qdest + '/source; docker image tag ' + old_image + ' ' + rollback_tag)
+        # 压平 rollback 基础镜像（export/import 重置层深）：重复部署 FROM 上一轮 rollback 会使
+        # BuildKit 快照层链累积过深报 "max depth exceeded"；压平为单层基础镜像杜绝累积（文件系统不变，回滚仍为旧代码）。
+        remote('cid=$(docker create ' + rollback_tag + '); docker export "$cid" | docker import - ' + rollback_tag + '; docker rm "$cid"', timeout=600)
         record['rollbackImage'] = rollback_tag
         remote('umask 077; docker exec yandu-db sh -c ' + shlex.quote('pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc') + ' > ' + qdest + '/backup/database.dump', timeout=600)
         remote('docker exec -i yandu-db pg_restore --list < ' + qdest + '/backup/database.dump', timeout=180)
