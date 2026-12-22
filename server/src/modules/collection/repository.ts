@@ -1267,7 +1267,7 @@ export class CollectionRepository {
     const row = await this.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: this.orgId } })
     if (!row) return null
     const [product] = await this.withCollectorFallback([this.mapWarehouseRow(row)])
-    return product
+    return product ?? null
   }
 
   /** 老品入库行缺采集人时，读时回退到 linked selection 的采集人/采集时间（不改生产数据，诚实追溯）。 */
