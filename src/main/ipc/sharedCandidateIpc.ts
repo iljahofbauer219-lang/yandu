@@ -1,5 +1,6 @@
 import type { CandidateUpdateRequest, CollectedSupplyProduct, EliminateRequest, SelectionTask } from '../../shared/contracts'
 import type { SharedCandidateView } from '@sourcing/candidate-domain/workspace'
+import { candidateFactsPatchFromRead } from '@sourcing/candidate-domain'
 import type { SharedCandidateCoordinator, ServerWriteOperation } from '../services/SharedCandidateCoordinator'
 
 export interface SharedCandidateIpcDatabase {
@@ -84,7 +85,8 @@ export function registerSharedCandidateIpc(deps: SharedCandidateIpcDeps): void {
     const workspace = getWorkspace()
     if (!workspace) throw new Error('浏览器工作区未就绪')
     const facts = await workspace.rereadSupplyCandidate(request.url)
-    const { view, facts: serverFacts } = await coordinatorOf().applyRereadFacts(request.orgId, { platformCode: request.platformCode, url: request.url }, facts, accessToken)
+    const patch = candidateFactsPatchFromRead(facts as unknown as Record<string, unknown>)
+    const { view, facts: serverFacts } = await coordinatorOf().applyRereadFacts(request.orgId, { platformCode: request.platformCode, url: request.url }, patch, accessToken)
     database.updateSupplyWarehouseFacts(request.platformCode, request.url, serverFacts as unknown as Record<string, unknown>)
     return view
   })
