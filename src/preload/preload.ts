@@ -343,14 +343,15 @@ contextBridge.exposeInMainWorld('desktop', {
     delete: (request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:delete', request, accessToken),
     restore: (request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:restore', request, accessToken),
     purge: (request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:purge', request, accessToken),
-    reread: (request: { orgId: string; platformCode: string; url: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:reread', request, accessToken)
+    reread: (request: { orgId: string; platformCode: string; url: string }, accessToken: string): Promise<SharedCandidateView> => ipcRenderer.invoke('candidate:reread', request, accessToken),
+    excludedKeys: (orgId: string, accessToken: string): Promise<string[]> => ipcRenderer.invoke('candidate:excluded-keys', orgId, accessToken)
   },
   selections: {
-    list: () => ipcRenderer.invoke('selection:list'),
-    import: (request: SelectionImportRequest) => ipcRenderer.invoke('selection:import', request),
-    decide: (id: string, decision: SelectionDecision) => ipcRenderer.invoke('selection:decide', id, decision),
-    categorize: (id: string, category: string, subcategory: string, tertiaryCategory: string) => ipcRenderer.invoke('selection:categorize', id, category, subcategory, tertiaryCategory),
-    returnToCandidates: (id: string): Promise<void> => ipcRenderer.invoke('selection:return-to-candidates', id)
+    list: (orgId: string, accessToken: string) => ipcRenderer.invoke('selection:list', orgId, accessToken),
+    import: (orgId: string, request: SelectionImportRequest, accessToken: string) => ipcRenderer.invoke('selection:import', orgId, request, accessToken),
+    decide: (orgId: string, id: string, decision: SelectionDecision, accessToken: string) => ipcRenderer.invoke('selection:decide', orgId, id, decision, accessToken),
+    categorize: (orgId: string, id: string, category: string, subcategory: string, tertiaryCategory: string, accessToken: string) => ipcRenderer.invoke('selection:categorize', orgId, id, category, subcategory, tertiaryCategory, accessToken),
+    returnToCandidates: (orgId: string, id: string, accessToken: string): Promise<void> => ipcRenderer.invoke('selection:return-to-candidates', orgId, id, accessToken)
   },
   eliminations: {
     list: (orgId: string, accessToken: string): Promise<EliminatedProductRecord[]> => ipcRenderer.invoke('elimination:list', orgId, accessToken),
@@ -361,10 +362,10 @@ contextBridge.exposeInMainWorld('desktop', {
     setSetting: (key: string, value: string): Promise<string> => ipcRenderer.invoke('elimination:settings:set', key, value)
   },
   comparisons: {
-    list: () => ipcRenderer.invoke('comparison:list'),
-    import: (request: ComparisonImportRequest) => ipcRenderer.invoke('comparison:import', request),
-    update: (request: ComparisonUpdateRequest) => ipcRenderer.invoke('comparison:update', request),
-    promote: (request: ComparisonPromotionRequest): Promise<ComparisonPromotionResult> => ipcRenderer.invoke('comparison:promote',request)
+    list: (orgId: string, accessToken: string) => ipcRenderer.invoke('comparison:list', orgId, accessToken),
+    import: (orgId: string, request: ComparisonImportRequest, accessToken: string) => ipcRenderer.invoke('comparison:import', orgId, request, accessToken),
+    update: (orgId: string, request: ComparisonUpdateRequest, accessToken: string) => ipcRenderer.invoke('comparison:update', orgId, request, accessToken),
+    promote: (orgId: string, request: ComparisonPromotionRequest, accessToken: string): Promise<ComparisonPromotionResult> => ipcRenderer.invoke('comparison:promote', orgId, request, accessToken)
   },
   workflow: {
     counts: (): Promise<WorkflowCounts> => ipcRenderer.invoke('workflow:counts')
@@ -394,7 +395,7 @@ contextBridge.exposeInMainWorld('desktop', {
     announce: (label: string): Promise<boolean> => ipcRenderer.invoke('member:announce', label)
   },
   warehouses: {
-    list: (): Promise<SupplyWarehouseProduct[]> => ipcRenderer.invoke('warehouse:list'),
+    list: (orgId: string, accessToken: string): Promise<SupplyWarehouseProduct[]> => ipcRenderer.invoke('warehouse:list', orgId, accessToken),
     listDelisted: (): Promise<SupplyWarehouseProduct[]> => ipcRenderer.invoke('warehouse:list-delisted'),
     delistedPallet: (): Promise<DelistedPalletItem[]> => ipcRenderer.invoke('warehouse:delisted-pallet'),
     delist: (id: string, reason: string, accessToken: string): Promise<SupplyWarehouseProduct[]> => ipcRenderer.invoke('warehouse:delist', id, reason, accessToken),

@@ -62,4 +62,20 @@ describe('App 共享候选统一接线守卫', () => {
     expect(app).not.toContain("apiFetch('/api/collection/tasks/import-plugin-candidates'")
     expect(app).not.toContain('const refreshServerCollectedMarks')
   })
+
+  it('轮询同步刷新优选/入库/比价，同权限实时一致', () => {
+    const start = app.indexOf('const refreshSharedWorkflow')
+    const seg = app.slice(start, app.indexOf('const syncSharedCandidates', start))
+    expect(seg).toContain('loadSharedSelections()')
+    expect(seg).toContain('loadSharedWarehouse()')
+    expect(seg).toContain('loadSharedComparisons()')
+    const readStart = app.indexOf('const readSharedCandidateView')
+    const readSeg = app.slice(readStart, app.indexOf('// 组织切换', readStart))
+    expect(readSeg).toContain('await refreshSharedWorkflow()')
+  })
+
+  it('候选排除读服务端优选/入库（组织化），非本机独有', () => {
+    expect(app).toContain('const loadSharedSelections = () => runWithSessionRetry(token => window.desktop.selections.list(sharedOrgId, token))')
+    expect(app).toContain('const loadSharedWarehouse = () => runWithSessionRetry(token => window.desktop.warehouses.list(sharedOrgId, token))')
+  })
 })

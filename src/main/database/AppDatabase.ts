@@ -728,6 +728,13 @@ export class AppDatabase {
       );
       CREATE INDEX IF NOT EXISTS shared_candidate_outbox_org_status_idx
         ON shared_candidate_outbox(org_id, status, created_at);
+      CREATE TABLE IF NOT EXISTS shared_workflow_cache (
+        org_id TEXT NOT NULL,
+        domain TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, domain)
+      );
       CREATE TABLE IF NOT EXISTS product_intake_registry (
         identity_key TEXT PRIMARY KEY,
         platform_code TEXT NOT NULL,
@@ -3093,6 +3100,21 @@ export class AppDatabase {
     return row ? { workspace: JSON.parse(row.workspace_json) as CandidateWorkspace, fetchedAt: row.fetched_at } : null
   }
 
+  readWorkflowCache(orgId: string, domain: string): { data: unknown; fetchedAt: string } | null {
+    this.requireSharedCandidateOrg(orgId)
+    const row = this.database.prepare('SELECT payload_json, fetched_at FROM shared_workflow_cache WHERE org_id = ? AND domain = ?').get(orgId, domain) as { payload_json: string; fetched_at: string } | undefined
+    return row ? { data: JSON.parse(row.payload_json), fetchedAt: row.fetched_at } : null
+  }
+
+  writeWorkflowCache(orgId: string, domain: string, data: unknown, fetchedAt: string): void {
+    this.requireSharedCandidateOrg(orgId)
+    this.database.prepare(`
+      INSERT INTO shared_workflow_cache (org_id, domain, payload_json, fetched_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(org_id, domain) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at
+    `).run(orgId, domain, JSON.stringify(data), fetchedAt)
+  }
+
   replaceSharedCandidateSnapshot(orgId: string, workspace: CandidateWorkspace, fetchedAt: string): void {
     this.requireSharedCandidateOrg(orgId)
     this.database.exec('BEGIN IMMEDIATE')
@@ -3252,6 +3274,11 @@ export class AppDatabase {
 
   private collectorStamp(): { collectedAt: string; collectedBy: string } {
     return { collectedAt: new Date().toISOString(), collectedBy: this.collectorLabel || '未知' }
+  }
+
+  /** 供共享导入路径在入 outbox 前给商品打采集人/时间戳，确保服务端候选携带采集元数据 */
+  collectorStampForShare(): { collectedAt: string; collectedBy: string } {
+    return this.collectorStamp()
   }
 
   private withCollectorStamp(product: CollectedSupplyProduct): CollectedSupplyProduct {

@@ -284,13 +284,14 @@ declare global {
         restore(request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView>
         purge(request: CandidateUpdateRequest & { orgId: string }, accessToken: string): Promise<SharedCandidateView>
         reread(request: { orgId: string; platformCode: string; url: string }, accessToken: string): Promise<SharedCandidateView>
+        excludedKeys(orgId: string, accessToken: string): Promise<string[]>
       }
       selections: {
-        list(): Promise<SelectionCatalogItem[]>
-        import(request: SelectionImportRequest): Promise<SelectionCatalogItem>
-        decide(id: string, decision: SelectionDecision): Promise<SelectionCatalogItem>
-        categorize(id: string, category: string, subcategory: string, tertiaryCategory: string): Promise<SelectionCatalogItem>
-        returnToCandidates(id: string): Promise<void>
+        list(orgId: string, accessToken: string): Promise<SelectionCatalogItem[]>
+        import(orgId: string, request: SelectionImportRequest, accessToken: string): Promise<SelectionCatalogItem>
+        decide(orgId: string, id: string, decision: SelectionDecision, accessToken: string): Promise<SelectionCatalogItem>
+        categorize(orgId: string, id: string, category: string, subcategory: string, tertiaryCategory: string, accessToken: string): Promise<SelectionCatalogItem>
+        returnToCandidates(orgId: string, id: string, accessToken: string): Promise<void>
       }
       eliminations: {
         list(orgId: string, accessToken: string): Promise<EliminatedProductRecord[]>
@@ -301,10 +302,10 @@ declare global {
         setSetting(key: string, value: string): Promise<string>
       }
       comparisons: {
-        list(): Promise<ComparisonRecordView[]>
-        import(request: ComparisonImportRequest): Promise<ComparisonRecordView>
-        update(request: ComparisonUpdateRequest): Promise<ComparisonRecordView>
-        promote(request: ComparisonPromotionRequest): Promise<ComparisonPromotionResult>
+        list(orgId: string, accessToken: string): Promise<ComparisonRecordView[]>
+        import(orgId: string, request: ComparisonImportRequest, accessToken: string): Promise<ComparisonRecordView>
+        update(orgId: string, request: ComparisonUpdateRequest, accessToken: string): Promise<ComparisonRecordView>
+        promote(orgId: string, request: ComparisonPromotionRequest, accessToken: string): Promise<ComparisonPromotionResult>
       }
       workflow: { counts(): Promise<WorkflowCounts> }
       compliance: {
@@ -332,7 +333,7 @@ declare global {
         announce(label: string): Promise<boolean>
       }
       warehouses: {
-        list(): Promise<SupplyWarehouseProduct[]>
+        list(orgId: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
         listDelisted(): Promise<SupplyWarehouseProduct[]>
         delistedPallet(): Promise<DelistedPalletItem[]>
         delist(id: string, reason: string, accessToken: string): Promise<SupplyWarehouseProduct[]>

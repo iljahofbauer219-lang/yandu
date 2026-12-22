@@ -55,7 +55,7 @@ describe('渲染层组织级拉取与回推', () => {
   })
 
   it('主进程 confirm 返回 mapped 供服务端回写', () => {
-    expect(main).toContain('return { imported, updated, total, blocked, duplicates, mapped: mappedAll }')
+    expect(main).toContain('return { imported, updated, total, blocked, duplicates, mapped: stampedMapped }')
   })
 
   it('主进程 confirm 先入 outbox 再同步共享候选', () => {

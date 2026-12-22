@@ -14,7 +14,7 @@ import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
 import { MENU_PERMISSION_TREE, hasMenuAccess } from '../shared/menuPermissionTree'
 import { PALLET_HOME_URLS } from '../shared/supplyPlatformSessions'
-import type { BrowserState, BrowserTab, BrowserTranslationMode, CandidateCollectionRecord, CandidateCollectionRun, CandidateArea, CollectionMethod, CollectionProtectionMode, CollectedOzonProduct, CollectedSupplyProduct, CollectorPluginProduct, ComparisonCostSettings, ComparisonDecision, ComparisonRecordView, ComplianceAlertStatus, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementStatus, ComplianceKnowledgeWorkspace, ComplianceProductProfileDraft, ComplianceReviewStatus, ComplianceRiskLevel, ComplianceRule, ComplianceRuleDraft, ComplianceTaskStatus, EbayCategoryWorkspace, EbayConfigurationStatus, EbayContentOptimizationResult, EbayContentTranslationResult, EbayDeliveryCountry, EbayDirectoryProductSyncCheckpoint, EbayDirectoryProductSyncProgress, EbayDirectoryProductSyncResult, EbayImageCandidateReview, EbayImageGenerationPurpose, EbayImageInspectionReport, EbayImageVisualInspectionReport, EbayListing, EbayLocalProduct, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayLoginResult, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayProductSyncRun, EbayPublishTask, EbayStoreBusinessPolicy, EbayStore, EbayTitleOptimizationResult, GigaReturnRateFilter, GigaSellerIndexFilter, ImageModelProfile, ImageReferenceRole, ImportedProductImage, ImportedProductSource, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishStatus, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, Platform, RealShiftProfile, RealShiftResult, SelectionCatalogItem, SelectionDecision, SelectionTask, SelectionTaskDraft, SupplyActivationResult, SupplyPlatformCode, SupplyProductDownload, SupplyWarehouseProduct, TaskProgress, WorkflowCounts } from '../shared/contracts'
+import type { BrowserState, BrowserTab, BrowserTranslationMode, CandidateCollectionRecord, CandidateCollectionRun, CandidateArea, CollectionMethod, CollectionProtectionMode, CollectedOzonProduct, CollectedSupplyProduct, CollectorPluginProduct, ComparisonCostSettings, ComparisonDecision, ComparisonRecordView, ComparisonUpdateRequest, ComplianceAlertStatus, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementStatus, ComplianceKnowledgeWorkspace, ComplianceProductProfileDraft, ComplianceReviewStatus, ComplianceRiskLevel, ComplianceRule, ComplianceRuleDraft, ComplianceTaskStatus, EbayCategoryWorkspace, EbayConfigurationStatus, EbayContentOptimizationResult, EbayContentTranslationResult, EbayDeliveryCountry, EbayDirectoryProductSyncCheckpoint, EbayDirectoryProductSyncProgress, EbayDirectoryProductSyncResult, EbayImageCandidateReview, EbayImageGenerationPurpose, EbayImageInspectionReport, EbayImageVisualInspectionReport, EbayListing, EbayLocalProduct, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayLoginResult, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayProductSyncRun, EbayPublishTask, EbayStoreBusinessPolicy, EbayStore, EbayTitleOptimizationResult, GigaReturnRateFilter, GigaSellerIndexFilter, ImageModelProfile, ImageReferenceRole, ImportedProductImage, ImportedProductSource, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishStatus, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, Platform, RealShiftProfile, RealShiftResult, SelectionCatalogItem, SelectionDecision, SelectionTask, SelectionTaskDraft, SupplyActivationResult, SupplyPlatformCode, SupplyProductDownload, SupplyWarehouseProduct, TaskProgress, WorkflowCounts } from '../shared/contracts'
 import { evaluateEbayCompliance } from '../shared/ebayComplianceKnowledge'
 import { applyEbayDownloadedMedia, mergeEbayPublishMedia } from '../shared/ebayLocalMedia'
 import { resolveEbayPublishRecoveryHint } from '../shared/ebayPublishRecoveryHint'
@@ -1418,6 +1418,9 @@ export function App() {
   const operatorLabel = profile ? `${profile.name}（${profile.email}）` : '未知操作人'
   const sharedOrgId = profile?.org?.id ?? ''
   const readSharedCandidates = () => runWithSessionRetry(token => window.desktop.candidates.list(sharedOrgId, token))
+  const loadSharedSelections = () => runWithSessionRetry(token => window.desktop.selections.list(sharedOrgId, token))
+  const loadSharedWarehouse = () => runWithSessionRetry(token => window.desktop.warehouses.list(sharedOrgId, token))
+  const loadSharedComparisons = () => runWithSessionRetry(token => window.desktop.comparisons.list(sharedOrgId, token))
   // AI采集顶页分区筛选（对应导航站 region-tabs）；切换后滚动定位到对应分区白卡
   const [collectRegion,setCollectRegion]=useState<'ALL'|AiCollectRegionKey>('ALL')
   const [collectQuery,setCollectQuery]=useState('')
@@ -1696,8 +1699,8 @@ export function App() {
     }).catch(reason => setError(reason instanceof Error ? reason.message : '恢复本地候选数据失败'))
   }, [])
 
-  useEffect(() => { void window.desktop.selections.list().then(setSelectionItems).catch(reason => setError(reason instanceof Error ? reason.message : '选品库加载失败')) }, [])
-  useEffect(() => { void window.desktop.warehouses.list().then(setWarehouseProducts).catch(reason => setError(reason instanceof Error ? reason.message : '供应仓库加载失败')) }, [])
+  useEffect(() => { if (!sharedOrgId) { setSelectionItems([]); return } void loadSharedSelections().then(setSelectionItems).catch(reason => setError(reason instanceof Error ? reason.message : '选品库加载失败')) }, [sharedOrgId])
+  useEffect(() => { if (!sharedOrgId) { setWarehouseProducts([]); return } void loadSharedWarehouse().then(setWarehouseProducts).catch(reason => setError(reason instanceof Error ? reason.message : '供应仓库加载失败')) }, [sharedOrgId])
   useEffect(() => { void window.desktop.member.announce(profile?.name || '') }, [profile?.name])
   useEffect(() => { void window.desktop.appInfo.buildStamp().then(setMainStamp).catch(() => setMainStamp(null)) }, [])
   const [publicIp, setPublicIp] = useState<{ ip: string; country: string; org: string; isVpn: boolean } | null>(null)
@@ -1723,7 +1726,7 @@ export function App() {
   useEffect(() => { void window.desktop.warehouses.downloads().then(setSupplyDownloads).catch(() => undefined) }, [])
   useEffect(() => {
     if (page !== 'review') return
-    void Promise.all([window.desktop.warehouses.list(), window.desktop.warehouses.listDelisted()])
+    void Promise.all([loadSharedWarehouse(), window.desktop.warehouses.listDelisted()])
       .then(([active, delisted]) => { setWarehouseProducts(active); setDelistedWarehouseProducts(delisted) })
       .catch(reason => setError(reason instanceof Error ? reason.message : '正式入库加载失败'))
   }, [page])
@@ -1748,7 +1751,7 @@ export function App() {
   const handleSetRegion = useCallback(async (item: SupplyWarehouseProduct, region: string) => {
     try {
       await runWithSessionRetry(token => window.desktop.warehouses.setRegion(item.id, region, token))
-      setWarehouseProducts(await window.desktop.warehouses.list())
+      setWarehouseProducts(await loadSharedWarehouse())
       reviewNotice(item.id, `已标记地区货盘：${region}`)
     } catch (reason) {
       reviewNotice(item.id, reason instanceof Error ? reason.message : '地区货盘标记失败')
@@ -1766,7 +1769,7 @@ export function App() {
   const handleRestoreProduct = useCallback(async (item: SupplyWarehouseProduct) => {
     try {
       await runWithSessionRetry(token => window.desktop.warehouses.restore(item.id, token))
-      const [active, delisted] = await Promise.all([window.desktop.warehouses.list(), window.desktop.warehouses.listDelisted()])
+      const [active, delisted] = await Promise.all([loadSharedWarehouse(), window.desktop.warehouses.listDelisted()])
       setWarehouseProducts(active)
       setDelistedWarehouseProducts(delisted)
       reviewNotice(item.id, '已重新上架到正式入库')
@@ -1788,7 +1791,7 @@ export function App() {
     if (!window.confirm(`确认将「${item.title}」打回优选？将离开正式入库并回到优选产品列表。`)) return
     try {
       await runWithSessionRetry(token => window.desktop.warehouses.returnPreferred(item.id, token))
-      const [active, selections] = await Promise.all([window.desktop.warehouses.list(), window.desktop.selections.list()])
+      const [active, selections] = await Promise.all([loadSharedWarehouse(), loadSharedSelections()])
       setWarehouseProducts(active)
       setSelectionItems(selections)
       reviewNotice(item.id, '已打回优选，可在优选产品列表重新审核')
@@ -1799,7 +1802,7 @@ export function App() {
   const handleDelistWarehouse = useCallback(async (item: SupplyWarehouseProduct, reason: string) => {
     try {
       await runWithSessionRetry(token => window.desktop.warehouses.delist(item.id, reason, token))
-      const [active, delisted] = await Promise.all([window.desktop.warehouses.list(), window.desktop.warehouses.listDelisted()])
+      const [active, delisted] = await Promise.all([loadSharedWarehouse(), window.desktop.warehouses.listDelisted()])
       setWarehouseProducts(active)
       setDelistedWarehouseProducts(delisted)
       reviewNotice(item.id, '')
@@ -1808,7 +1811,7 @@ export function App() {
       throw cause
     }
   }, [reviewNotice])
-  useEffect(() => { void window.desktop.comparisons.list().then(setComparisons).catch(reason => setError(reason instanceof Error ? reason.message : '比价数据加载失败')) }, [])
+  useEffect(() => { if (!sharedOrgId) { setComparisons([]); return } void loadSharedComparisons().then(setComparisons).catch(reason => setError(reason instanceof Error ? reason.message : '比价数据加载失败')) }, [sharedOrgId])
 
   useEffect(() => {
     const collectorInstalled = page === 'tasks' && task.selectionMode === 'FORWARD_SUPPLY' && task.supplyPlatforms[0] === 'GIGACLOUD'
@@ -2258,7 +2261,7 @@ export function App() {
 
   // 淘汰产品页重新启用会回滚原记录决策：同步刷新优选/候选内存态，避免返回旧页看到陈旧状态
   const refreshSelectionAndCandidates = async () => {
-    setSelectionItems(await window.desktop.selections.list())
+    setSelectionItems(await loadSharedSelections())
     applyCandidateWorkspace(await readSharedCandidates())
   }
 
@@ -2286,7 +2289,7 @@ export function App() {
     try {
       await runWithSessionRetry(token => window.desktop.candidates.reread({ orgId: sharedOrgId, platformCode, url }, token))
       const [active, delisted] = await Promise.all([
-        window.desktop.warehouses.list(),
+        loadSharedWarehouse(),
         window.desktop.warehouses.listDelisted()
       ])
       setWarehouseProducts(active)
@@ -2430,6 +2433,12 @@ export function App() {
   }
 
   // 共享候选轮询读取：刷新 SUPPLY 列表、同步状态与红勾，保留用户当前勾选；失败保留现有视图
+  const refreshSharedWorkflow = async () => {
+    const [sel, wh, cmp] = await Promise.allSettled([loadSharedSelections(), loadSharedWarehouse(), loadSharedComparisons()])
+    if (sel.status === 'fulfilled') setSelectionItems(sel.value)
+    if (wh.status === 'fulfilled') setWarehouseProducts(wh.value)
+    if (cmp.status === 'fulfilled') setComparisons(cmp.value)
+  }
   const readSharedCandidateView = async () => {
     const workspace = await runWithSessionRetry(token => window.desktop.candidates.sync(sharedOrgId, token))
     setProducts(workspace.products)
@@ -2438,6 +2447,7 @@ export function App() {
     setCandidateRecords(workspace.records)
     setSupplySync(workspace.sync)
     await window.desktop.browser.syncServerCollected(sharedCollectedUrls(workspace, 'GIGACLOUD')).catch(() => undefined)
+    await refreshSharedWorkflow()
   }
   // 组织切换：先清空旧组织 SUPPLY 与红勾，再按固定 60 秒轮询新组织（不依赖采集器开关）
   useEffect(() => {
@@ -2477,7 +2487,7 @@ export function App() {
     setError('')
     try {
       const catalog = sourceArea === 'SUPPLY' ? supplyCatalog(product as CollectedSupplyProduct) : { ...inferCatalog(product.title), tertiaryCategory:'待细分' }
-      const imported = await window.desktop.selections.import({ sourceArea, product, ...catalog })
+      const imported = await runWithSessionRetry(token => window.desktop.selections.import(sharedOrgId, { sourceArea, product, ...catalog }, token))
       setSelectionItems(current => [imported, ...current.filter(item => item.id !== imported.id)])
       await window.desktop.workflow.counts().then(setWorkflowCounts)
       setPage('comparison')
@@ -2487,7 +2497,7 @@ export function App() {
   const returnSelectionToCandidates = async (item: SelectionCatalogItem) => {
     setError('')
     try {
-      await window.desktop.selections.returnToCandidates(item.id)
+      await runWithSessionRetry(token => window.desktop.selections.returnToCandidates(sharedOrgId, item.id, token))
       setSelectionItems(current => current.filter(entry => entry.id !== item.id))
       await window.desktop.workflow.counts().then(setWorkflowCounts)
     } catch (reason) { setError(reason instanceof Error ? reason.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : '返回AI候选失败') }
@@ -2496,7 +2506,7 @@ export function App() {
   const startComparison = async (product: CollectedOzonProduct) => {
     setError('')
     try {
-      const record = await window.desktop.comparisons.import({ product })
+      const record = await runWithSessionRetry(token => window.desktop.comparisons.import(sharedOrgId, { product }, token))
       setComparisons(current => [record,...current.filter(item=>item.id!==record.id)])
       await window.desktop.workflow.counts().then(setWorkflowCounts)
       setPage('sourcing')
@@ -2743,8 +2753,8 @@ export function App() {
         </>}
         </div>
       </section></PageFrame>}
-      {alive('sourcing')&&<PageFrame show={page==='sourcing'}>{ activeWarehouse!=='GIGACLOUD' && (activeWarehouseProfile.kind==='SUPPLY'?<SupplyPlatformComparisonWorkspace warehouse={activeWarehouse} products={supplyProducts.filter(item=>item.platformCode===activeWarehouse&&!item.candidateDeletedAt&&!isExcludedSupply(item))} onCandidates={()=>setPage('ozon')} onSelection={product=>void importCandidate('SUPPLY',product)} onOpen={openSupplyProduct}/>:<ComparisonWorkspace warehouseName={activeWarehouseProfile.name} warehouseRules={warehouseRuleProfiles[activeWarehouse]} records={warehouseComparisons} onRecordsChange={next=>setComparisons(current=>[...current.filter(item=>!warehouseComparisons.some(entry=>entry.id===item.id)),...next])} onCandidates={()=>setPage('ozon')} onSearch={async product=>{const url=await window.desktop.browser.create1688SearchUrl(product.title);setPage('tasks');setPlatform('1688');setTimeout(()=>void window.desktop.browser.openTab('1688',url,`${product.title} · 1688搜款`),80)}} onSelection={async record=>{const imported=await window.desktop.selections.import({sourceArea:'MARKET',product:record.marketProduct,...inferCatalog(record.marketProduct.title),comparison:record});setSelectionItems(current=>[imported,...current.filter(item=>item.id!==imported.id)]);setPage('comparison')}} onPromote={async record=>{const result=await window.desktop.comparisons.promote({id:record.id,...inferCatalog(record.marketProduct.title),tertiaryCategory:'待细分'});setComparisons(current=>current.map(item=>item.id===record.id?result.comparison:item));setSelectionItems(current=>[result.selection,...current.filter(item=>item.id!==result.selection.id)]);setWorkflowCounts(await window.desktop.workflow.counts())}} onOpenMarket={product=>openProduct(product)} onOpenSupply={url=>{setPage('tasks');setPlatform('1688');void window.desktop.browser.openTab('1688',url,'1688货源')}} />)}</PageFrame>}
-      {alive('comparison')&&<PageFrame show={page==='comparison'}>{ <>{error && <div className="error">{error}{error.includes('货盘仓库')&&<button type="button" style={{marginLeft:8}} onClick={()=>{setError('');setPage('review')}}>去正式入库处理 →</button>}</div>}<SelectionWorkspace panel={selectionPanel} warehouseName={activeWarehouseProfile.name} items={warehouseSelectionItems} onItemsChange={mergeWarehouseSelections} onDecision={()=>{void window.desktop.workflow.counts().then(setWorkflowCounts);void window.desktop.warehouses.list().then(setWarehouseProducts)}} onCandidates={()=>setPage('ozon')} onReturnCandidate={returnSelectionToCandidates} onOpen={item=>{const browserPlatform:Platform=item.platformCode==='1688'?'1688':item.platformCode==='OZON'?'ozon':'web';setPage('tasks');setPlatform(browserPlatform);void window.desktop.browser.openTab(browserPlatform,item.sourceUrl,item.title)}} operator={operatorLabel} joinSupply={joinSupply} sourceTextFor={candidateSourceText} /></>}</PageFrame>}
+      {alive('sourcing')&&<PageFrame show={page==='sourcing'}>{ activeWarehouse!=='GIGACLOUD' && (activeWarehouseProfile.kind==='SUPPLY'?<SupplyPlatformComparisonWorkspace warehouse={activeWarehouse} products={supplyProducts.filter(item=>item.platformCode===activeWarehouse&&!item.candidateDeletedAt&&!isExcludedSupply(item))} onCandidates={()=>setPage('ozon')} onSelection={product=>void importCandidate('SUPPLY',product)} onOpen={openSupplyProduct}/>:<ComparisonWorkspace warehouseName={activeWarehouseProfile.name} warehouseRules={warehouseRuleProfiles[activeWarehouse]} records={warehouseComparisons} onRecordsChange={next=>setComparisons(current=>[...current.filter(item=>!warehouseComparisons.some(entry=>entry.id===item.id)),...next])} onUpdate={request=>runWithSessionRetry(token=>window.desktop.comparisons.update(sharedOrgId,request,token))} onCandidates={()=>setPage('ozon')} onSearch={async product=>{const url=await window.desktop.browser.create1688SearchUrl(product.title);setPage('tasks');setPlatform('1688');setTimeout(()=>void window.desktop.browser.openTab('1688',url,`${product.title} · 1688搜款`),80)}} onSelection={async record=>{const imported=await runWithSessionRetry(token=>window.desktop.selections.import(sharedOrgId,{sourceArea:'MARKET',product:record.marketProduct,...inferCatalog(record.marketProduct.title),comparison:record},token));setSelectionItems(current=>[imported,...current.filter(item=>item.id!==imported.id)]);setPage('comparison')}} onPromote={async record=>{const result=await runWithSessionRetry(token=>window.desktop.comparisons.promote(sharedOrgId,{id:record.id,...inferCatalog(record.marketProduct.title),tertiaryCategory:'待细分'},token));setComparisons(current=>current.map(item=>item.id===record.id?result.comparison:item));setSelectionItems(current=>[result.selection,...current.filter(item=>item.id!==result.selection.id)]);setWorkflowCounts(await window.desktop.workflow.counts())}} onOpenMarket={product=>openProduct(product)} onOpenSupply={url=>{setPage('tasks');setPlatform('1688');void window.desktop.browser.openTab('1688',url,'1688货源')}} />)}</PageFrame>}
+      {alive('comparison')&&<PageFrame show={page==='comparison'}>{ <>{error && <div className="error">{error}{error.includes('货盘仓库')&&<button type="button" style={{marginLeft:8}} onClick={()=>{setError('');setPage('review')}}>去正式入库处理 →</button>}</div>}<SelectionWorkspace panel={selectionPanel} warehouseName={activeWarehouseProfile.name} items={warehouseSelectionItems} onItemsChange={mergeWarehouseSelections} onDecision={()=>{void window.desktop.workflow.counts().then(setWorkflowCounts);void loadSharedWarehouse().then(setWarehouseProducts)}} onCandidates={()=>setPage('ozon')} onReturnCandidate={returnSelectionToCandidates} onOpen={item=>{const browserPlatform:Platform=item.platformCode==='1688'?'1688':item.platformCode==='OZON'?'ozon':'web';setPage('tasks');setPlatform(browserPlatform);void window.desktop.browser.openTab(browserPlatform,item.sourceUrl,item.title)}} operator={operatorLabel} joinSupply={joinSupply} sourceTextFor={candidateSourceText} /></>}</PageFrame>}
       {alive('eliminated')&&<PageFrame show={page==='eliminated'}>{<EliminatedProductsPage onBack={()=>setPage('comparison')} onDataChange={refreshSelectionAndCandidates}/>}</PageFrame>}
       {alive('review')&&<PageFrame show={page==='review'}>{ <CatalogWorkspace panel={catalogPanel} paths={activeWarehouseProfile.kind==='SUPPLY'?warehouseProducts.filter(item=>item.warehouseCode===activeWarehouse).map(item=>({id:item.id,category:item.category,subcategory:item.subcategory,tertiaryCategory:item.tertiaryCategory})):warehouseSelectionItems.filter(item=>item.decision==='APPROVED').map(item=>({id:item.id,category:item.category,subcategory:item.subcategory,tertiaryCategory:item.tertiaryCategory||'待细分'}))}>{category=>activeWarehouseProfile.kind==='SUPPLY'?<SupplyWarehouseWorkspace products={warehouseProducts.filter(item=>item.warehouseCode===activeWarehouse&&catalogSelectionMatches(item,category))} warehouse={activeWarehouse as '1688'|'GIGACLOUD'} onOpenSelection={()=>setPage('comparison')} onOpenCatalog={()=>setPage('catalog')} downloads={Object.fromEntries(supplyDownloads.map(record=>[record.warehouseProductId,record]))} downloadingIds={downloadingIds} notices={reviewNotices} onDownload={item=>void handleWarehouseDownload(item)} onOpenDownload={id=>void window.desktop.warehouses.openDownload(id).catch(reason=>reviewNotice(id,reason instanceof Error?reason.message:'打开下载目录失败'))} delistedProducts={delistedWarehouseProducts.filter(item=>item.warehouseCode===activeWarehouse)} canEdit={erpCanEdit} onSetRegion={(item,region)=>void handleSetRegion(item,region)} onCopyPallet={item=>void handleCopyPallet(item)} copiedIds={copiedPalletIds} onOpenSource={openWarehouseSource} onReturnPreferred={item=>void handleReturnPreferred(item)} onRestoreProduct={item=>void handleRestoreProduct(item)} onDeleteProduct={item=>void handleDeleteProduct(item)} onDelist={handleDelistWarehouse} joinSupply={joinSupply} sourceTextFor={candidateSourceText} selectionScores={selectionScoreById} onRereadSource={rereadWarehouseSource} rereadingKeys={rereadingCandidateKeys} onGoLogin={code=>void openSupplyLogin(code)} />:<MarketOpportunityWarehouse warehouse={activeWarehouse as 'ALIEXPRESS'|'OZON'} items={warehouseSelectionItems.filter(item=>item.decision==='APPROVED'&&catalogSelectionMatches(item,category))} onOpenSelection={()=>setPage('comparison')} onOpen={item=>{setPage('tasks');setPlatform(item.platformCode==='OZON'?'ozon':'web');void window.desktop.browser.openTab(item.platformCode==='OZON'?'ozon':'web',item.sourceUrl,item.title)}} />}</CatalogWorkspace>}</PageFrame>}
       {createPortal(supplyErrorModal ? (
@@ -2860,7 +2870,7 @@ function PlatformMediaQueue({ title, items, action, onAction }: { title:string; 
 
 function PublishSimplePanel({title,note,children}:{title:string;note:string;children:ReactNode}) { return <section className="publish-simple-panel"><div><b>{title}</b><small>{note}</small></div>{children}</section> }
 
-function ComparisonWorkspace({ warehouseName, warehouseRules, records, onRecordsChange, onCandidates, onSearch, onSelection, onPromote, onOpenMarket, onOpenSupply }: { warehouseName:string; warehouseRules:string[]; records: ComparisonRecordView[]; onRecordsChange: (items: ComparisonRecordView[]) => void; onCandidates: () => void; onSearch: (item: CollectedOzonProduct) => Promise<void>; onSelection: (item: ComparisonRecordView) => Promise<void>; onPromote:(item:ComparisonRecordView)=>Promise<void>; onOpenMarket: (item: CollectedOzonProduct) => void; onOpenSupply: (url: string) => void }) {
+function ComparisonWorkspace({ warehouseName, warehouseRules, records, onRecordsChange, onUpdate, onCandidates, onSearch, onSelection, onPromote, onOpenMarket, onOpenSupply }: { warehouseName:string; warehouseRules:string[]; records: ComparisonRecordView[]; onRecordsChange: (items: ComparisonRecordView[]) => void; onUpdate: (request: ComparisonUpdateRequest) => Promise<ComparisonRecordView>; onCandidates: () => void; onSearch: (item: CollectedOzonProduct) => Promise<void>; onSelection: (item: ComparisonRecordView) => Promise<void>; onPromote:(item:ComparisonRecordView)=>Promise<void>; onOpenMarket: (item: CollectedOzonProduct) => void; onOpenSupply: (url: string) => void }) {
   const [filter,setFilter] = useState<'ALL'|ComparisonDecision>('ALL')
   const [query,setQuery] = useState('')
   const [expanded,setExpanded] = useState<string[]>([])
@@ -2868,7 +2878,7 @@ function ComparisonWorkspace({ warehouseName, warehouseRules, records, onRecords
   const [message,setMessage] = useState('')
   const visible = records.filter(item=>(filter==='ALL'||item.decision===filter)&&(!query.trim()||item.marketProduct.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
   const replace = (next: ComparisonRecordView) => onRecordsChange(records.map(item=>item.id===next.id?next:item))
-  const update = async (request: Parameters<typeof window.desktop.comparisons.update>[0]) => replace(await window.desktop.comparisons.update(request))
+  const update = async (request: ComparisonUpdateRequest) => replace(await onUpdate(request))
   const decisionLabel: Record<ComparisonDecision,string> = {PENDING:'待复核',REVIEW:'人工复核',RECOMMENDED:'强推荐',REJECTED:'不建议',FAILED:'比价失败'}
   const changeSetting = (record: ComparisonRecordView, key: keyof ComparisonCostSettings, value: number) => void update({id:record.id,settings:{...record.settings,[key]:Math.max(0,value)}})
   const promote = async(record:ComparisonRecordView)=>{if(record.warehouseProductId)return;setPromoting(record.id);setMessage('');try{await onPromote(record);setMessage(`“${record.marketProduct.title}”已送入「正式入库」。`)}catch(reason){setMessage(readableError(reason,'进入供应仓失败'))}finally{setPromoting('')}}
@@ -2944,7 +2954,7 @@ function SelectionWorkspace({ warehouseName, items, onItemsChange, onDecision, o
     setEliminateError('')
     try {
       await runWithSessionRetry(token => window.desktop.eliminations.eliminate(orgId, { origin: 'SELECTION', recordId: target.id, reason, operator }, token))
-      onItemsChange(await window.desktop.selections.list())
+      onItemsChange(await runWithSessionRetry(token => window.desktop.selections.list(orgId, token)))
       onDecision()
     } catch (error) { setEliminateError(error instanceof Error ? error.message : '淘汰失败') }
   }
@@ -2953,8 +2963,8 @@ function SelectionWorkspace({ warehouseName, items, onItemsChange, onDecision, o
   const visible = activeItems.filter(item => (category === 'ALL' || item.category === category || item.subcategory === category || item.tertiaryCategory === category) && (!normalized || `${item.title} ${item.productId} ${item.platformCode}`.toLocaleLowerCase().includes(normalized)))
   const count = (value: SelectionDecision) => items.filter(item => item.decision === value).length
   const replaceItem = (next: SelectionCatalogItem) => onItemsChange(items.map(item => item.id === next.id ? next : item))
-  const decide = async (item: SelectionCatalogItem, value: SelectionDecision) => { replaceItem(await window.desktop.selections.decide(item.id, value)); onDecision() }
-  const categorize = async (item: SelectionCatalogItem, nextCategory: string, nextSubcategory: string, nextTertiary: string) => replaceItem(await window.desktop.selections.categorize(item.id,nextCategory,nextSubcategory,nextTertiary))
+  const decide = async (item: SelectionCatalogItem, value: SelectionDecision) => { replaceItem(await runWithSessionRetry(token => window.desktop.selections.decide(orgId, item.id, value, token))); onDecision() }
+  const categorize = async (item: SelectionCatalogItem, nextCategory: string, nextSubcategory: string, nextTertiary: string) => replaceItem(await runWithSessionRetry(token => window.desktop.selections.categorize(orgId, item.id,nextCategory,nextSubcategory,nextTertiary, token)))
   return <section className={`selection-workbench${panel?.collapsed?' side-collapsed':''}`}>
     <ThreeLevelCatalog paths={activeItems.map(item=>({id:item.id,category:item.category,subcategory:item.subcategory,tertiaryCategory:item.tertiaryCategory||'待细分'}))} selected={category} onSelect={setCategory} panel={panel} railLabel="选品目录"/>
     <div className="selection-main"><div className="selection-heading selection-heading-compact"><b>{warehouseName} · 优选产品</b><div className="selection-stats"><span className="pending"><b>{count('PENDING')}</b><small>待复核</small></span></div><input value={query} onChange={event=>setQuery(event.target.value)} aria-label="搜索优选产品" placeholder="搜索商品标题、ID或平台"/></div>

@@ -1,0 +1,135 @@
+import { SharedCandidateApi, type SharedCandidateFetch } from './SharedCandidateApi'
+import type {
+  ComparisonPromotionRequest,
+  ComparisonPromotionResult,
+  ComparisonRecordView,
+  ComparisonUpdateRequest,
+  SelectionCatalogItem,
+  SelectionDecision,
+  SelectionImportRequest,
+  SupplyWarehouseProduct
+} from '../../shared/contracts'
+
+export type WorkflowFetch = SharedCandidateFetch
+
+export interface WorkflowStore {
+  readWorkflowCache(orgId: string, domain: string): { data: unknown; fetchedAt: string } | null
+  writeWorkflowCache(orgId: string, domain: string, data: unknown, fetchedAt: string): void
+}
+
+interface WorkflowCoordinatorOptions {
+  store: WorkflowStore
+  fetch?: WorkflowFetch
+  now?: () => string
+}
+
+type Domain = 'selections' | 'warehouse' | 'comparisons'
+
+const PATH: Record<Domain, string> = {
+  selections: '/api/collection/selections',
+  warehouse: '/api/collection/warehouse/products',
+  comparisons: '/api/collection/comparisons'
+}
+
+export class SharedWorkflowCoordinator {
+  private readonly store: WorkflowStore
+  private readonly api: SharedCandidateApi
+  private readonly now: () => string
+
+  constructor(options: WorkflowCoordinatorOptions) {
+    this.store = options.store
+    this.api = new SharedCandidateApi(options.fetch)
+    this.now = options.now ?? (() => new Date().toISOString())
+  }
+
+  private async readDomain<T>(orgId: string, accessToken: string, domain: Domain): Promise<T[]> {
+    try {
+      const data = await this.api.request(PATH[domain], accessToken) as T[]
+      this.store.writeWorkflowCache(orgId, domain, data, this.now())
+      return data
+    } catch (error) {
+      if ((error as { status?: unknown })?.status === 401) throw error
+      const cached = this.store.readWorkflowCache(orgId, domain)
+      if (cached) return cached.data as T[]
+      throw error
+    }
+  }
+
+  private async refresh(orgId: string, accessToken: string, ...domains: Domain[]): Promise<void> {
+    for (const domain of domains) {
+      try {
+        const data = await this.api.request(PATH[domain], accessToken)
+        this.store.writeWorkflowCache(orgId, domain, data, this.now())
+      } catch { /* 刷新失败保留旧缓存，不阻断已成功的写操作 */ }
+    }
+  }
+
+  listSelections(orgId: string, accessToken: string): Promise<SelectionCatalogItem[]> {
+    return this.readDomain<SelectionCatalogItem>(orgId, accessToken, 'selections')
+  }
+
+  listWarehouse(orgId: string, accessToken: string): Promise<SupplyWarehouseProduct[]> {
+    return this.readDomain<SupplyWarehouseProduct>(orgId, accessToken, 'warehouse')
+  }
+
+  listComparisons(orgId: string, accessToken: string): Promise<ComparisonRecordView[]> {
+    return this.readDomain<ComparisonRecordView>(orgId, accessToken, 'comparisons')
+  }
+
+  async importSelection(orgId: string, accessToken: string, request: SelectionImportRequest): Promise<SelectionCatalogItem> {
+    const result = await this.api.request('/api/collection/selections/import', accessToken, 'POST', request) as SelectionCatalogItem
+    await this.refresh(orgId, accessToken, 'selections')
+    return result
+  }
+
+  async decideSelection(orgId: string, accessToken: string, id: string, decision: SelectionDecision): Promise<SelectionCatalogItem> {
+    const result = await this.api.request(`/api/collection/selections/${encodeURIComponent(id)}/decision`, accessToken, 'POST', { decision }) as SelectionCatalogItem
+    await this.refresh(orgId, accessToken, 'selections', 'warehouse')
+    return result
+  }
+
+  async categorizeSelection(orgId: string, accessToken: string, id: string, category: string, subcategory: string, tertiaryCategory: string): Promise<SelectionCatalogItem> {
+    const result = await this.api.request(`/api/collection/selections/${encodeURIComponent(id)}/category`, accessToken, 'POST', { category, subcategory, tertiaryCategory }) as SelectionCatalogItem
+    await this.refresh(orgId, accessToken, 'selections')
+    return result
+  }
+
+  async returnSelection(orgId: string, accessToken: string, id: string): Promise<void> {
+    await this.api.request(`/api/collection/selections/${encodeURIComponent(id)}`, accessToken, 'DELETE')
+    await this.refresh(orgId, accessToken, 'selections', 'warehouse')
+  }
+
+  async importComparison(orgId: string, accessToken: string, product: unknown): Promise<ComparisonRecordView> {
+    const result = await this.api.request('/api/collection/comparisons/import', accessToken, 'POST', { product }) as ComparisonRecordView
+    await this.refresh(orgId, accessToken, 'comparisons')
+    return result
+  }
+
+  async updateComparison(orgId: string, accessToken: string, request: ComparisonUpdateRequest): Promise<ComparisonRecordView> {
+    const result = await this.api.request('/api/collection/comparisons/update', accessToken, 'POST', request) as ComparisonRecordView
+    await this.refresh(orgId, accessToken, 'comparisons')
+    return result
+  }
+
+  async promoteComparison(orgId: string, accessToken: string, request: ComparisonPromotionRequest): Promise<ComparisonPromotionResult> {
+    const result = await this.api.request('/api/collection/comparisons/promote', accessToken, 'POST', request) as ComparisonPromotionResult
+    await this.refresh(orgId, accessToken, 'comparisons', 'selections', 'warehouse')
+    return result
+  }
+
+  /** 候选排除身份集：组织级 SUPPLY 优选（任意决策）＋入库（ACTIVE），按 平台:URL，全组织一致 */
+  async excludedSupplyKeys(orgId: string, accessToken: string): Promise<Set<string>> {
+    const [selections, warehouse] = await Promise.all([
+      this.listSelections(orgId, accessToken),
+      this.listWarehouse(orgId, accessToken)
+    ])
+    const keys = new Set<string>()
+    for (const item of selections) {
+      if (item.sourceArea === 'SUPPLY' && item.sourceUrl) keys.add(`${item.platformCode}:${item.sourceUrl}`)
+    }
+    for (const item of warehouse) {
+      if (item.sourceUrl) keys.add(`${item.warehouseCode}:${item.sourceUrl}`)
+    }
+    return keys
+  }
+}

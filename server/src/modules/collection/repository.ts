@@ -462,8 +462,9 @@ export class CollectionRepository {
         await repo.saveTask(request.task)
         const runId = randomUUID()
         for (const [index, product] of accepted.entries()) {
+          const payload = { ...product, collectedAt: product.collectedAt || now }
           await repo.db.supplyCandidate.create({
-            data: { taskId: request.task.id, orgId: repo.orgId, url: product.url, payload: product as unknown as Prisma.JsonObject, score: product.score, selected: 0, sortOrder: index }
+            data: { taskId: request.task.id, orgId: repo.orgId, url: product.url, payload: payload as unknown as Prisma.JsonObject, score: product.score, selected: 0, sortOrder: index }
           })
           await repo.registerProductIntake(product.platformCode, product.productId, product.url, product.title, 'CANDIDATE', now)
         }

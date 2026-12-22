@@ -32,7 +32,7 @@ describe('共享候选操作：服务端先写、失败保留视图', () => {
   it('重读服务端失败不刷新本地仓库、不显示已更新；成功后才刷新入库与下架', () => {
     const seg = app.split('const rereadSource = async')[1]?.split('const rereadCandidate')[0] ?? ''
     const rereadIndex = seg.indexOf('window.desktop.candidates.reread(')
-    const warehouseIndex = seg.indexOf('window.desktop.warehouses.list()')
+    const warehouseIndex = seg.indexOf('loadSharedWarehouse()')
     expect(rereadIndex).toBeGreaterThan(-1)
     expect(warehouseIndex).toBeGreaterThan(rereadIndex)
     expect(seg).toContain('catch (reason)')

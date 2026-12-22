@@ -261,6 +261,16 @@ try {
   check('插件导入 3 个新商品 → imported=3',
     importNew.status === 200 && importNew.data?.imported === 3 && importNew.data?.blocked === 0 && importNew.data?.total >= 4,
     importNew.data)
+  const wsAfterImport = await api('GET', '/api/collection/candidates', undefined, ownerToken)
+  const importedC = (wsAfterImport.data?.supplyProducts ?? []).find((p: any) => p.productId === 'pid-c')
+  check('共享候选视图携带采集时间（服务端导入补采集时间戳）',
+    wsAfterImport.status === 200 && Boolean(importedC?.collectedAt), importedC)
+  await api('POST', '/api/collection/tasks/import-plugin-candidates', {
+    task: pluginTask, products: [makeSupplyProduct('stamp-test', { collectedBy: '梁宇皓', collectedAt: '2026-12-22T00:00:00.000Z' })]
+  }, ownerToken)
+  const wsStamp = await api('GET', '/api/collection/candidates', undefined, ownerToken)
+  const stampedP = (wsStamp.data?.supplyProducts ?? []).find((p: any) => p.productId === 'pid-stamp-test')
+  check('采集人/采集时间随 payload 共享保留', stampedP?.collectedBy === '梁宇皓' && stampedP?.collectedAt === '2026-12-22T00:00:00.000Z', stampedP)
   const importAgain = await api('POST', '/api/collection/tasks/import-plugin-candidates', {
     task: pluginTask, products: [makeSupplyProduct('c')]
   }, ownerToken)
@@ -649,6 +659,13 @@ try {
     sourceArea: 'SUPPLY', product: makeSupplyProduct('e'), category: '耳机', subcategory: '骨传导'
   }, opToken)
   check('运营导入选品 → 200', opImportSelection.status === 200, opImportSelection.data)
+  const ownerSeesOpSelection = await api('GET', '/api/collection/selections', undefined, ownerToken)
+  check('优选组织共享：运营导入的选品主账号同组织可见',
+    ownerSeesOpSelection.status === 200 && (ownerSeesOpSelection.data ?? []).some((item: any) => item.id === opImportSelection.data?.id),
+    { opSelectionId: opImportSelection.data?.id, ownerCount: ownerSeesOpSelection.data?.length })
+  const opSeesOwnerWarehouse = await api('GET', '/api/collection/warehouse/products', undefined, opToken)
+  check('入库组织共享：运营可见主账号正式入库商品',
+    opSeesOwnerWarehouse.status === 200 && (opSeesOwnerWarehouse.data ?? []).length > 0, opSeesOwnerWarehouse.data?.length)
   const opDraftCreate = await api('POST', '/api/collection/marketplace/publish-drafts/create', { marketplaceSelectionId, storeId: '' }, opToken)
   check('运营生成发布草稿 → 403（publish.run）', opDraftCreate.status === 403, opDraftCreate.data)
   const opAddAccount = await api('POST', '/api/collection/marketplace/accounts', { platformCode: 'EBAY', name: '越权账号' }, opToken)

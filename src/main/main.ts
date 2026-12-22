@@ -25,6 +25,7 @@ import { AiAssetAuthError, recoverGeneratedMediaUrls, rehostVideoFileToServer } 
 import { generatePersistedImage, savePersistedOptimizationDraft } from './services/AiImagePersistence'
 import { requireInboundEditPermission } from './services/InboundPermissionGuard'
 import { SharedCandidateCoordinator } from './services/SharedCandidateCoordinator'
+import { SharedWorkflowCoordinator } from './services/SharedWorkflowCoordinator'
 import { registerSharedCandidateIpc } from './ipc/sharedCandidateIpc'
 import { resolveMacUpdaterZipPath } from './macUpdaterCache'
 import { hasFreeSpaceForUpdate, UPDATE_REQUIRED_FREE_BYTES } from './updateFreeSpace'
@@ -184,6 +185,7 @@ let shellWebContents: Electron.WebContents | null = null
 let workspace: BrowserWorkspace | null = null
 let database: AppDatabase | null = null
 let sharedCandidates: SharedCandidateCoordinator | null = null
+let sharedWorkflow: SharedWorkflowCoordinator | null = null
 let feishuBot: FeishuBotService | null = null
 let runningTaskId: string | null = null
 let complianceSyncScheduled = false
@@ -240,7 +242,9 @@ function importCollectorProducts(products: CollectorPluginProduct[]) {
     duplicates.push(...result.duplicates)
     total = Math.max(total, result.total)
   }
-  return { imported, updated, total, blocked, duplicates, mapped: mappedAll }
+  const shareStamp = database.collectorStampForShare()
+  const stampedMapped = mappedAll.map(product => ({ ...product, collectedAt: product.collectedAt || shareStamp.collectedAt, collectedBy: product.collectedBy || shareStamp.collectedBy }))
+  return { imported, updated, total, blocked, duplicates, mapped: stampedMapped }
 }
 
 function validateBuiltInCollectorProducts(products: CollectorPluginProduct[]) {
@@ -2265,6 +2269,7 @@ function createWindow() {
   registerMediaProtocol()
   database ??= new AppDatabase()
   sharedCandidates ??= new SharedCandidateCoordinator({ store: database })
+  sharedWorkflow ??= new SharedWorkflowCoordinator({ store: database })
   scheduleComplianceSourceSync()
   void backfillDownloadEstimatedTotals()
   mainWindow = new BaseWindow({
@@ -3436,17 +3441,22 @@ registerSharedCandidateIpc({
   getCoordinator: () => sharedCandidates,
   requireEditPermission: requireInboundEditPermission
 })
-ipcMain.handle('selection:list', () => database?.getSelectionCatalog() ?? [])
-ipcMain.handle('selection:import', (_event, request: SelectionImportRequest) => database?.importSelection(request))
-ipcMain.handle('selection:decide', (_event, id: string, decision: SelectionDecision) => database?.updateSelectionDecision(id, decision))
-ipcMain.handle('selection:categorize', (_event, id: string, category: string, subcategory: string, tertiaryCategory: string) => database?.updateSelectionCategory(id, category, subcategory, tertiaryCategory))
-ipcMain.handle('selection:return-to-candidates', (_event, id: string) => database?.returnSelectionToCandidates(id))
-ipcMain.handle('comparison:list', () => database?.getComparisons() ?? [])
-ipcMain.handle('comparison:import', (_event, request: ComparisonImportRequest) => database?.importComparison(request))
-ipcMain.handle('comparison:update', (_event, request: ComparisonUpdateRequest) => database?.updateComparison(request))
-ipcMain.handle('comparison:promote', (_event, request: ComparisonPromotionRequest) => database?.promoteComparisonToWarehouse(request))
+const workflowOf = (): SharedWorkflowCoordinator => {
+  if (!sharedWorkflow) throw new Error('共享工作流协调器尚未初始化')
+  return sharedWorkflow
+}
+ipcMain.handle('selection:list', (_event, orgId: string, accessToken: string) => workflowOf().listSelections(orgId, accessToken))
+ipcMain.handle('selection:import', (_event, orgId: string, request: SelectionImportRequest, accessToken: string) => workflowOf().importSelection(orgId, accessToken, request))
+ipcMain.handle('selection:decide', (_event, orgId: string, id: string, decision: SelectionDecision, accessToken: string) => workflowOf().decideSelection(orgId, accessToken, id, decision))
+ipcMain.handle('selection:categorize', (_event, orgId: string, id: string, category: string, subcategory: string, tertiaryCategory: string, accessToken: string) => workflowOf().categorizeSelection(orgId, accessToken, id, category, subcategory, tertiaryCategory))
+ipcMain.handle('selection:return-to-candidates', (_event, orgId: string, id: string, accessToken: string) => workflowOf().returnSelection(orgId, accessToken, id))
+ipcMain.handle('comparison:list', (_event, orgId: string, accessToken: string) => workflowOf().listComparisons(orgId, accessToken))
+ipcMain.handle('comparison:import', (_event, orgId: string, request: ComparisonImportRequest, accessToken: string) => workflowOf().importComparison(orgId, accessToken, request.product))
+ipcMain.handle('comparison:update', (_event, orgId: string, request: ComparisonUpdateRequest, accessToken: string) => workflowOf().updateComparison(orgId, accessToken, request))
+ipcMain.handle('comparison:promote', (_event, orgId: string, request: ComparisonPromotionRequest, accessToken: string) => workflowOf().promoteComparison(orgId, accessToken, request))
 ipcMain.handle('workflow:counts', () => database?.getWorkflowCounts() ?? { collected: 0, compared: 0, selected: 0, stocked: 0, listed: 0, purchasing: 0, reconciled: 0 })
-ipcMain.handle('warehouse:list', () => database?.getSupplyWarehouseProducts() ?? [])
+ipcMain.handle('warehouse:list', (_event, orgId: string, accessToken: string) => workflowOf().listWarehouse(orgId, accessToken))
+ipcMain.handle('candidate:excluded-keys', async (_event, orgId: string, accessToken: string) => [...await workflowOf().excludedSupplyKeys(orgId, accessToken)])
 ipcMain.handle('app:build-stamp', () => {
   try {
     return JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'dist', 'build-stamp.json'), 'utf8')) as { version: string; builtAt: string }
