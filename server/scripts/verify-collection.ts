@@ -718,6 +718,59 @@ try {
   check('组织B 平台画像：种子独立（5 平台 0 账号）',
     profilesB.status === 200 && profilesB.data?.platforms?.length === 5 && profilesB.data?.accounts?.length === 0,
     { platforms: profilesB.data?.platforms?.length, accounts: profilesB.data?.accounts?.length })
+  console.log('\n[12] 历史工作流合并迁移（登录自动迁移端点）')
+  const migSelA = {
+    id: 'mig-sel-a', taskId: 'mig-task-1', sourceArea: 'SUPPLY', sourceUrl: 'https://detail.1688.com/offer/mig-9001.html',
+    productId: 'mig-9001', platformCode: '1688', title: '迁移优选甲', imageUrl: '', priceText: '¥10', score: 80,
+    category: '数码', subcategory: '音频', tertiaryCategory: '耳机', decision: 'APPROVED', reason: '历史优选', recommendation: '',
+    riskFlags: [], collectedAt: '2026-09-01T00:00:00.000Z', collectedBy: '梁宇皓', updatedAt: '2026-09-01T00:00:00.000Z'
+  }
+  const migSelB = {
+    id: 'mig-sel-b', taskId: 'mig-task-1', sourceArea: 'SUPPLY', sourceUrl: 'https://detail.1688.com/offer/mig-9002.html',
+    productId: 'mig-9002', platformCode: '1688', title: '迁移优选乙', imageUrl: '', priceText: '¥20', score: 70,
+    category: '未分类', subcategory: '待人工分类', tertiaryCategory: '待细分', decision: 'PENDING', reason: '', recommendation: '',
+    riskFlags: [], collectedAt: '2026-09-02T00:00:00.000Z', collectedBy: '梁宇皓', updatedAt: '2026-09-02T00:00:00.000Z'
+  }
+  const migWhA = {
+    id: 'mig-wh-a', warehouseCode: '1688', selectionId: 'mig-sel-a', sourceUrl: 'https://detail.1688.com/offer/mig-9001.html',
+    productId: 'mig-9001', title: '迁移入库甲', imageUrl: '', priceText: '¥10', supplierName: '深圳供应商',
+    category: '数码', subcategory: '音频', tertiaryCategory: '耳机', status: 'ACTIVE', region: '美国货盘',
+    delistedReason: '', delistedAt: null, collectedAt: '2026-09-01T00:00:00.000Z', collectedBy: '梁宇皓', updatedAt: '2026-09-01T00:00:00.000Z'
+  }
+  const migWhB = {
+    id: 'mig-wh-b', warehouseCode: '1688', selectionId: 'mig-sel-b', sourceUrl: 'https://detail.1688.com/offer/mig-9003.html',
+    productId: 'mig-9003', title: '迁移归档入库', imageUrl: '', priceText: '¥30', supplierName: '',
+    category: '未分类', subcategory: '待人工分类', tertiaryCategory: '待细分', status: 'ARCHIVED', region: '',
+    delistedReason: '', delistedAt: null, collectedAt: '2026-09-03T00:00:00.000Z', collectedBy: '梁宇皓', updatedAt: '2026-09-03T00:00:00.000Z'
+  }
+  const migHistory = { selections: [migSelA, migSelB], warehouse: [migWhA, migWhB] }
+  const selCountBefore = await prisma.selectionRecord.count({ where: { orgId: orgAId } })
+  const whCountBefore = await prisma.supplyWarehouseProduct.count({ where: { orgId: orgAId } })
+  const migDry = await api('POST', '/api/collection/workflow/migrate-history', { ...migHistory, dryRun: true }, ownerToken)
+  check('迁移 dryRun → 200 且预算新增 2 优选/2 入库', migDry.status === 200 && migDry.data?.selToCreate === 2 && migDry.data?.whToCreate === 2, migDry.data)
+  check('迁移 dryRun 不写库', (await prisma.selectionRecord.count({ where: { orgId: orgAId } })) === selCountBefore
+    && (await prisma.supplyWarehouseProduct.count({ where: { orgId: orgAId } })) === whCountBefore)
+  const migCommit = await api('POST', '/api/collection/workflow/migrate-history', { ...migHistory, dryRun: false }, ownerToken)
+  check('迁移 commit → 新增 2 优选/2 入库', migCommit.status === 200 && migCommit.data?.selCreated === 2 && migCommit.data?.whCreated === 2, migCommit.data)
+  const migSelRead = await prisma.selectionRecord.findFirstOrThrow({ where: { orgId: orgAId, id: 'mig-sel-a' } })
+  check('迁移保真：优选决策/采集人/任务保留', migSelRead.decision === 'APPROVED' && migSelRead.taskId === 'mig-task-1'
+    && (migSelRead.payload as any)?.collectedBy === '梁宇皓', migSelRead)
+  const migTaskCreated = await prisma.selectionTask.findFirst({ where: { orgId: orgAId, id: 'mig-task-1' } })
+  check('迁移自动补齐缺失采集任务（保 FK）', Boolean(migTaskCreated), migTaskCreated)
+  const migWhRead = await prisma.supplyWarehouseProduct.findFirstOrThrow({ where: { orgId: orgAId, id: 'mig-wh-b' } })
+  check('迁移保真：归档入库状态保留', migWhRead.status === 'ARCHIVED', migWhRead.status)
+  const migWhLinked = await prisma.supplyWarehouseProduct.findFirstOrThrow({ where: { orgId: orgAId, id: 'mig-wh-a' } })
+  check('迁移入库 selectionId 链接解析到已存在优选', migWhLinked.selectionId === 'mig-sel-a', migWhLinked.selectionId)
+  const migAgain = await api('POST', '/api/collection/workflow/migrate-history', { ...migHistory, dryRun: false }, ownerToken)
+  check('迁移幂等重跑 → 零新增全跳过', migAgain.status === 200 && migAgain.data?.selCreated === 0 && migAgain.data?.whCreated === 0
+    && migAgain.data?.selSkipped === 2 && migAgain.data?.whSkipped === 2, migAgain.data)
+  const migNoPerm = await api('POST', '/api/collection/workflow/migrate-history', { ...migHistory, dryRun: true }, pubToken)
+  check('迁移需 collection.run：发布员 → 403', migNoPerm.status === 403, migNoPerm.status)
+  const migOrgB = await api('POST', '/api/collection/workflow/migrate-history', { ...migHistory, dryRun: true }, ownerBToken)
+  check('迁移组织隔离：组织B 视同全新（2 优选/2 入库待创建）', migOrgB.status === 200 && migOrgB.data?.selToCreate === 2 && migOrgB.data?.whToCreate === 2, migOrgB.data)
+  const migAudit = await api('GET', '/api/audit-logs?limit=200', undefined, ownerToken)
+  check('迁移写审计 collection.workflow.migrate-history', (migAudit.data?.items ?? []).some((item: any) => item.action === 'collection.workflow.migrate-history'))
+
   const noToken = await api('GET', '/api/collection/candidates')
   check('无令牌访问 → 401', noToken.status === 401)
 

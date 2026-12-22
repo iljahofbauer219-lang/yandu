@@ -352,3 +352,54 @@ export interface WorkflowCounts {
   purchasing: number
   reconciled: number
 }
+
+/** 历史工作流合并迁移：客户端登录时一次性把本机历史优选/入库保真合并进组织共享真值。
+ *  输入为客户端原始记录的扁平对象（zod .passthrough() 保留全部字段），服务端整对象存 payload 保真。 */
+export interface WorkflowHistorySelection {
+  id: string
+  taskId: string
+  sourceUrl: string
+  decision: SelectionDecision
+  reason?: string
+  comparisonId?: string | null
+  updatedAt: string
+  sourceArea?: CandidateArea
+  platformCode?: string
+  productId?: string
+  title?: string
+  collectedAt?: string
+  collectedBy?: string
+}
+
+export interface WorkflowHistoryWarehouse {
+  id: string
+  warehouseCode: string
+  selectionId?: string | null
+  sourceUrl: string
+  status: string
+  updatedAt: string
+  productId?: string
+  title?: string
+  imageUrl?: string
+  priceText?: string
+  supplierName?: string
+  category?: string
+  subcategory?: string
+  tertiaryCategory?: string
+  region?: string
+  delistedReason?: string
+  delistedAt?: string | null
+  collectedAt?: string
+  collectedBy?: string
+  createdAt?: string
+}
+
+export interface WorkflowMigrationResult {
+  dryRun: boolean
+  selToCreate: number
+  selSkipped: number
+  whToCreate: number
+  whSkipped: number
+  selCreated: number
+  whCreated: number
+}

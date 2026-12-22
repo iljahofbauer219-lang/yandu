@@ -14,7 +14,7 @@ import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
 import { MENU_PERMISSION_TREE, hasMenuAccess } from '../shared/menuPermissionTree'
 import { PALLET_HOME_URLS } from '../shared/supplyPlatformSessions'
-import type { BrowserState, BrowserTab, BrowserTranslationMode, CandidateCollectionRecord, CandidateCollectionRun, CandidateArea, CollectionMethod, CollectionProtectionMode, CollectedOzonProduct, CollectedSupplyProduct, CollectorPluginProduct, ComparisonCostSettings, ComparisonDecision, ComparisonRecordView, ComparisonUpdateRequest, ComplianceAlertStatus, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementStatus, ComplianceKnowledgeWorkspace, ComplianceProductProfileDraft, ComplianceReviewStatus, ComplianceRiskLevel, ComplianceRule, ComplianceRuleDraft, ComplianceTaskStatus, EbayCategoryWorkspace, EbayConfigurationStatus, EbayContentOptimizationResult, EbayContentTranslationResult, EbayDeliveryCountry, EbayDirectoryProductSyncCheckpoint, EbayDirectoryProductSyncProgress, EbayDirectoryProductSyncResult, EbayImageCandidateReview, EbayImageGenerationPurpose, EbayImageInspectionReport, EbayImageVisualInspectionReport, EbayListing, EbayLocalProduct, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayLoginResult, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayProductSyncRun, EbayPublishTask, EbayStoreBusinessPolicy, EbayStore, EbayTitleOptimizationResult, GigaReturnRateFilter, GigaSellerIndexFilter, ImageModelProfile, ImageReferenceRole, ImportedProductImage, ImportedProductSource, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishStatus, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, Platform, RealShiftProfile, RealShiftResult, SelectionCatalogItem, SelectionDecision, SelectionTask, SelectionTaskDraft, SupplyActivationResult, SupplyPlatformCode, SupplyProductDownload, SupplyWarehouseProduct, TaskProgress, WorkflowCounts } from '../shared/contracts'
+import type { BrowserState, BrowserTab, BrowserTranslationMode, CandidateCollectionRecord, CandidateCollectionRun, CandidateArea, CollectionMethod, CollectionProtectionMode, CollectedOzonProduct, CollectedSupplyProduct, CollectorPluginProduct, ComparisonCostSettings, ComparisonDecision, ComparisonRecordView, ComparisonUpdateRequest, ComplianceAlertStatus, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceCheckResult, ComplianceDocumentDraft, ComplianceDocumentRecord, ComplianceEnforcementStatus, ComplianceKnowledgeWorkspace, ComplianceProductProfileDraft, ComplianceReviewStatus, ComplianceRiskLevel, ComplianceRule, ComplianceRuleDraft, ComplianceTaskStatus, EbayCategoryWorkspace, EbayConfigurationStatus, EbayContentOptimizationResult, EbayContentTranslationResult, EbayDeliveryCountry, EbayDirectoryProductSyncCheckpoint, EbayDirectoryProductSyncProgress, EbayDirectoryProductSyncResult, EbayImageCandidateReview, EbayImageGenerationPurpose, EbayImageInspectionReport, EbayImageVisualInspectionReport, EbayListing, EbayLocalProduct, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayLoginResult, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayProductSyncRun, EbayPublishTask, EbayStoreBusinessPolicy, EbayStore, EbayTitleOptimizationResult, GigaReturnRateFilter, GigaSellerIndexFilter, ImageModelProfile, ImageReferenceRole, ImportedProductImage, ImportedProductSource, MarketplaceAccountProfile, MarketplaceMediaAsset, MarketplacePlatformCode, MarketplacePlatformProfile, MarketplacePublishAudit, MarketplacePublishDraft, MarketplacePublishStatus, MarketplaceSelectionProduct, NetworkStrategy, PalletWarehouseItem, Platform, RealShiftProfile, RealShiftResult, SelectionCatalogItem, SelectionDecision, SelectionTask, SelectionTaskDraft, SupplyActivationResult, SupplyPlatformCode, SupplyProductDownload, SupplyWarehouseProduct, TaskProgress, WorkflowCounts, WorkflowHistoryExport, WorkflowMigrationResult } from '../shared/contracts'
 import { evaluateEbayCompliance } from '../shared/ebayComplianceKnowledge'
 import { applyEbayDownloadedMedia, mergeEbayPublishMedia } from '../shared/ebayLocalMedia'
 import { resolveEbayPublishRecoveryHint } from '../shared/ebayPublishRecoveryHint'
@@ -2457,6 +2457,48 @@ export function App() {
     if (!sharedOrgId) { setSupplySync({ status: 'SIGNED_OUT', pendingCount: 0, lastSyncedAt: null, message: '登录后查看共享候选' }); return }
     return startSharedCandidatePolling(readSharedCandidateView, { intervalMs: 60_000, enabled: true })
   }, [sharedOrgId])
+  // 历史工作流登录自动迁移：本机历史优选/入库一次性保真合并进组织共享（仅新增、不覆盖既有共享数据）。
+  // 先 dryRun 取只读 diff，弹确认框经用户确认后才写生产；本地标记保证每组织只提示一次（取消则下次登录再试）。
+  const [historyMigration, setHistoryMigration] = useState<{ history: WorkflowHistoryExport; preview: WorkflowMigrationResult } | null>(null)
+  const [historyMigrationBusy, setHistoryMigrationBusy] = useState(false)
+  const [historyMigrationNotice, setHistoryMigrationNotice] = useState('')
+  useEffect(() => {
+    if (!sharedOrgId) return
+    const flagKey = `yd.workflowHistoryMigrated:${sharedOrgId}`
+    let cancelled = false
+    void (async () => {
+      try {
+        if (localStorage.getItem(flagKey)) return
+        const history = await window.desktop.workflow.exportLocalHistory()
+        if (!history.selections.length && !history.warehouse.length) { localStorage.setItem(flagKey, '1'); return }
+        const preview = await runWithSessionRetry(token => window.desktop.workflow.migrateHistory(sharedOrgId, token, history, true))
+        if (cancelled) return
+        if (!preview.selToCreate && !preview.whToCreate) { localStorage.setItem(flagKey, '1'); return }
+        setHistoryMigration({ history, preview })
+      } catch { /* 预览失败不打断登录，下次登录再试 */ }
+    })()
+    return () => { cancelled = true }
+  }, [sharedOrgId])
+  useEffect(() => {
+    if (!historyMigrationNotice) return
+    const timer = window.setTimeout(() => setHistoryMigrationNotice(''), 6000)
+    return () => window.clearTimeout(timer)
+  }, [historyMigrationNotice])
+  const confirmHistoryMigration = async () => {
+    if (!historyMigration || historyMigrationBusy) return
+    setHistoryMigrationBusy(true)
+    try {
+      const result = await runWithSessionRetry(token => window.desktop.workflow.migrateHistory(sharedOrgId, token, historyMigration.history, false))
+      localStorage.setItem(`yd.workflowHistoryMigrated:${sharedOrgId}`, '1')
+      setHistoryMigration(null)
+      setHistoryMigrationNotice(`已合并 ${result.selCreated} 条优选、${result.whCreated} 条入库到组织共享`)
+      await refreshSharedWorkflow()
+    } catch (reason) {
+      setHistoryMigrationNotice(reason instanceof Error ? reason.message : '合并失败，请稍后重试')
+    } finally {
+      setHistoryMigrationBusy(false)
+    }
+  }
   const syncSharedCandidates = () => {
     if (!sharedOrgId) return Promise.resolve()
     return runWithSessionRetry(token => supplySync.status === 'BLOCKED'
@@ -2790,6 +2832,27 @@ export function App() {
       {linduoModal === 'preference' && (
         <LinduoPreferenceModal onClose={() => setLinduoModal(null)} />
       )}
+      {historyMigration && (
+        <div className="eliminate-dialog-backdrop" onClick={() => { if (!historyMigrationBusy) setHistoryMigration(null) }}>
+          <div className="eliminate-dialog" role="dialog" aria-label="合并本地历史数据到组织共享" onClick={event => event.stopPropagation()}>
+            <header>
+              <div><small>SHARED WORKFLOW</small><h3>合并本地历史数据</h3><p>发现本机历史优选/入库尚未共享到组织</p></div>
+              <button type="button" disabled={historyMigrationBusy} onClick={() => setHistoryMigration(null)}>×</button>
+            </header>
+            <div className="eliminate-reason-group">
+              <p style={{ lineHeight: 1.8, margin: 0 }}>
+                待合并：<b>{historyMigration.preview.selToCreate}</b> 条优选、<b>{historyMigration.preview.whToCreate}</b> 条入库。<br />
+                合并后全组织实时可见，避免重复加工。<b>仅新增、不覆盖</b>既有共享数据；已存在的 {historyMigration.preview.selSkipped + historyMigration.preview.whSkipped} 条自动跳过。
+              </p>
+            </div>
+            <footer>
+              <button type="button" disabled={historyMigrationBusy} onClick={() => setHistoryMigration(null)}>暂不合并</button>
+              <button type="button" className="primary" disabled={historyMigrationBusy} onClick={() => void confirmHistoryMigration()}>{historyMigrationBusy ? '合并中…' : '确认合并'}</button>
+            </footer>
+          </div>
+        </div>
+      )}
+      {historyMigrationNotice && <div className="workflow-migration-toast" role="status">{historyMigrationNotice}</div>}
     </main>
   </div>
 }

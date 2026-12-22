@@ -1853,6 +1853,23 @@ export interface SupplyWarehouseProduct {
   sourceFacts?: Partial<CollectedSupplyProduct>
 }
 
+/** 历史工作流合并迁移结果（登录自动迁移端点返回）：dryRun 仅预算，commit 实写计数 */
+export interface WorkflowMigrationResult {
+  dryRun: boolean
+  selToCreate: number
+  selSkipped: number
+  whToCreate: number
+  whSkipped: number
+  selCreated: number
+  whCreated: number
+}
+
+/** 客户端本机历史优选/入库导出（全状态），供登录时一次性合并进组织共享 */
+export interface WorkflowHistoryExport {
+  selections: SelectionCatalogItem[]
+  warehouse: SupplyWarehouseProduct[]
+}
+
 export interface MarketplaceSelectionProduct {
   id: string
   marketplaceCode: MarketplacePlatformCode

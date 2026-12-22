@@ -7,7 +7,9 @@ import type {
   SelectionCatalogItem,
   SelectionDecision,
   SelectionImportRequest,
-  SupplyWarehouseProduct
+  SupplyWarehouseProduct,
+  WorkflowHistoryExport,
+  WorkflowMigrationResult
 } from '../../shared/contracts'
 
 export type WorkflowFetch = SharedCandidateFetch
@@ -131,5 +133,12 @@ export class SharedWorkflowCoordinator {
       if (item.sourceUrl) keys.add(`${item.warehouseCode}:${item.sourceUrl}`)
     }
     return keys
+  }
+
+  /** 历史工作流合并迁移：dryRun=true 仅取只读 diff 供确认框预览；dryRun=false 服务端先写成功后刷新优选/入库缓存。 */
+  async migrateHistory(orgId: string, accessToken: string, history: WorkflowHistoryExport, dryRun: boolean): Promise<WorkflowMigrationResult> {
+    const result = await this.api.request('/api/collection/workflow/migrate-history', accessToken, 'POST', { ...history, dryRun }) as WorkflowMigrationResult
+    if (!dryRun) await this.refresh(orgId, accessToken, 'selections', 'warehouse')
+    return result
   }
 }

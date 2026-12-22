@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SharedWorkflowCoordinator, type WorkflowStore, type WorkflowFetch } from '../SharedWorkflowCoordinator'
+import type { SelectionCatalogItem, SupplyWarehouseProduct } from '../../../shared/contracts'
 
 const now = '2026-12-22T00:00:00.000Z'
-const selection = { id: 'sel-1', taskId: 't', sourceArea: 'SUPPLY', sourceUrl: 'https://giga.example/a', productId: '1', platformCode: 'GIGACLOUD', title: '甲', imageUrl: '', priceText: '$1', score: 80, category: 'c', subcategory: 's', tertiaryCategory: 'x', decision: 'APPROVED', reason: '', recommendation: '', riskFlags: [], updatedAt: now }
-const warehouse = { id: 'wh-1', warehouseCode: 'GIGACLOUD', selectionId: 'sel-1', sourceUrl: 'https://giga.example/b', productId: '2', title: '乙', imageUrl: '', priceText: '$2', supplierName: '', category: 'c', subcategory: 's', tertiaryCategory: 'x', status: 'ACTIVE', updatedAt: now }
+const selection: SelectionCatalogItem = { id: 'sel-1', taskId: 't', sourceArea: 'SUPPLY', sourceUrl: 'https://giga.example/a', productId: '1', platformCode: 'GIGACLOUD', title: '甲', imageUrl: '', priceText: '$1', score: 80, category: 'c', subcategory: 's', tertiaryCategory: 'x', decision: 'APPROVED', reason: '', recommendation: '', riskFlags: [], updatedAt: now }
+const warehouse: SupplyWarehouseProduct = { id: 'wh-1', warehouseCode: 'GIGACLOUD', selectionId: 'sel-1', sourceUrl: 'https://giga.example/b', productId: '2', title: '乙', imageUrl: '', priceText: '$2', supplierName: '', category: 'c', subcategory: 's', tertiaryCategory: 'x', status: 'ACTIVE', region: '', delistedReason: '', delistedAt: null, collectedAt: '', collectedBy: '', updatedAt: now }
 
 function ok(data: unknown, status = 200) { return { ok: status >= 200 && status < 300, status, json: async () => data } }
 
@@ -80,5 +81,36 @@ describe('共享工作流协调器', () => {
     const coordinator = coordinatorWith(async url => url.endsWith('/selections') ? ok([selection]) : ok([]))
     await coordinator.listSelections('org-a', 'token-a')
     expect(store.readWorkflowCache('org-b', 'selections')).toBeNull()
+  })
+
+  it('历史迁移 dryRun 仅预览不刷新缓存', async () => {
+    const calls: string[] = []
+    const preview = { dryRun: true, selToCreate: 2, selSkipped: 0, whToCreate: 1, whSkipped: 0, selCreated: 0, whCreated: 0 }
+    const coordinator = coordinatorWith(async (url, init) => {
+      calls.push(`${init?.method} ${url.split('/api/collection')[1]}`)
+      if (url.endsWith('/workflow/migrate-history')) return ok(preview)
+      return ok([])
+    })
+    const result = await coordinator.migrateHistory('org-a', 'token-a', { selections: [selection], warehouse: [warehouse] }, true)
+    expect(result.selToCreate).toBe(2)
+    expect(calls).toEqual(['POST /workflow/migrate-history'])
+    expect(store.readWorkflowCache('org-a', 'selections')).toBeNull()
+  })
+
+  it('历史迁移 commit 服务端先写成功后刷新优选/入库缓存', async () => {
+    const committed = { dryRun: false, selToCreate: 0, selSkipped: 0, whToCreate: 0, whSkipped: 0, selCreated: 1, whCreated: 1 }
+    const calls: string[] = []
+    const coordinator = coordinatorWith(async (url, init) => {
+      calls.push(`${init?.method} ${url.split('/api/collection')[1]}`)
+      if (url.endsWith('/workflow/migrate-history')) return ok(committed)
+      if (url.endsWith('/selections')) return ok([selection])
+      if (url.endsWith('/warehouse/products')) return ok([warehouse])
+      return ok([])
+    })
+    const result = await coordinator.migrateHistory('org-a', 'token-a', { selections: [selection], warehouse: [warehouse] }, false)
+    expect(result.selCreated).toBe(1)
+    expect(calls[0]).toBe('POST /workflow/migrate-history')
+    expect(store.readWorkflowCache('org-a', 'selections')?.data).toEqual([selection])
+    expect(store.readWorkflowCache('org-a', 'warehouse')?.data).toEqual([warehouse])
   })
 })

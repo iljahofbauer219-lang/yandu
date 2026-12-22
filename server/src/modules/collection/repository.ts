@@ -46,7 +46,10 @@ import type {
   EliminatedRecordStatus,
   EliminateRequest,
   SupplyWarehouseProduct,
-  WorkflowCounts
+  WorkflowCounts,
+  WorkflowHistorySelection,
+  WorkflowHistoryWarehouse,
+  WorkflowMigrationResult
 } from './types.js'
 
 type Db = PrismaClient | Prisma.TransactionClient
@@ -1092,6 +1095,74 @@ export class CollectionRepository {
     }
     if (supply) await this.registerProductIntake(supply.platformCode, supply.productId, supply.url, supply.title, 'SELECTION', now)
     return item
+  }
+
+  /** 历史工作流合并迁移（登录自动迁移）：把客户端本机历史优选/入库保真合并进组织共享真值。
+   *  幂等跳过已存在（优选按 orgId+ozonUrl，入库按 orgId+warehouseCode+sourceUrl）；保守不覆盖既有记录；
+   *  单事务先补齐缺失采集任务→优选→入库保 FK；整对象存 payload 保留 decision/status/采集人/时间/链接。 */
+  async migrateWorkflowHistory(input: { selections: WorkflowHistorySelection[]; warehouse: WorkflowHistoryWarehouse[]; dryRun: boolean }): Promise<WorkflowMigrationResult> {
+    return this.inTx(async repo => {
+      await repo.db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`${repo.orgId}:migrate-history`}))::text AS locked`
+      const existingSelections = await repo.db.selectionRecord.findMany({ where: { orgId: repo.orgId }, select: { id: true, ozonUrl: true } })
+      const existingUrls = new Set(existingSelections.map(item => item.ozonUrl))
+      const existingSelectionIds = new Set(existingSelections.map(item => item.id))
+      const existingWarehouse = await repo.db.supplyWarehouseProduct.findMany({ where: { orgId: repo.orgId }, select: { warehouseCode: true, sourceUrl: true } })
+      const existingWhKeys = new Set(existingWarehouse.map(item => `${item.warehouseCode}:${item.sourceUrl}`))
+      const seenUrls = new Set<string>()
+      const selToCreate = input.selections.filter(item => {
+        if (!item.sourceUrl || existingUrls.has(item.sourceUrl) || seenUrls.has(item.sourceUrl)) return false
+        seenUrls.add(item.sourceUrl)
+        return true
+      })
+      const seenWhKeys = new Set<string>()
+      const whToCreate = input.warehouse.filter(item => {
+        const key = `${item.warehouseCode}:${item.sourceUrl}`
+        if (!item.sourceUrl || existingWhKeys.has(key) || seenWhKeys.has(key)) return false
+        seenWhKeys.add(key)
+        return true
+      })
+      const result: WorkflowMigrationResult = {
+        dryRun: input.dryRun,
+        selToCreate: selToCreate.length, selSkipped: input.selections.length - selToCreate.length,
+        whToCreate: whToCreate.length, whSkipped: input.warehouse.length - whToCreate.length,
+        selCreated: 0, whCreated: 0
+      }
+      if (input.dryRun) return result
+      const now = new Date().toISOString()
+      for (const taskId of [...new Set(selToCreate.map(item => item.taskId).filter(Boolean))]) {
+        const exists = await repo.db.selectionTask.findFirst({ where: { id: taskId, orgId: repo.orgId }, select: { id: true } })
+        if (!exists) await repo.db.selectionTask.create({ data: { id: taskId, orgId: repo.orgId, payload: {}, stage: 'MIGRATED', createdAt: now } })
+      }
+      for (const item of selToCreate) {
+        await repo.db.selectionRecord.create({
+          data: {
+            id: item.id, orgId: repo.orgId, taskId: item.taskId, ozonUrl: item.sourceUrl,
+            comparisonId: item.comparisonId ?? null, decision: item.decision, reason: item.reason ?? '',
+            payload: item as unknown as Prisma.JsonObject, updatedAt: item.updatedAt
+          }
+        })
+        if (item.sourceArea === 'SUPPLY' && item.platformCode && item.productId) {
+          await repo.registerProductIntake(item.platformCode, item.productId, item.sourceUrl, item.title ?? '', 'SELECTION', item.updatedAt)
+        }
+        existingSelectionIds.add(item.id)
+      }
+      result.selCreated = selToCreate.length
+      for (const item of whToCreate) {
+        const selectionId = item.selectionId && existingSelectionIds.has(item.selectionId) ? item.selectionId : null
+        await repo.db.supplyWarehouseProduct.create({
+          data: {
+            id: item.id, orgId: repo.orgId, warehouseCode: item.warehouseCode, selectionId,
+            sourceUrl: item.sourceUrl, productId: item.productId ?? '', title: item.title ?? '',
+            imageUrl: item.imageUrl ?? '', priceText: item.priceText ?? '', supplierName: item.supplierName ?? '',
+            category: item.category ?? '未分类', subcategory: item.subcategory ?? '待人工分类', tertiaryCategory: item.tertiaryCategory ?? '待细分',
+            status: item.status, payload: item as unknown as Prisma.JsonObject,
+            createdAt: item.createdAt ?? item.updatedAt, updatedAt: item.updatedAt
+          }
+        })
+      }
+      result.whCreated = whToCreate.length
+      return result
+    })
   }
 
   async updateSelectionDecision(id: string, decision: SelectionDecision): Promise<SelectionCatalogItem> {

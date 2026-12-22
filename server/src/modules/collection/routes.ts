@@ -187,6 +187,51 @@ const selectionCategorySchema = z.object({
   tertiaryCategory: z.string().default('')
 })
 
+const workflowHistorySelectionSchema = z.object({
+  id: z.string().min(1),
+  taskId: z.string().min(1),
+  sourceUrl: z.string().min(1),
+  decision: z.enum(['PENDING', 'APPROVED', 'REJECTED']),
+  reason: z.string().optional(),
+  comparisonId: z.string().nullable().optional(),
+  updatedAt: z.string().min(1),
+  sourceArea: candidateAreaSchema.optional(),
+  platformCode: z.string().optional(),
+  productId: z.string().optional(),
+  title: z.string().optional(),
+  collectedAt: z.string().optional(),
+  collectedBy: z.string().optional()
+}).passthrough()
+
+const workflowHistoryWarehouseSchema = z.object({
+  id: z.string().min(1),
+  warehouseCode: z.string().min(1),
+  selectionId: z.string().nullable().optional(),
+  sourceUrl: z.string().min(1),
+  status: z.string().min(1),
+  updatedAt: z.string().min(1),
+  productId: z.string().optional(),
+  title: z.string().optional(),
+  imageUrl: z.string().optional(),
+  priceText: z.string().optional(),
+  supplierName: z.string().optional(),
+  category: z.string().optional(),
+  subcategory: z.string().optional(),
+  tertiaryCategory: z.string().optional(),
+  region: z.string().optional(),
+  delistedReason: z.string().optional(),
+  delistedAt: z.string().nullable().optional(),
+  collectedAt: z.string().optional(),
+  collectedBy: z.string().optional(),
+  createdAt: z.string().optional()
+}).passthrough()
+
+const workflowMigrationSchema = z.object({
+  selections: z.array(workflowHistorySelectionSchema).default([]),
+  warehouse: z.array(workflowHistoryWarehouseSchema).default([]),
+  dryRun: z.boolean().default(false)
+})
+
 const marketplaceSelectionImportSchema = z.object({
   marketplaceCode: marketplacePlatformCodeSchema,
   supplyProductId: z.string().min(1)
@@ -401,6 +446,19 @@ export async function collectionRoutes(app: FastifyInstance) {
     await repoOf(request.currentUser.orgId).returnSelectionToCandidates(id)
     await audit(request, 'collection.selection.return', 'SELECTION', id, {})
     return { ok: true }
+  })
+
+  // 历史工作流合并迁移：客户端登录时一次性把本机历史优选/入库保真合并进组织共享（幂等、保守不覆盖）。
+  // dryRun=true 仅返回只读 diff 供确认框预览，不写库；dryRun=false 单事务写入并记一次审计。
+  app.post('/workflow/migrate-history', { preHandler: [app.requirePermission('collection.run')] }, async request => {
+    const body = workflowMigrationSchema.parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).migrateWorkflowHistory(body as Parameters<CollectionRepository['migrateWorkflowHistory']>[0])
+    if (!body.dryRun) {
+      await audit(request, 'collection.workflow.migrate-history', 'WORKFLOW', request.currentUser.orgId, {
+        selCreated: result.selCreated, whCreated: result.whCreated, selSkipped: result.selSkipped, whSkipped: result.whSkipped
+      })
+    }
+    return result
   })
 
   // ---------------- 淘汰产品收录追踪 ----------------

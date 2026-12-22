@@ -12,6 +12,7 @@ import type { EbayScheduledPublishMap } from '../shared/ebayScheduledPublish'
 import type { EbayShortlistItem } from '../shared/ebayResearch'
 import type { EbayTitleDecision, EbayTitleDecisionInput, EbayImageStage, EbayStageFactCard, EbayStageGroundingRequest, EbayStageModelRecommendation, EbayStageStoryboardCard, EbayStageStoryboardRequest } from '../shared/contracts'
 import type { EbayTitleFactsPreview } from '../shared/contracts'
+import type { WorkflowHistoryExport, WorkflowMigrationResult } from '../shared/contracts'
 import type { AdvisorDesktopApi } from '../shared/advisor'
 import type { AiEmployeeAskRequest, AiEmployeeChatModelProfile, AiEmployeePickResult } from '../shared/aiEmployee'
 import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowledge'
@@ -307,7 +308,11 @@ declare global {
         update(orgId: string, request: ComparisonUpdateRequest, accessToken: string): Promise<ComparisonRecordView>
         promote(orgId: string, request: ComparisonPromotionRequest, accessToken: string): Promise<ComparisonPromotionResult>
       }
-      workflow: { counts(): Promise<WorkflowCounts> }
+      workflow: {
+        counts(): Promise<WorkflowCounts>
+        exportLocalHistory(): Promise<WorkflowHistoryExport>
+        migrateHistory(orgId: string, accessToken: string, history: WorkflowHistoryExport, dryRun: boolean): Promise<WorkflowMigrationResult>
+      }
       compliance: {
         workspace():Promise<ComplianceKnowledgeWorkspace>
         saveRule(draft:ComplianceRuleDraft):Promise<ComplianceRule>
