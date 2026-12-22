@@ -163,7 +163,7 @@ CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/src/ind
         record['sourceArchiveSha256'] = hashlib.sha256(content).hexdigest()
         remote('tar -xzf - -C ' + qdest + '/source', data=content)
         save('发布源码与 vendored domain 已上传，未上传环境文件、密钥、用户数据或验证脚本')
-        remote('docker build -t ' + release_tag + ' ' + qdest + '/source', timeout=1200)
+        remote('DOCKER_BUILDKIT=1 docker build -t ' + release_tag + ' ' + qdest + '/source', timeout=1200)
         record['image'] = release_tag
         record['imageId'] = remote('docker image inspect --format "{{.Id}}" ' + release_tag).decode().strip()
         lock_bytes = remote('docker run --rm --entrypoint node ' + release_tag + ' -e ' + shlex.quote('process.stdout.write(require("fs").readFileSync("/erp/package-lock.json","utf8"))'))

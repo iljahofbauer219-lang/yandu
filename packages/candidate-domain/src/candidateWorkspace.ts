@@ -34,3 +34,13 @@ export function sharedCollectedUrls(view: SharedCandidateView, platformCode?: st
     .filter(item => item.url && (!platformCode || item.platformCode === platformCode))
     .map(item => item.url))]
 }
+
+/** 候选新鲜度键：采集时间优先，回退入候选时间；缺戳为空串（排序时沉底） */
+export function supplyCandidateRecencyKey(product: { collectedAt?: string; addedAt?: string }): string {
+  return product.collectedAt || product.addedAt || ''
+}
+
+/** 新采集置顶：按新鲜度降序，缺戳候选保持相对顺序沉底 */
+export function sortSupplyCandidatesByRecency<T extends { collectedAt?: string; addedAt?: string }>(products: T[]): T[] {
+  return [...products].sort((a, b) => supplyCandidateRecencyKey(b).localeCompare(supplyCandidateRecencyKey(a)))
+}

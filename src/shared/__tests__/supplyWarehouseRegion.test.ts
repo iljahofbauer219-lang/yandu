@@ -15,4 +15,9 @@ describe('地区货盘选项', () => {
     expect(supplyRegionOptions('')).toEqual(['美国货盘'])
     expect(supplyRegionOptions('  ')).toEqual(['美国货盘'])
   })
+
+  it('服务端仓库无 region 字段（undefined/null）时不崩溃，回落标准选项', () => {
+    expect(supplyRegionOptions(undefined)).toEqual(['美国货盘'])
+    expect(supplyRegionOptions(null)).toEqual(['美国货盘'])
+  })
 })

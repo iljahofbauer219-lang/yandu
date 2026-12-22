@@ -124,6 +124,7 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .ip-chip { align-self:center; margin-right:8px; max-width:210px; padding:4px 8px; color:var(--yd-text-secondary); font-size:11px; font-variant-numeric:tabular-nums; border:1px solid var(--border-soft); border-radius:var(--yd-radius-control); background:transparent; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .ip-chip:hover:not(:disabled) { color:var(--yd-content-brand-ink); background:#edf9f8; }
 .ip-chip:disabled { opacity:.6; cursor:not-allowed; }
+.operator-chip { align-self:center; margin-right:8px; max-width:160px; padding:4px 10px; color:var(--yd-content-brand-ink); font-size:11px; font-weight:600; border:1px solid #9addd8; border-radius:var(--yd-radius-control); background:#d7f3f1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .supply-source-card { height:auto; min-height:590px; }
 .supply-source-card .product-image { flex-basis:auto; }
 .supply-source-card .supply-source-info { height:auto; min-height:310px; flex-basis:auto; padding:12px 13px; }

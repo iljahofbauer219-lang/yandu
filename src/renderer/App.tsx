@@ -88,7 +88,7 @@ import { ArticleCrawlerPanel } from './ArticleCrawlerPanel'
 import { PalletWarehousePage } from './erp/PalletWarehousePage'
 import { fetchErpCapabilities } from './erp/erpApi'
 import { runWithSessionRetry, SESSION_EXPIRED_EVENT } from './serverApi'
-import { sharedCollectedUrls, type SharedCandidateSyncState, type SharedCandidateView } from '@sourcing/candidate-domain/workspace'
+import { sharedCollectedUrls, sortSupplyCandidatesByRecency, type SharedCandidateSyncState, type SharedCandidateView } from '@sourcing/candidate-domain/workspace'
 import { startSharedCandidatePolling } from './sharedCandidatePolling'
 import SharedCandidateSyncBar from './SharedCandidateSyncBar'
 import { CollectWorkbench } from './erp/CollectWorkbench'
@@ -2200,11 +2200,11 @@ export function App() {
     if (!records.length) return candidateMethod === 'ALL' && candidateRunId === 'ALL' && candidatePlatform === 'ALL'
     return records.some(record => (candidateMethod === 'ALL' || record.collectionMethod === candidateMethod) && (candidateRunId === 'ALL' || record.collectionRunId === candidateRunId) && (candidatePlatform === 'ALL' || record.platformCode === candidatePlatform))
   }
-  const supplyCandidatePool = supplyProducts.filter(product => {
+  const supplyCandidatePool = sortSupplyCandidatesByRecency(supplyProducts.filter(product => {
     const queryMatches = !normalizedCandidateQuery || `${product.title} ${product.productId} ${product.supplierName}`.toLocaleLowerCase().includes(normalizedCandidateQuery)
     const deletionMatches = candidateStatus === 'DELETED' ? Boolean(product.candidateDeletedAt) : !product.candidateDeletedAt
     return queryMatches && deletionMatches && !isExcludedSupply(product) && provenanceMatches(`${product.platformCode}:${product.url}`)
-  })
+  }))
   const marketCandidatePool = products.filter(product => (candidateStatus === 'DELETED' ? Boolean(product.candidateDeletedAt) : !product.candidateDeletedAt) && (!normalizedCandidateQuery || `${product.title} ${product.productId} ${product.brand}`.toLocaleLowerCase().includes(normalizedCandidateQuery)) && provenanceMatches(`OZON:${product.url}`))
   const deletedCandidateCount = candidateArea === 'SUPPLY'
     ? supplyProducts.filter(product => Boolean(product.candidateDeletedAt) && !isExcludedSupply(product) && provenanceMatches(`${product.platformCode}:${product.url}`)).length
@@ -2554,6 +2554,7 @@ export function App() {
         <button type="button" className="ip-chip" title={publicIp ? `${publicIp.ip} · ${publicIp.country}${publicIp.isVpn ? ' (VPN)' : ''} · 点击刷新` : '点击查询出口 IP'} disabled={publicIpLoading} onClick={() => refreshPublicIp()}>
           {publicIpLoading ? '⏳' : publicIp ? `🌐 ${publicIp.ip.includes(':') ? 'IPv6 网络' : publicIp.ip} · ${publicIp.country}${publicIp.isVpn ? ' (VPN)' : ''}` : '🌐 未知'}
         </button>
+        {profile && <span className="operator-chip" title={`当前操作账号：${profile.name}（${profile.email}）`}>👤 {profile.name}</span>}
       </div>
       <div className="app-titlebar-actions">
         {browserSurface&&<BrowserFullscreenToggle fullscreen={browserFullscreen} onToggle={()=>setBrowserFullscreen(value=>!value)} />}

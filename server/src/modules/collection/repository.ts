@@ -1181,12 +1181,16 @@ export class CollectionRepository {
       where: { orgId: this.orgId, status: 'ACTIVE' },
       orderBy: { updatedAt: 'desc' }
     })
-    return rows.map(row => ({
-      id: row.id, warehouseCode: row.warehouseCode as SupplyWarehouseProduct['warehouseCode'], selectionId: row.selectionId || '',
-      sourceUrl: row.sourceUrl, productId: row.productId, title: row.title, imageUrl: row.imageUrl, priceText: row.priceText,
-      supplierName: row.supplierName, category: row.category, subcategory: row.subcategory, tertiaryCategory: row.tertiaryCategory,
-      status: row.status as SupplyWarehouseProduct['status'], updatedAt: row.updatedAt
-    }))
+    return rows.map(row => {
+      const payload = parsePayload<Partial<SupplyWarehouseProduct>>(row.payload)
+      return {
+        ...payload,
+        id: row.id, warehouseCode: row.warehouseCode as SupplyWarehouseProduct['warehouseCode'], selectionId: row.selectionId || '',
+        sourceUrl: row.sourceUrl, productId: row.productId, title: row.title, imageUrl: row.imageUrl, priceText: row.priceText,
+        supplierName: row.supplierName, category: row.category, subcategory: row.subcategory, tertiaryCategory: row.tertiaryCategory,
+        status: row.status as SupplyWarehouseProduct['status'], updatedAt: row.updatedAt
+      }
+    })
   }
 
   // ---------------------------------------------------------------- 平台选品 / 媒体 / 发布草稿

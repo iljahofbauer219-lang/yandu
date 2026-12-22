@@ -224,7 +224,7 @@ export async function setLinduoPreferredModel(modelId: string | null): Promise<{
 }
 
 function isServerSessionExpired(reason: unknown): reason is Error {
-  return reason instanceof Error && /\bSERVER_SESSION_EXPIRED$/.test(reason.message.trim())
+  return reason instanceof Error && typeof reason.message === 'string' && /\bSERVER_SESSION_EXPIRED$/.test(reason.message.trim())
 }
 
 /** 写操作会话过期时刷新并重试一次 */
