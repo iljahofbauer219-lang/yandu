@@ -3912,14 +3912,13 @@ export class AppDatabase {
     return this.getSupplyWarehouseProducts()
   }
 
-  /** 抄送货盘：正式入库商品写入货盘仓库入库队列（origin=WAREHOUSE，带地区标识），存放仍走入库确认闸口 */
-  copyWarehouseToPallet(id: string): InboundProcessingItem[] {
-    const row = this.database.prepare(`SELECT * FROM supply_warehouse_products WHERE id = ?`).get(id) as Record<string, unknown> | undefined
-    if (!row || String(row.status) !== 'ACTIVE') throw new Error('仅正式入库商品可抄送货盘')
+  /** 抄送货盘：正式入库商品（服务端共享真值）写入货盘仓库入库队列（origin=WAREHOUSE，带地区标识），存放仍走入库确认闸口 */
+  copyWarehouseToPallet(product: SupplyWarehouseProduct): InboundProcessingItem[] {
+    const id = product.id
+    if (product.status !== 'ACTIVE') throw new Error('仅正式入库商品可抄送货盘')
     // 前置二：须已成功下载图文（服务器详情页已生成），避免空素材抄送进货盘队列
     const downloaded = this.database.prepare(`SELECT 1 FROM supply_product_downloads WHERE warehouse_product_id = ? AND status = 'DOWNLOADED' LIMIT 1`).get(id)
     if (!downloaded) throw new Error('请先完成「下载图文」后再抄送货盘')
-    const product = this.mapSupplyWarehouseRow(row)
     const now = new Date().toISOString()
     const snapshot: InboundSnapshot = {
       platformCode: product.warehouseCode, warehouseCode: product.warehouseCode, itemCode: product.productId,

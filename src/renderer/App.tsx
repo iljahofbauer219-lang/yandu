@@ -1420,6 +1420,7 @@ export function App() {
   const readSharedCandidates = () => runWithSessionRetry(token => window.desktop.candidates.list(sharedOrgId, token))
   const loadSharedSelections = () => runWithSessionRetry(token => window.desktop.selections.list(sharedOrgId, token))
   const loadSharedWarehouse = () => runWithSessionRetry(token => window.desktop.warehouses.list(sharedOrgId, token))
+  const loadSharedDelisted = () => runWithSessionRetry(token => window.desktop.warehouses.listDelisted(sharedOrgId, token))
   const loadSharedComparisons = () => runWithSessionRetry(token => window.desktop.comparisons.list(sharedOrgId, token))
   // AI采集顶页分区筛选（对应导航站 region-tabs）；切换后滚动定位到对应分区白卡
   const [collectRegion,setCollectRegion]=useState<'ALL'|AiCollectRegionKey>('ALL')
@@ -1722,11 +1723,11 @@ export function App() {
     const id = setInterval(() => setNow(new Date()), 60 * 1000)
     return () => clearInterval(id)
   }, [])
-  useEffect(() => { void window.desktop.warehouses.listDelisted().then(setDelistedWarehouseProducts).catch(() => undefined) }, [])
+  useEffect(() => { if (!sharedOrgId) return; void loadSharedDelisted().then(setDelistedWarehouseProducts).catch(() => undefined) }, [sharedOrgId])
   useEffect(() => { void window.desktop.warehouses.downloads().then(setSupplyDownloads).catch(() => undefined) }, [])
   useEffect(() => {
     if (page !== 'review') return
-    void Promise.all([loadSharedWarehouse(), window.desktop.warehouses.listDelisted()])
+    void Promise.all([loadSharedWarehouse(), loadSharedDelisted()])
       .then(([active, delisted]) => { setWarehouseProducts(active); setDelistedWarehouseProducts(delisted) })
       .catch(reason => setError(reason instanceof Error ? reason.message : '正式入库加载失败'))
   }, [page])
@@ -1739,7 +1740,7 @@ export function App() {
     setDownloadingIds(current => new Set(current).add(item.id))
     reviewNotice(item.id, '')
     try {
-      const record = await runWithSessionRetry(token => window.desktop.warehouses.download(item.id, token))
+      const record = await runWithSessionRetry(token => window.desktop.warehouses.download(sharedOrgId, item.id, token))
       setSupplyDownloads(current => [record, ...current.filter(entry => entry.warehouseProductId !== item.id)])
       reviewNotice(item.id, '')
     } catch (reason) {
@@ -1750,7 +1751,7 @@ export function App() {
   }, [reviewNotice])
   const handleSetRegion = useCallback(async (item: SupplyWarehouseProduct, region: string) => {
     try {
-      await runWithSessionRetry(token => window.desktop.warehouses.setRegion(item.id, region, token))
+      await runWithSessionRetry(token => window.desktop.warehouses.setRegion(sharedOrgId, item.id, region, token))
       setWarehouseProducts(await loadSharedWarehouse())
       reviewNotice(item.id, `已标记地区货盘：${region}`)
     } catch (reason) {
@@ -1759,7 +1760,7 @@ export function App() {
   }, [reviewNotice])
   const handleCopyPallet = useCallback(async (item: SupplyWarehouseProduct) => {
     try {
-      await runWithSessionRetry(token => window.desktop.warehouses.copyPallet(item.id, token))
+      await runWithSessionRetry(token => window.desktop.warehouses.copyPallet(sharedOrgId, item.id, token))
       setCopiedPalletIds(prev => prev.includes(item.id) ? prev : [...prev, item.id])
       reviewNotice(item.id, '已抄送货盘仓库「入库处理」')
     } catch (reason) {
@@ -1768,8 +1769,8 @@ export function App() {
   }, [reviewNotice])
   const handleRestoreProduct = useCallback(async (item: SupplyWarehouseProduct) => {
     try {
-      await runWithSessionRetry(token => window.desktop.warehouses.restore(item.id, token))
-      const [active, delisted] = await Promise.all([loadSharedWarehouse(), window.desktop.warehouses.listDelisted()])
+      await runWithSessionRetry(token => window.desktop.warehouses.restore(sharedOrgId, item.id, token))
+      const [active, delisted] = await Promise.all([loadSharedWarehouse(), loadSharedDelisted()])
       setWarehouseProducts(active)
       setDelistedWarehouseProducts(delisted)
       reviewNotice(item.id, '已重新上架到正式入库')
@@ -1781,7 +1782,7 @@ export function App() {
     if (!window.confirm(`确认永久删除「${item.title}」？删除后不可恢复。`)) return
     try {
       await runWithSessionRetry(token => window.desktop.warehouses.deleteProduct(item.id, token))
-      setDelistedWarehouseProducts(await window.desktop.warehouses.listDelisted())
+      setDelistedWarehouseProducts(await loadSharedDelisted())
       reviewNotice(item.id, '')
     } catch (reason) {
       reviewNotice(item.id, reason instanceof Error ? reason.message : '删除产品失败')
@@ -1790,7 +1791,7 @@ export function App() {
   const handleReturnPreferred = useCallback(async (item: SupplyWarehouseProduct) => {
     if (!window.confirm(`确认将「${item.title}」打回优选？将离开正式入库并回到优选产品列表。`)) return
     try {
-      await runWithSessionRetry(token => window.desktop.warehouses.returnPreferred(item.id, token))
+      await runWithSessionRetry(token => window.desktop.warehouses.returnPreferred(sharedOrgId, item.id, token))
       const [active, selections] = await Promise.all([loadSharedWarehouse(), loadSharedSelections()])
       setWarehouseProducts(active)
       setSelectionItems(selections)
@@ -1801,8 +1802,8 @@ export function App() {
   }, [reviewNotice])
   const handleDelistWarehouse = useCallback(async (item: SupplyWarehouseProduct, reason: string) => {
     try {
-      await runWithSessionRetry(token => window.desktop.warehouses.delist(item.id, reason, token))
-      const [active, delisted] = await Promise.all([loadSharedWarehouse(), window.desktop.warehouses.listDelisted()])
+      await runWithSessionRetry(token => window.desktop.warehouses.delist(sharedOrgId, item.id, reason, token))
+      const [active, delisted] = await Promise.all([loadSharedWarehouse(), loadSharedDelisted()])
       setWarehouseProducts(active)
       setDelistedWarehouseProducts(delisted)
       reviewNotice(item.id, '')
@@ -2290,7 +2291,7 @@ export function App() {
       await runWithSessionRetry(token => window.desktop.candidates.reread({ orgId: sharedOrgId, platformCode, url }, token))
       const [active, delisted] = await Promise.all([
         loadSharedWarehouse(),
-        window.desktop.warehouses.listDelisted()
+        loadSharedDelisted()
       ])
       setWarehouseProducts(active)
       setDelistedWarehouseProducts(delisted)
@@ -3701,6 +3702,8 @@ type EbayInfoToast={kind:'progress'|'success'|'warning'|'error';message:string}
 const ebayWorkspaceTabKey=(workspace:string)=>`ebay-workspace-tab:v1:${workspace}`
 
 function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initialTab,lockTitleMode,browserOnly,workspace='ebay',onOpenMyPallet,onOpenAmazonDataSource,onOpenLlmKeys}:{active:boolean;browserFullscreen:boolean;onBrowserSurface:(next:BrowserSurface|null)=>void;initialTab?:EbayWorkspaceTab;lockTitleMode?:boolean;browserOnly?:boolean;workspace?:string;onOpenMyPallet?:()=>void;onOpenAmazonDataSource?:()=>void;onOpenLlmKeys?:()=>void}) {
+  const { profile: sessionProfile } = useSession()
+  const sessionOrgId = sessionProfile?.org?.id ?? ''
   // 顶栏刷新走整窗 reload：子页签读会话存储恢复，停在原页签重拉内容，不回落店铺采集；显式 initialTab（入口跳转）优先
   const [activeTabState,setActiveTab]=useState<EbayWorkspaceTab>(()=>{
     if(initialTab)return initialTab
@@ -4414,7 +4417,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     if(!wpId||videoBackfilling)return
     setVideoBackfilling(true)
     try{
-      const record=await runWithSessionRetry(token=>window.desktop.warehouses.download(wpId,token))
+      const record=await runWithSessionRetry(token=>window.desktop.warehouses.download(sessionOrgId,wpId,token))
       const list=await window.desktop.warehouses.downloads()
       setLocalDownloadsByWp(Object.fromEntries(list.map(item=>[item.warehouseProductId,item])))
       setDownloadToast(record.videoAssets&&record.videoAssets.length?{kind:'success',message:`视频资产已补齐：${record.videoAssets.length} 个产品视频`}:{kind:'warning',message:'重新下载完成，但源站与产品页均未检测到视频'})

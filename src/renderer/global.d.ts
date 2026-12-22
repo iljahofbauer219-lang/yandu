@@ -339,15 +339,15 @@ declare global {
       }
       warehouses: {
         list(orgId: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
-        listDelisted(): Promise<SupplyWarehouseProduct[]>
+        listDelisted(orgId: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
         delistedPallet(): Promise<DelistedPalletItem[]>
-        delist(id: string, reason: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
-        restore(id: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
-        setRegion(id: string, region: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
-        copyPallet(id: string, accessToken: string): Promise<InboundProcessingItem[]>
+        delist(orgId: string, id: string, reason: string, accessToken: string): Promise<SupplyWarehouseProduct>
+        restore(orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct>
+        setRegion(orgId: string, id: string, region: string, accessToken: string): Promise<SupplyWarehouseProduct>
+        copyPallet(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
         deleteProduct(id: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
-        returnPreferred(id: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
-        download(warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload>
+        returnPreferred(orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct>
+        download(orgId: string, warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload>
         downloads(): Promise<SupplyProductDownload[]>
         openDownload(warehouseProductId: string): Promise<boolean>
       }

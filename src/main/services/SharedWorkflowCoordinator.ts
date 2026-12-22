@@ -25,12 +25,13 @@ interface WorkflowCoordinatorOptions {
   now?: () => string
 }
 
-type Domain = 'selections' | 'warehouse' | 'comparisons'
+type Domain = 'selections' | 'warehouse' | 'comparisons' | 'warehouseDelisted'
 
 const PATH: Record<Domain, string> = {
   selections: '/api/collection/selections',
   warehouse: '/api/collection/warehouse/products',
-  comparisons: '/api/collection/comparisons'
+  comparisons: '/api/collection/comparisons',
+  warehouseDelisted: '/api/collection/warehouse/products/delisted'
 }
 
 export class SharedWorkflowCoordinator {
@@ -139,6 +140,39 @@ export class SharedWorkflowCoordinator {
   async migrateHistory(orgId: string, accessToken: string, history: WorkflowHistoryExport, dryRun: boolean): Promise<WorkflowMigrationResult> {
     const result = await this.api.request('/api/collection/workflow/migrate-history', accessToken, 'POST', { ...history, dryRun }) as WorkflowMigrationResult
     if (!dryRun) await this.refresh(orgId, accessToken, 'selections', 'warehouse')
+    return result
+  }
+
+  listDelistedWarehouse(orgId: string, accessToken: string): Promise<SupplyWarehouseProduct[]> {
+    return this.readDomain<SupplyWarehouseProduct>(orgId, accessToken, 'warehouseDelisted')
+  }
+
+  async getWarehouseProduct(orgId: string, accessToken: string, id: string): Promise<SupplyWarehouseProduct> {
+    return await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}`, accessToken) as SupplyWarehouseProduct
+  }
+
+  /** 入库变更服务端先写：成功后刷新组织缓存，保证读共享/写共享一致。 */
+  async setWarehouseRegion(orgId: string, accessToken: string, id: string, region: string): Promise<SupplyWarehouseProduct> {
+    const result = await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}/region`, accessToken, 'POST', { region }) as SupplyWarehouseProduct
+    await this.refresh(orgId, accessToken, 'warehouse')
+    return result
+  }
+
+  async delistWarehouse(orgId: string, accessToken: string, id: string, reason: string): Promise<SupplyWarehouseProduct> {
+    const result = await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}/delist`, accessToken, 'POST', { reason }) as SupplyWarehouseProduct
+    await this.refresh(orgId, accessToken, 'warehouse', 'warehouseDelisted')
+    return result
+  }
+
+  async restoreWarehouse(orgId: string, accessToken: string, id: string): Promise<SupplyWarehouseProduct> {
+    const result = await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}/restore`, accessToken, 'POST', {}) as SupplyWarehouseProduct
+    await this.refresh(orgId, accessToken, 'warehouse', 'warehouseDelisted')
+    return result
+  }
+
+  async returnWarehouseToPreferred(orgId: string, accessToken: string, id: string): Promise<SupplyWarehouseProduct> {
+    const result = await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}/return-preferred`, accessToken, 'POST', {}) as SupplyWarehouseProduct
+    await this.refresh(orgId, accessToken, 'warehouse', 'selections')
     return result
   }
 }

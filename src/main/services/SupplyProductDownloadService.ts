@@ -6,7 +6,7 @@
  * 页面形态：源页 HTML 原样 + 图片本地化（失败图片保留源站直链），与采集源高度一致。
  */
 import { gzipSync } from 'node:zlib'
-import type { SupplyProductDownload } from '../../shared/contracts'
+import type { SupplyProductDownload, SupplyWarehouseProduct } from '../../shared/contracts'
 import type { AppDatabase } from '../database/AppDatabase'
 import type { BrowserWorkspace } from '../browser/BrowserWorkspace'
 import { readServerUrl } from '../serverConfig'
@@ -75,9 +75,8 @@ const MAX_PACK_BYTES = 200 * 1024 * 1024
 export class SupplyProductDownloadService {
   constructor(private readonly database: AppDatabase, private readonly workspace: BrowserWorkspace) {}
 
-  async download(warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload> {
-    const product = this.database.getDownloadableSupplyWarehouseProductById(warehouseProductId)
-    if (!product) throw new Error('商品不存在、已归档或已下架')
+  async download(product: SupplyWarehouseProduct, accessToken: string): Promise<SupplyProductDownload> {
+    const warehouseProductId = product.id
     if (!product.sourceUrl) throw new Error('该商品缺少原网址，无法下载')
     if (!accessToken) throw new Error('登录状态缺失，请重新登录后重试')
     const snapshot = await this.workspace.readSupplyProductPage(product.warehouseCode, product.sourceUrl)

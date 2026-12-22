@@ -3473,43 +3473,41 @@ ipcMain.handle('member:announce', (_event, label: unknown) => {
   database?.announceCollector(typeof label === 'string' ? label : '')
   return true
 })
-ipcMain.handle('warehouse:list-delisted', () => database?.listDelistedWarehouseProducts() ?? [])
-ipcMain.handle('warehouse:delist', async (_event, id: string, reason: string, accessToken: string) => {
-  if (!database) throw new Error('数据库尚未初始化')
+ipcMain.handle('warehouse:list-delisted', (_event, orgId: string, accessToken: string) => workflowOf().listDelistedWarehouse(orgId, accessToken))
+ipcMain.handle('warehouse:delist', async (_event, orgId: string, id: string, reason: string, accessToken: string) => {
   await requireInboundEditPermission(accessToken)
-  return database.delistWarehouseProduct(id, reason)
+  return workflowOf().delistWarehouse(orgId, accessToken, id, reason)
 })
-ipcMain.handle('warehouse:restore', async (_event, id: string, accessToken: string) => {
-  if (!database) throw new Error('数据库尚未初始化')
+ipcMain.handle('warehouse:restore', async (_event, orgId: string, id: string, accessToken: string) => {
   await requireInboundEditPermission(accessToken)
-  return database.restoreWarehouseProduct(id)
+  return workflowOf().restoreWarehouse(orgId, accessToken, id)
 })
-ipcMain.handle('warehouse:set-region', async (_event, id: string, region: string, accessToken: string) => {
-  if (!database) throw new Error('数据库尚未初始化')
+ipcMain.handle('warehouse:set-region', async (_event, orgId: string, id: string, region: string, accessToken: string) => {
   await requireInboundEditPermission(accessToken)
-  return database.setSupplyRegion(id, region)
+  return workflowOf().setWarehouseRegion(orgId, accessToken, id, region)
 })
-ipcMain.handle('warehouse:copy-pallet', async (_event, id: string, accessToken: string) => {
+ipcMain.handle('warehouse:copy-pallet', async (_event, orgId: string, id: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
-  return database.copyWarehouseToPallet(id)
+  const product = await workflowOf().getWarehouseProduct(orgId, accessToken, id)
+  return database.copyWarehouseToPallet(product)
 })
 ipcMain.handle('warehouse:delete-product', async (_event, id: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
   return database.deleteSupplyProduct(id)
 })
-ipcMain.handle('warehouse:return-preferred', async (_event, id: string, accessToken: string) => {
-  if (!database) throw new Error('数据库尚未初始化')
+ipcMain.handle('warehouse:return-preferred', async (_event, orgId: string, id: string, accessToken: string) => {
   await requireInboundEditPermission(accessToken)
-  return database.returnToPreferred(id)
+  return workflowOf().returnWarehouseToPreferred(orgId, accessToken, id)
 })
-ipcMain.handle('warehouse:download', async (_event, warehouseProductId: string, accessToken: string) => {
+ipcMain.handle('warehouse:download', async (_event, orgId: string, warehouseProductId: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   if (!workspace) throw new Error('应用内浏览器尚未初始化')
   await requireInboundEditPermission(accessToken)
+  const product = await workflowOf().getWarehouseProduct(orgId, accessToken, warehouseProductId)
   try {
-    return await new SupplyProductDownloadService(database, workspace).download(warehouseProductId, accessToken)
+    return await new SupplyProductDownloadService(database, workspace).download(product, accessToken)
   } catch (error) {
     // IPC 不保留自定义 error.code：会话过期以消息码透传，渲染端刷新后重试一次
     if ((error as { code?: string }).code === 'SERVER_SESSION_EXPIRED') throw new Error('SERVER_SESSION_EXPIRED')
@@ -3521,7 +3519,7 @@ ipcMain.handle('warehouse:download', async (_event, warehouseProductId: string, 
       if (row?.encrypted_password && secretStorageAvailable()) password = tryDecryptSecret(row.encrypted_password)
       const restored = activationVersion === null ? null : await workspace.ensureGigaCloudLogin(row?.username || '', password, row?.automation_mode === 'AUTO_FILL', activationVersion)
       if (restored?.loginStatus === 'ONLINE') {
-        return await new SupplyProductDownloadService(database, workspace).download(warehouseProductId, accessToken)
+        return await new SupplyProductDownloadService(database, workspace).download(product, accessToken)
       }
     }
     throw error

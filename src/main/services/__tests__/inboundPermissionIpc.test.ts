@@ -55,7 +55,7 @@ describe('候选与正式入库重读权限接线', () => {
     const start = app.indexOf('const rereadSource = async')
     const handler = app.slice(start, app.indexOf('const rereadCandidate', start))
     expect(handler).toContain('loadSharedWarehouse()')
-    expect(handler).toContain('window.desktop.warehouses.listDelisted()')
+    expect(handler).toContain('loadSharedDelisted()')
     expect(handler).toContain('setWarehouseProducts(active)')
     expect(handler).toContain('setDelistedWarehouseProducts(delisted)')
     expect(handler).toContain('await refreshSelectionAndCandidates()')

@@ -11,6 +11,7 @@ import type { DelistedPalletItem, InboundProcessingItem, InboundSnapshot, Pallet
 import { fetchErpCapabilities, fetchErpProducts, type ErpCapabilities } from './erpApi'
 import { describeDesktopError } from '../../shared/desktopErrorText'
 import { runWithSessionRetry } from '../serverApi'
+import { useSession } from '../SessionGate'
 import { MOCK_CATEGORIES, MOCK_TERTIARY_CATALOG, buildCatalogTree } from './warehouseCatalogData'
 import type { InboundCategorySuggestion } from '../../shared/inboundCategorySuggestion'
 
@@ -102,6 +103,8 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   /** 已送入 eBay 工作台的货盘编号集合（本地产品/优品草稿同源），仅用于按钮已送态展示 */
   ebaySentIds?: ReadonlySet<string>
 }) {
+  const { profile } = useSession()
+  const orgId = profile?.org?.id ?? ''
   const catalogPanel = usePanelCollapse('pallet-catalog')
   const [hubTab, setHubTab] = useState<HubTab>('全部产品')
   const [selected, setSelected] = useState('ALL')
@@ -461,14 +464,14 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const reloadDelisted = () => window.desktop.warehouses.delistedPallet().then(setDelistedItems).catch(reason => failNotice(reason, '下架产品加载', retryLoad))
 
   const restoreDelisted = (warehouseProductId: string) => {
-    void runWithSessionRetry(token => window.desktop.warehouses.restore(warehouseProductId, token))
+    void runWithSessionRetry(token => window.desktop.warehouses.restore(orgId, warehouseProductId, token))
       .then(() => Promise.all([reloadDelisted(), reloadItems()]))
       .then(() => { setNotice(''); setInboundOk('已恢复到正式入库') })
       .catch(reason => failNotice(reason, '恢复'))
   }
 
   const updateDelisted = (item: PalletWarehouseItem) => {
-    void runWithSessionRetry(token => window.desktop.warehouses.download(item.warehouseProductId, token))
+    void runWithSessionRetry(token => window.desktop.warehouses.download(orgId, item.warehouseProductId, token))
       .then(() => { setNotice(''); setInboundOk(`「${item.title}」图文已更新`) })
       .catch(reason => failNotice(reason, '更新产品'))
   }

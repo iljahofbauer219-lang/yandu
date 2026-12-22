@@ -191,7 +191,13 @@ export interface SupplyWarehouseProduct {
   category: string
   subcategory: string
   tertiaryCategory: string
-  status: 'ACTIVE' | 'ARCHIVED'
+  status: 'ACTIVE' | 'ARCHIVED' | 'DELISTED'
+  region?: string
+  delistedReason?: string
+  delistedAt?: string | null
+  collectedAt?: string
+  collectedBy?: string
+  sourceFacts?: Record<string, unknown>
   updatedAt: string
 }
 

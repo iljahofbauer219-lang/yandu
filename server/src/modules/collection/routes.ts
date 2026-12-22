@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { writeAudit } from '../../lib/audit.js'
+import { httpError } from '../../lib/errors.js'
 import { prisma } from '../../lib/prisma.js'
 import type { CurrentUser } from '../../plugins/auth.js'
 import { CollectionRepository } from './repository.js'
@@ -516,6 +517,48 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
 
   app.get('/warehouse/products', async request => {
     return repoOf(request.currentUser.orgId).getSupplyWarehouseProducts()
+  })
+
+  app.get('/warehouse/products/delisted', async request => {
+    return repoOf(request.currentUser.orgId).getDelistedWarehouseProducts()
+  })
+
+  app.get('/warehouse/products/:id', async request => {
+    const { id } = request.params as { id: string }
+    const product = await repoOf(request.currentUser.orgId).getWarehouseProductById(id)
+    if (!product) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '正式入库商品不存在')
+    return product
+  })
+
+  // 入库变更服务端先写（读共享/写本地不一致根治）：地区/下架/恢复/打回均 erp.warehouse.edit 门禁
+  app.post('/warehouse/products/:id/region', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const body = z.object({ region: z.string() }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).setWarehouseRegion(id, body.region)
+    await audit(request, 'collection.warehouse.set-region', 'WAREHOUSE', id, { region: body.region })
+    return result
+  })
+
+  app.post('/warehouse/products/:id/delist', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const body = z.object({ reason: z.string() }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).delistWarehouseProduct(id, body.reason)
+    await audit(request, 'collection.warehouse.delist', 'WAREHOUSE', id, { reason: body.reason })
+    return result
+  })
+
+  app.post('/warehouse/products/:id/restore', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const result = await repoOf(request.currentUser.orgId).restoreWarehouseProduct(id)
+    await audit(request, 'collection.warehouse.restore', 'WAREHOUSE', id, {})
+    return result
+  })
+
+  app.post('/warehouse/products/:id/return-preferred', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const result = await repoOf(request.currentUser.orgId).returnWarehouseToPreferred(id)
+    await audit(request, 'collection.warehouse.return-preferred', 'WAREHOUSE', id, {})
+    return result
   })
 
   // ---------------- 平台选品 / 媒体 / 发布草稿 ----------------

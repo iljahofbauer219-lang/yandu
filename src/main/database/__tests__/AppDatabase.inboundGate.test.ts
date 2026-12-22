@@ -280,7 +280,7 @@ describe('入库闸口流转', () => {
   function queueIdAfterApprove(id: string): string {
     const warehouse = db.getSupplyWarehouseProducts().find(item => item.selectionId === id)!
     seedDownloadFor(warehouse.id)
-    db.copyWarehouseToPallet(warehouse.id)
+    db.copyWarehouseToPallet(warehouse)
     return db.listInbound().find(item => item.warehouseProductId === warehouse.id)!.id
   }
 
@@ -405,7 +405,7 @@ describe('入库闸口流转', () => {
     const warehouseId = db.getSupplyWarehouseProducts().find(item => item.selectionId === 'sel-2b')!.id
 
     seedDownloadFor(warehouseId)
-    db.copyWarehouseToPallet(warehouseId)
+    db.copyWarehouseToPallet(db.getSupplyWarehouseProductById(warehouseId)!)
 
     expect(db.listInbound().find(item => item.id === firstQueueId)).toMatchObject({
       status: 'PENDING', confirmedAt: null

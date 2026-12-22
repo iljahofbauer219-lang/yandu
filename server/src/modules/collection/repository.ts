@@ -1252,15 +1252,97 @@ export class CollectionRepository {
       where: { orgId: this.orgId, status: 'ACTIVE' },
       orderBy: { updatedAt: 'desc' }
     })
-    return rows.map(row => {
-      const payload = parsePayload<Partial<SupplyWarehouseProduct>>(row.payload)
-      return {
-        ...payload,
-        id: row.id, warehouseCode: row.warehouseCode as SupplyWarehouseProduct['warehouseCode'], selectionId: row.selectionId || '',
-        sourceUrl: row.sourceUrl, productId: row.productId, title: row.title, imageUrl: row.imageUrl, priceText: row.priceText,
-        supplierName: row.supplierName, category: row.category, subcategory: row.subcategory, tertiaryCategory: row.tertiaryCategory,
-        status: row.status as SupplyWarehouseProduct['status'], updatedAt: row.updatedAt
-      }
+    return this.withCollectorFallback(rows.map(row => this.mapWarehouseRow(row)))
+  }
+
+  async getDelistedWarehouseProducts(): Promise<SupplyWarehouseProduct[]> {
+    const rows = await this.db.supplyWarehouseProduct.findMany({
+      where: { orgId: this.orgId, status: 'DELISTED' },
+      orderBy: { updatedAt: 'desc' }
+    })
+    return this.withCollectorFallback(rows.map(row => this.mapWarehouseRow(row)))
+  }
+
+  async getWarehouseProductById(id: string): Promise<SupplyWarehouseProduct | null> {
+    const row = await this.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: this.orgId } })
+    if (!row) return null
+    const [product] = await this.withCollectorFallback([this.mapWarehouseRow(row)])
+    return product
+  }
+
+  /** 老品入库行缺采集人时，读时回退到 linked selection 的采集人/采集时间（不改生产数据，诚实追溯）。 */
+  private async withCollectorFallback(products: SupplyWarehouseProduct[]): Promise<SupplyWarehouseProduct[]> {
+    const missingIds = [...new Set(products.filter(item => !item.collectedBy && item.selectionId).map(item => item.selectionId))]
+    if (!missingIds.length) return products
+    const rows = await this.db.selectionRecord.findMany({ where: { orgId: this.orgId, id: { in: missingIds } }, select: { id: true, payload: true } })
+    const byId = new Map(rows.map(row => [row.id, parsePayload<{ collectedBy?: string; collectedAt?: string }>(row.payload)]))
+    return products.map(item => {
+      if (item.collectedBy || !item.selectionId) return item
+      const selection = byId.get(item.selectionId)
+      if (!selection?.collectedBy) return item
+      return { ...item, collectedBy: selection.collectedBy, collectedAt: item.collectedAt || selection.collectedAt || '' }
+    })
+  }
+
+  private mapWarehouseRow(row: { id: string; warehouseCode: string; selectionId: string | null; sourceUrl: string; productId: string; title: string; imageUrl: string; priceText: string; supplierName: string; category: string; subcategory: string; tertiaryCategory: string; status: string; payload: unknown; updatedAt: string }): SupplyWarehouseProduct {
+    const payload = parsePayload<Partial<SupplyWarehouseProduct>>(row.payload)
+    return {
+      ...payload,
+      id: row.id, warehouseCode: row.warehouseCode as SupplyWarehouseProduct['warehouseCode'], selectionId: row.selectionId || '',
+      sourceUrl: row.sourceUrl, productId: row.productId, title: row.title, imageUrl: row.imageUrl, priceText: row.priceText,
+      supplierName: row.supplierName, category: row.category, subcategory: row.subcategory, tertiaryCategory: row.tertiaryCategory,
+      status: row.status as SupplyWarehouseProduct['status'], updatedAt: row.updatedAt
+    }
+  }
+
+  /** 服务端先写：地区货盘（服务端无 region 列，经 payload 承载）。 */
+  async setWarehouseRegion(id: string, region: string): Promise<SupplyWarehouseProduct> {
+    const normalized = region.trim()
+    if (!normalized) throw httpError(400, 'REGION_EMPTY', '地区货盘不能为空')
+    return this.inTx(async repo => {
+      const row = await repo.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: repo.orgId } })
+      if (!row) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '正式入库商品不存在')
+      const payload = { ...parsePayload<Record<string, unknown>>(row.payload), region: normalized }
+      const updated = await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { payload: payload as unknown as Prisma.JsonObject, updatedAt: new Date().toISOString() } })
+      return repo.mapWarehouseRow(updated)
+    })
+  }
+
+  /** 服务端先写：下架（仅 ACTIVE 可下架）。 */
+  async delistWarehouseProduct(id: string, reason: string): Promise<SupplyWarehouseProduct> {
+    const normalized = reason.trim()
+    if (!normalized) throw httpError(400, 'DELIST_REASON_EMPTY', '下架原因不能为空')
+    return this.inTx(async repo => {
+      const row = await repo.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: repo.orgId } })
+      if (!row) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '正式入库商品不存在')
+      if (row.status !== 'ACTIVE') throw httpError(400, 'NOT_ACTIVE', '仅正式入库商品可下架')
+      const now = new Date().toISOString()
+      const payload = { ...parsePayload<Record<string, unknown>>(row.payload), delistedReason: normalized, delistedAt: now }
+      const updated = await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { status: 'DELISTED', payload: payload as unknown as Prisma.JsonObject, updatedAt: now } })
+      return repo.mapWarehouseRow(updated)
+    })
+  }
+
+  /** 服务端先写：重新上架（仅 DELISTED 可恢复）。 */
+  async restoreWarehouseProduct(id: string): Promise<SupplyWarehouseProduct> {
+    return this.inTx(async repo => {
+      const row = await repo.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: repo.orgId } })
+      if (!row) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '正式入库商品不存在')
+      if (row.status !== 'DELISTED') throw httpError(400, 'NOT_DELISTED', '仅已下架商品可恢复')
+      const now = new Date().toISOString()
+      const payload = { ...parsePayload<Record<string, unknown>>(row.payload), delistedReason: '', delistedAt: null }
+      const updated = await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { status: 'ACTIVE', payload: payload as unknown as Prisma.JsonObject, updatedAt: now } })
+      return repo.mapWarehouseRow(updated)
+    })
+  }
+
+  /** 服务端先写：打回优选（置 ARCHIVED）。 */
+  async returnWarehouseToPreferred(id: string): Promise<SupplyWarehouseProduct> {
+    return this.inTx(async repo => {
+      const row = await repo.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: repo.orgId } })
+      if (!row) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '正式入库商品不存在')
+      const updated = await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { status: 'ARCHIVED', updatedAt: new Date().toISOString() } })
+      return repo.mapWarehouseRow(updated)
     })
   }
 
