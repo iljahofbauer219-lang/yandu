@@ -6,6 +6,7 @@
  * 页面形态：源页 HTML 原样 + 图片本地化（失败图片保留源站直链），与采集源高度一致。
  */
 import { gzipSync } from 'node:zlib'
+import { net } from 'electron'
 import type { SupplyProductDownload, SupplyWarehouseProduct } from '../../shared/contracts'
 import type { AppDatabase } from '../database/AppDatabase'
 import type { BrowserWorkspace } from '../browser/BrowserWorkspace'
@@ -178,7 +179,7 @@ export class SupplyProductDownloadService {
     // 回传已存 pageId 以保住「重下载覆盖同页」语义：服务端改为随机 pageId 后，
     // 不带 pageId 会每次生成新页面并留下孤儿目录
     const existingPageId = this.database.getSupplyDownload(warehouseProductId)?.pageId || undefined
-    const response = await fetch(`${serverUrl}/api/product-pages`, {
+    const response = await net.fetch(`${serverUrl}/api/product-pages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },
       // 移动网络路径对 >~1MB 明文上传会重置连接（实测 5.36MB 原样重放即断）；gzip 后约 1MB 量级避开阈值
@@ -243,7 +244,7 @@ export class SupplyProductDownloadService {
         for (let offset = 0; offset === 0 || offset < base64.length; offset += CHUNK_CHARS) {
           const done = offset + CHUNK_CHARS >= base64.length
           const payload = JSON.stringify({ list: group.list, name: entry.file, contentType: entry.contentType, chunk: base64.slice(offset, offset + CHUNK_CHARS), offset: (offset / 4) * 3, done })
-          const send = () => fetch(`${serverUrl}/api/product-pages/${result.pageId}/assets`, {
+          const send = () => net.fetch(`${serverUrl}/api/product-pages/${result.pageId}/assets`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },
             body: gzipSync(Buffer.from(payload, 'utf8'))

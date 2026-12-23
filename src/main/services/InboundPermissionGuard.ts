@@ -2,6 +2,7 @@
  * 入库写操作的主进程权限强校验（spec 2026-09-29-inbound-gate-before-warehouse §6.2）。
  * UI 隐藏不算验证：confirm/reject/reedit/return/erpIntake 执行前必须经服务器 capabilities 确认 erp.warehouse.edit。
  */
+import { net } from 'electron'
 import { readServerUrl } from '../serverConfig'
 
 const TTL_MS = 60_000
@@ -24,7 +25,9 @@ export async function requireInboundEditPermission(accessToken: string): Promise
   }
   let canEdit: boolean
   try {
-    const response = await fetch(`${readServerUrl()}/api/erp/capabilities`, { headers: { authorization: `Bearer ${accessToken}` } })
+    // 生产服务端为自签证书：Node globalThis.fetch 会拒证书（Windows 报「权限校验失败」），
+    // 须走 Electron net.fetch（Chromium 栈，尊重 setCertificateVerifyProc 钉扎）。
+    const response = await net.fetch(`${readServerUrl()}/api/erp/capabilities`, { headers: { authorization: `Bearer ${accessToken}` } })
     if (response.status === 401) throw new Error('SERVER_SESSION_EXPIRED')
     if (response.status === 403) canEdit = false
     else if (!response.ok) throw new Error(VERIFY_FAILED)

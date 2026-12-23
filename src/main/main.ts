@@ -4468,7 +4468,7 @@ async function probeProductPageFacts(pageUrl:string,warehouseProductId:string,ac
   let bundle:ProductPageFactBundle|null=null
   if(accessToken){
     try{
-      const response=await fetch(`${serverUrl}/api/product-pages`,{headers:{Authorization:`Bearer ${accessToken}`},signal:AbortSignal.timeout(20_000)})
+      const response=await net.fetch(`${serverUrl}/api/product-pages`,{headers:{Authorization:`Bearer ${accessToken}`},signal:AbortSignal.timeout(20_000)})
       if(response.ok){
         const payload=await response.json() as {items?:Array<Record<string,unknown>>}
         const meta=(payload.items||[]).find(item=>(pageId&&String(item.pageId||'')===pageId)||String(item.warehouseProductId||'')===warehouseProductId)

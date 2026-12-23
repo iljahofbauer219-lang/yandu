@@ -1,17 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { net } from 'electron'
 import { clearInboundPermissionCache, requireInboundEditPermission } from '../InboundPermissionGuard'
 
 vi.mock('../../serverConfig', () => ({ readServerUrl: () => 'https://mock.invalid' }))
+vi.mock('electron', () => ({ net: { fetch: vi.fn() } }))
+
+const netFetch = net.fetch as unknown as ReturnType<typeof vi.fn>
 
 function mockFetchOnce(status: number, body: unknown) {
-  const fetchMock = vi.fn(async () => ({ status, ok: status >= 200 && status < 300, json: async () => body }))
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
+  netFetch.mockImplementation(async () => ({ status, ok: status >= 200 && status < 300, json: async () => body }))
+  return netFetch
 }
 
-afterEach(() => { clearInboundPermissionCache(); vi.unstubAllGlobals() })
+afterEach(() => { clearInboundPermissionCache(); vi.unstubAllGlobals(); netFetch.mockReset() })
 
 describe('入库写操作权限强校验', () => {
+  it('默认走 Electron net.fetch（尊重自签证书钉扎），而非 Node globalThis.fetch', async () => {
+    const globalFetch = vi.fn(async () => ({ status: 200, ok: true, json: async () => ({ canEdit: true }) }))
+    vi.stubGlobal('fetch', globalFetch)
+    mockFetchOnce(200, { canEdit: true })
+    await requireInboundEditPermission('tok')
+    expect(netFetch).toHaveBeenCalledTimes(1)
+    expect(globalFetch).not.toHaveBeenCalled()
+  })
+
   it('canEdit=true 放行', async () => {
     mockFetchOnce(200, { canEdit: true })
     await expect(requireInboundEditPermission('tok')).resolves.toBeUndefined()
@@ -28,15 +40,15 @@ describe('入库写操作权限强校验', () => {
   })
 
   it('网络不可达 fail closed', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
+    netFetch.mockImplementation(async () => { throw new TypeError('fetch failed') })
     await expect(requireInboundEditPermission('tok')).rejects.toThrow('权限校验失败，请检查网络后重试')
   })
 
   it('60s 缓存：连续两次只请求一次', async () => {
-    const fetchMock = mockFetchOnce(200, { canEdit: true })
+    mockFetchOnce(200, { canEdit: true })
     await requireInboundEditPermission('tok')
     await requireInboundEditPermission('tok')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(netFetch).toHaveBeenCalledTimes(1)
   })
 
   it('缺 token 直接拒绝', async () => {
