@@ -19,6 +19,20 @@ describe('IPC 错误中文化', () => {
     expect(describeDesktopError(new Error('SERVER_SESSION_EXPIRED'), '保存')).toContain('会话已过期')
   })
 
+  it('handler 存在但抛错：剥离 IPC 包装 surfaced 内层真实错误，不误标未注册/误导重启', () => {
+    const text = describeDesktopError(new Error("Error invoking remote method 'inbound:confirm': Error: 权限校验失败，请检查网络后重试"), '确认入库')
+    expect(text).toContain('确认入库失败')
+    expect(text).toContain('权限校验失败')
+    expect(text).not.toContain('未注册')
+  })
+
+  it('handler 抛英文网络串：映射中文网络口径，不直显英文也不误标未注册', () => {
+    const text = describeDesktopError(new Error("Error invoking remote method 'inbound:confirm': Error: ERR_CONNECTION_RESET (-21) loading 'https://114.55.149.192/api/erp/capabilities'"), '确认入库')
+    expect(text).not.toContain('未注册')
+    expect(text).not.toContain('ERR_CONNECTION_RESET')
+    expect(text).toContain('网络')
+  })
+
   it('中文原义错误保留原文并补动作指引', () => {
     const text = describeDesktopError(new Error('数据库尚未初始化'), '删除')
     expect(text).toContain('数据库尚未初始化')

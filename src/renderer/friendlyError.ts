@@ -1,4 +1,7 @@
 import { isNetworkError } from '../shared/networkError'
+import { unwrapIpcError } from '../shared/desktopErrorText'
+
+export { unwrapIpcError }
 
 /**
  * 供应仓链路错误的中文友好化：Electron IPC reject 会给消息加英文包装
@@ -14,21 +17,9 @@ export interface FriendlyError {
   brief: string
 }
 
-const IPC_WRAPPER = /^Error invoking remote method '[^']+':\s*/
-const ERROR_PREFIX = /^(?:Uncaught\s+)?(?:TypeError|RangeError|Error):\s*/
 // 仍是英文技术串的特征（TimeoutError / ERR_X / 堆栈行 / HTTP 状态），这类不外显给用户
 const EN_TECH_SIGNAL = /[A-Za-z]+Error\b|net::|ERR_[A-Z_]{3,}|ECONN|ETIMEDOUT|ENOENT|ENOSPC|^\s*at\s|\(https?:\/\/|HTTP \d{3}/
 const HAS_CJK = /[\u4e00-\u9fff]/
-
-export function unwrapIpcError(raw: string): string {
-  let text = (raw || '').trim()
-  for (let pass = 0; pass < 3; pass += 1) {
-    const next = text.replace(IPC_WRAPPER, '').replace(ERROR_PREFIX, '').trim()
-    if (next === text) break
-    text = next
-  }
-  return text
-}
 
 export function friendlySupplyError(raw: string, warehouseName = '大健云仓'): FriendlyError {
   const text = unwrapIpcError(raw)
