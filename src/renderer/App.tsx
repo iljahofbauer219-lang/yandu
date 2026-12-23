@@ -1569,7 +1569,15 @@ export function App() {
   const [translationKeyMissing, setTranslationKeyMissing] = useState(false)
   const [imageProduct, setImageProduct] = useState<ImageSourceProduct | null>(null)
   const [imageMarketplaceSelection, setImageMarketplaceSelection] = useState<MarketplaceSelectionProduct | null>(null)
-  const [activeWarehouse,setActiveWarehouse] = useState<ProductWarehouseCode>('1688')
+  const [activeWarehouse,setActiveWarehouse] = useState<ProductWarehouseCode>(() => {
+    // 整窗 reload 后同步恢复刷新前平台 scope，避免首帧闪现默认 1688（错页签/错计数）约1秒才跳回 GIGACLOUD
+    try {
+      const saved = sessionStorage.getItem('yd.activeWarehouse')
+      if (saved === '1688' || saved === 'GIGACLOUD' || saved === 'OZON' || saved === 'ALIEXPRESS') return saved as ProductWarehouseCode
+    } catch { /* ignore */ }
+    return '1688'
+  })
+  useEffect(() => { try { sessionStorage.setItem('yd.activeWarehouse', activeWarehouse) } catch { /* ignore quota */ } }, [activeWarehouse])
   const [marketplacePlatforms, setMarketplacePlatforms] = useState<MarketplacePlatformProfile[]>([])
   const [marketplaceAccounts, setMarketplaceAccounts] = useState<MarketplaceAccountProfile[]>([])
   const [builtInCollectorActive, setBuiltInCollectorActive] = useState(false)

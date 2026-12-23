@@ -1336,12 +1336,44 @@ export class CollectionRepository {
     })
   }
 
-  /** 服务端先写：打回优选（置 ARCHIVED）。 */
+  /** 服务端先写：打回优选（置 ARCHIVED）。对齐本地语义：回联选品 revert 为 PENDING／无回联按仓库行合成 PENDING 选品，
+   *  杜绝打回后商品在优选与正式入库双视图消失。 */
   async returnWarehouseToPreferred(id: string): Promise<SupplyWarehouseProduct> {
     return this.inTx(async repo => {
       const row = await repo.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: repo.orgId } })
       if (!row) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '正式入库商品不存在')
-      const updated = await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { status: 'ARCHIVED', updatedAt: new Date().toISOString() } })
+      if (row.status !== 'ACTIVE') throw httpError(400, 'NOT_ACTIVE', '仅正式入库商品可打回优选')
+      const now = new Date().toISOString()
+      const reason = '自正式入库打回优选，待重新审核'
+      const seed = {
+        sourceArea: 'SUPPLY', platformCode: row.warehouseCode, sourceUrl: row.sourceUrl, productId: row.productId,
+        title: row.title, imageUrl: row.imageUrl, priceText: row.priceText,
+        category: row.category, subcategory: row.subcategory, tertiaryCategory: row.tertiaryCategory
+      }
+      const linked = row.selectionId ? await repo.db.selectionRecord.findFirst({ where: { id: row.selectionId, orgId: repo.orgId } }) : null
+      if (linked) {
+        const stored = parsePayload<Record<string, unknown>>(linked.payload)
+        const filled = Object.fromEntries(Object.entries(stored).filter(([, value]) => value !== undefined && value !== null && value !== ''))
+        const payload = { ...seed, ...filled, id: linked.id, taskId: String(stored.taskId || linked.taskId || ''), decision: 'PENDING', score: Number(stored.score || 70), reason, updatedAt: now }
+        await repo.db.selectionRecord.update({
+          where: { id: linked.id },
+          data: { decision: 'PENDING', reason, payload: payload as unknown as Prisma.JsonObject, ozonUrl: linked.ozonUrl || row.sourceUrl, updatedAt: now }
+        })
+      } else {
+        const candidate = await repo.db.supplyCandidate.findFirst({ where: { orgId: repo.orgId, url: row.sourceUrl }, select: { taskId: true } })
+        let taskId = candidate?.taskId || ''
+        if (!taskId) {
+          taskId = randomUUID()
+          await repo.db.selectionTask.create({ data: { id: taskId, orgId: repo.orgId, payload: { platformCode: seed.platformCode, name: `${seed.platformCode} 打回优选` }, stage: 'RETURN_PREFERRED', createdAt: now } })
+        }
+        const newSelectionId = randomUUID()
+        const payload = { ...seed, id: newSelectionId, taskId, decision: 'PENDING', score: 70, recommendation: '自正式入库打回，待重新审核', reason, riskFlags: [], updatedAt: now }
+        await repo.db.selectionRecord.create({
+          data: { id: newSelectionId, orgId: repo.orgId, taskId, ozonUrl: row.sourceUrl, comparisonId: null, decision: 'PENDING', reason, payload: payload as unknown as Prisma.JsonObject, updatedAt: now }
+        })
+        await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { selectionId: newSelectionId } })
+      }
+      const updated = await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { status: 'ARCHIVED', updatedAt: now } })
       return repo.mapWarehouseRow(updated)
     })
   }
