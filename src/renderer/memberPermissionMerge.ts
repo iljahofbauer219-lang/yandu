@@ -11,15 +11,20 @@
  * src/shared/__tests__/memberPermissionMerge.test.ts 守卫语义
  * （server rootDir 禁跨包 import，故测试落 shared 侧，沿用 dashboardTeamActions 先例）。
  */
+import { isOperationCode } from '../shared/operationPermissions'
 
 /**
- * 合并提交集：保留 currentAll 中所有非 menu.* 的权限码（UI 未展示、本次不编辑），
- * 并并入编辑后的 menu 权限 editedMenu；结果去重。
+ * 合并提交集：
+ * - 两参（旧调用/回填脚本）：保留 currentAll 中所有非 menu.* 的权限码（UI 未展示、本次不编辑），
+ *   并并入编辑后的 menu 权限 editedMenu；结果去重。
+ * - 三参（成员面板操作码可编辑后）：操作码以 editedOps 为准（未勾即移除），
+ *   仅保留「非 menu 且非操作码」的隐藏码，再并入 editedMenu 与 editedOps。
  *
  * @param currentAll 该成员当前全量权限（其所有已绑定角色权限点的并集）
  * @param editedMenu UI 编辑后的 menu.* 权限
+ * @param editedOps UI 编辑后的操作码（省略=不编辑操作码，原样保留）
  */
-export function mergePermissionsForSubmit(currentAll: readonly string[], editedMenu: readonly string[]): string[] {
-  const hiddenNonMenu = currentAll.filter(code => !code.startsWith('menu.'))
-  return [...new Set([...hiddenNonMenu, ...editedMenu])]
+export function mergePermissionsForSubmit(currentAll: readonly string[], editedMenu: readonly string[], editedOps?: readonly string[]): string[] {
+  const hiddenNonMenu = currentAll.filter(code => !code.startsWith('menu.') && (editedOps === undefined || !isOperationCode(code)))
+  return [...new Set([...hiddenNonMenu, ...editedMenu, ...(editedOps ?? [])])]
 }

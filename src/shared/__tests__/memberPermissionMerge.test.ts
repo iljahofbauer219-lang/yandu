@@ -49,4 +49,23 @@ describe('mergePermissionsForSubmit', () => {
   it('空输入不抛错', () => {
     expect(mergePermissionsForSubmit([], [])).toEqual([])
   })
+
+  it('三参（操作码可编辑）：未勾的操作码移除、勾选的保留/新增', () => {
+    const currentAll = ['menu.hq', 'erp.source.view', 'erp.warehouse.edit', 'ai.use']
+    const submitted = mergePermissionsForSubmit(currentAll, ['menu.hq'], ['erp.warehouse.edit'])
+    expect(submitted).toContain('erp.warehouse.edit')
+    expect(submitted).not.toContain('erp.source.view')
+    expect(submitted).not.toContain('ai.use')
+    expect(submitted).toContain('menu.hq')
+  })
+
+  it('三参：非 menu 且非操作码的隐藏码仍原样保留', () => {
+    const submitted = mergePermissionsForSubmit(['menu.hq', 'some.hidden.code'], ['menu.hq'], [])
+    expect(submitted).toContain('some.hidden.code')
+  })
+
+  it('两参（旧调用/回填）：操作码仍原样保留（向后兼容）', () => {
+    const submitted = mergePermissionsForSubmit(['menu.hq', 'erp.warehouse.edit'], ['menu.hq'])
+    expect(submitted).toContain('erp.warehouse.edit')
+  })
 })

@@ -561,6 +561,22 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
     return result
   })
 
+  // 核心商品词服务端共享：读（登录即可）／写（erp.warehouse.edit），全组织一致不按机器隔离
+  app.get('/warehouse/products/:id/core-terms', async request => {
+    const { id } = request.params as { id: string }
+    const terms = await repoOf(request.currentUser.orgId).getWarehouseCoreTerms(id)
+    if (!terms) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '货盘商品不存在')
+    return terms
+  })
+
+  app.put('/warehouse/products/:id/core-terms', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const body = z.object({ coreTermZh: z.string().default(''), coreTermEn: z.string().default('') }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).setWarehouseCoreTerms(id, body.coreTermZh, body.coreTermEn)
+    await audit(request, 'collection.warehouse.core-terms', 'WAREHOUSE', id, { coreTermZh: body.coreTermZh, coreTermEn: body.coreTermEn })
+    return result
+  })
+
   // ---------------- 平台选品 / 媒体 / 发布草稿 ----------------
 
   app.get('/marketplace/selections', async request => {

@@ -14,6 +14,7 @@ import { Button, EmptyState, LoadingState, Notice, StatusBadge } from './ui/prim
 import { ALL_LEVEL1_MENU_CODES, MENU_PERM_GROUPS, MENU_PERMISSION_TREE, checkedLevel1Codes, expandMenuSelection, level1Permissions } from '../shared/menuPermissionTree'
 import type { MenuPermNode } from '../shared/menuPermissionTree'
 import { mergePermissionsForSubmit } from './memberPermissionMerge'
+import { OPERATION_CODES, OPERATION_LABELS, isOperationCode } from '../shared/operationPermissions'
 
 type AdminTab = 'members' | 'review' | 'crawler' | 'org'
 
@@ -127,6 +128,7 @@ function MemberRow(props: {
   const [changingPwd, setChangingPwd] = useState(false)
   const [name, setName] = useState(member.name)
   const [editPerms, setEditPerms] = useState<string[]>([])
+  const [editOps, setEditOps] = useState<string[]>([])
   const [newPassword, setNewPassword] = useState('')
   const [oldPassword, setOldPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -141,11 +143,14 @@ function MemberRow(props: {
 
   // UI 仅展示 menu.* 权限点；主帐号全栏可达，展示按一级全列（角色码历史缺项不造成失真）
   const modulePerms = member.isOwner ? ALL_LEVEL1_MENU_CODES : allPerms.filter(p => p.startsWith('menu.'))
+  // 操作码（erp.* 等）现在面板可见可编辑，避免「UI 同权≠有效同权」漂移
+  const currentOps = allPerms.filter(isOperationCode)
 
   const startEdit = () => {
     setEditing(true)
     setName(member.name)
     setEditPerms(checkedLevel1Codes(modulePerms))
+    setEditOps(currentOps)
     setNewPassword('')
     setMessage('')
   }
@@ -157,14 +162,16 @@ function MemberRow(props: {
       // 一级勾选展开为「一级 + 其全部二级」后再与成员现有 menu 码比对：
       // 只持部分二级的老成员回显为已勾选，保存即补齐该栏目全部二级（有意粗粒度化）
       const submitted = expandMenuSelection(editPerms)
-      const permsChanged = [...submitted].sort().join() !== [...modulePerms].sort().join()
+      const submittedAll = [...new Set([...submitted, ...editOps])]
+      const currentVisible = [...new Set([...modulePerms, ...currentOps])]
+      const permsChanged = [...submittedAll].sort().join() !== [...currentVisible].sort().join()
       if (name.trim() && name.trim() !== member.name) {
         await updateMember(member.id, { name: name.trim() })
       }
       if (permsChanged) {
-        // PUT /permissions 是全量替换契约：必须把 UI 未展示的非 menu 权限（erp.* 等）
-        // 与编辑后的 menu 权限一并提交，否则保存菜单权限会静默清掉它们（plan #1）
-        await updateMemberPermissions(member.id, mergePermissionsForSubmit(allPerms, submitted))
+        // PUT /permissions 是全量替换契约：menu 以编辑结果为准、操作码以 editOps 为准，
+        // 其余隐藏非 menu 非操作码原样保留（mergePermissionsForSubmit 三参）
+        await updateMemberPermissions(member.id, mergePermissionsForSubmit(allPerms, submitted, editOps))
       }
       setEditing(false)
       setMessage('已保存')
@@ -239,7 +246,7 @@ function MemberRow(props: {
       </td>
     <td className="mono">{member.email}</td>
     <td>{member.roles.map(r => r.name).join('、') || '—'}</td>
-    <td><PermSummaryChips selected={modulePerms} /></td>
+    <td><PermSummaryChips selected={modulePerms} />{currentOps.length > 0 && <div style={{ fontSize: 11, color: '#8a948f', marginTop: 4 }}>{currentOps.map(c => OPERATION_LABELS[c]).join('、')}</div>}</td>
     <td><StatusBadge tone={member.status === 'ACTIVE' ? 'success' : 'warning'}>{member.status === 'ACTIVE' ? '✓ 正常' : '! 已禁用'}</StatusBadge></td>
     <td className="muted">{member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '从未登录'}</td>
     <td className="sysadmin-actions">
@@ -300,6 +307,17 @@ function MemberRow(props: {
         <fieldset className="edit-panel-perms"><legend>使用权限</legend>
           <div className="edit-panel-perms-scroll">
             <MenuPermTree selected={editPerms} onChange={setEditPerms} />
+          </div>
+        </fieldset>
+        <fieldset className="edit-panel-perms"><legend>ERP / 操作权限</legend>
+          <div className="edit-panel-perms-scroll">
+            <div className="menu-perm-level1-list">
+              {OPERATION_CODES.map(code => <label className="role-check menu-perm-level1" key={code}>
+                <input type="checkbox" checked={editOps.includes(code)}
+                  onChange={e => setEditOps(e.target.checked ? [...new Set([...editOps, code])] : editOps.filter(c => c !== code))} />
+                <b>{OPERATION_LABELS[code]}</b>
+              </label>)}
+            </div>
           </div>
         </fieldset>
         <div className="edit-panel-footer">

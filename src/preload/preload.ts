@@ -413,10 +413,10 @@ contextBridge.exposeInMainWorld('desktop', {
   pallet: {
     list: (): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('pallet:list'),
     remove: (ids: string[], accessToken: string): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('pallet:remove', ids, accessToken),
-    coreTerms: (warehouseProductId: string): Promise<{ item: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }; reason: string }> => ipcRenderer.invoke('pallet:core-terms', warehouseProductId),
-    saveCoreTerms: (payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }): Promise<{ warehouseProductId: string; coreTermZh: string; coreTermEn: string }> => ipcRenderer.invoke('pallet:core-terms:save', payload),
+    coreTerms: (orgId: string, warehouseProductId: string, accessToken: string): Promise<{ item: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }; reason: string }> => ipcRenderer.invoke('pallet:core-terms', orgId, warehouseProductId, accessToken),
+    saveCoreTerms: (orgId: string, payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }, accessToken: string): Promise<{ warehouseProductId: string; coreTermZh: string; coreTermEn: string }> => ipcRenderer.invoke('pallet:core-terms:save', orgId, payload, accessToken),
     translateCoreTerm: (zh: string): Promise<{ en: string; reason: string }> => ipcRenderer.invoke('pallet:core-terms:translate', zh),
-    autoClassify: (payload: { warehouseProductId: string; sourceCategory?: string; tree: { categories: { name: string; children: string[] }[]; tertiary: Record<string, { name: string }[]> } }): Promise<{ suggestion: InboundCategorySuggestion | null; reason: string; coreTermZh: string; coreTermEn: string }> => ipcRenderer.invoke('pallet:auto-classify', payload)
+    autoClassify: (orgId: string, payload: { warehouseProductId: string; sourceCategory?: string; tree: { categories: { name: string; children: string[] }[]; tertiary: Record<string, { name: string }[]> } }, accessToken: string): Promise<{ suggestion: InboundCategorySuggestion | null; reason: string; coreTermZh: string; coreTermEn: string }> => ipcRenderer.invoke('pallet:auto-classify', orgId, payload, accessToken)
   },
   myPallet: {
     list: (): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:list'),

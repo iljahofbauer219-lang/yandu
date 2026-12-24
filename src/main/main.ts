@@ -3551,23 +3551,42 @@ ipcMain.handle('warehouse:open-download', async (_event, warehouseProductId: str
   return true
 })
 ipcMain.handle('pallet:list', () => database?.listPalletItems() ?? [])
-ipcMain.handle('pallet:core-terms', async (_event, warehouseProductId: string) => {
+// 核心商品词/自动分类的货盘上下文与词服务端优先解析：共享行（仅存服务端）不再因本地库查无而报「货盘商品不存在」，
+// 核心词全组织共享（服务端 payload），本地仅作回退与缓存。
+async function resolvePalletCoreContext(orgId: string, accessToken: string, warehouseProductId: string): Promise<{ title: string; coreTermZh: string; coreTermEn: string; reason: string }> {
   if (!database) throw new Error('数据库尚未初始化')
-  const context = database.getCoreTermsContext(warehouseProductId)
-  if (!context) throw new Error('货盘商品不存在')
-  const shaped = { warehouseProductId, coreTermZh: context.coreTermZh, coreTermEn: context.coreTermEn }
-  if (context.coreTermZh || context.coreTermEn) return { item: shaped, reason: '' }
-  const local = database.getEbayLocalProducts().find(row => row.listingId === `PALLET-${warehouseProductId}` && (row.coreTermZh || row.coreTermEn))
-  if (local) {
-    database.setCoreTerms(warehouseProductId, local.coreTermZh, local.coreTermEn)
-    return { item: { warehouseProductId, coreTermZh: local.coreTermZh, coreTermEn: local.coreTermEn }, reason: '' }
+  const local = database.getCoreTermsContext(warehouseProductId)
+  const serverProduct = await workflowOf().getWarehouseProduct(orgId, accessToken, warehouseProductId).catch(() => null)
+  if (!local && !serverProduct) throw new Error('货盘商品不存在')
+  const title = local?.title || serverProduct?.title || ''
+  const serverTerms = await workflowOf().getWarehouseCoreTerms(orgId, accessToken, warehouseProductId).catch(() => null)
+  let coreTermZh = serverTerms?.coreTermZh || local?.coreTermZh || ''
+  let coreTermEn = serverTerms?.coreTermEn || local?.coreTermEn || ''
+  let reason = ''
+  const persist = async (zh: string, en: string) => {
+    database?.setCoreTerms(warehouseProductId, zh, en)
+    await workflowOf().setWarehouseCoreTerms(orgId, accessToken, warehouseProductId, zh, en).catch(() => undefined)
   }
-  const fetched = await fetchLocalCoreTerms(context.title)
-  if (!fetched.terms) return { item: shaped, reason: fetched.reason || '千问未返回核心商品词' }
-  database.setCoreTerms(warehouseProductId, fetched.terms.zh, fetched.terms.en)
-  return { item: { warehouseProductId, coreTermZh: fetched.terms.zh, coreTermEn: fetched.terms.en }, reason: '' }
+  if (!coreTermZh) {
+    const ebayLocal = database.getEbayLocalProducts().find(row => row.listingId === `PALLET-${warehouseProductId}` && (row.coreTermZh || row.coreTermEn))
+    if (ebayLocal) {
+      coreTermZh = ebayLocal.coreTermZh; coreTermEn = ebayLocal.coreTermEn
+      await persist(coreTermZh, coreTermEn)
+    } else {
+      const fetched = await fetchLocalCoreTerms(title)
+      if (fetched.terms) {
+        coreTermZh = fetched.terms.zh; coreTermEn = fetched.terms.en
+        await persist(coreTermZh, coreTermEn)
+      } else reason = fetched.reason || '千问未返回核心商品词'
+    }
+  }
+  return { title, coreTermZh, coreTermEn, reason }
+}
+ipcMain.handle('pallet:core-terms', async (_event, orgId: string, warehouseProductId: string, accessToken: string) => {
+  const ctx = await resolvePalletCoreContext(orgId, accessToken, warehouseProductId)
+  return { item: { warehouseProductId, coreTermZh: ctx.coreTermZh, coreTermEn: ctx.coreTermEn }, reason: ctx.reason }
 })
-ipcMain.handle('pallet:core-terms:save', (_event, payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }) => {
+ipcMain.handle('pallet:core-terms:save', async (_event, orgId: string, payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   const warehouseProductId = String(payload?.warehouseProductId || '')
   const coreTermZh = String(payload?.coreTermZh || '').trim()
@@ -3575,38 +3594,19 @@ ipcMain.handle('pallet:core-terms:save', (_event, payload: { warehouseProductId:
   if (!warehouseProductId) throw new Error('该商品缺少货盘编号，无法保存中文产品')
   // 中文产品允许清空（清空即不展示核心商品词），此处不做非空校验，避免保存被拦
   database.setCoreTerms(warehouseProductId, coreTermZh, coreTermEn)
+  await workflowOf().setWarehouseCoreTerms(orgId, accessToken, warehouseProductId, coreTermZh, coreTermEn).catch(() => undefined)
   return { warehouseProductId, coreTermZh, coreTermEn }
 })
 ipcMain.handle('pallet:core-terms:translate', async (_event, zh: string) => translateCoreTermViaLlm(String(zh || '')))
-ipcMain.handle('pallet:auto-classify', async (_event, payload: { warehouseProductId: string; sourceCategory?: string; tree?: { categories?: { name: string; children?: string[] }[]; tertiary?: Record<string, { name: string }[]> } }) => {
-  if (!database) throw new Error('数据库尚未初始化')
+ipcMain.handle('pallet:auto-classify', async (_event, orgId: string, payload: { warehouseProductId: string; sourceCategory?: string; tree?: { categories?: { name: string; children?: string[] }[]; tertiary?: Record<string, { name: string }[]> } }, accessToken: string) => {
   const warehouseProductId = String(payload?.warehouseProductId || '')
-  const context = database.getCoreTermsContext(warehouseProductId)
-  if (!context) throw new Error('货盘商品不存在')
+  const ctx = await resolvePalletCoreContext(orgId, accessToken, warehouseProductId)
   const branches = buildCategoryPromptTree({
     categories: (payload?.tree?.categories || []).map(group => ({ name: String(group?.name || ''), children: (group?.children || []).map(child => String(child || '')) })),
     tertiary: payload?.tree?.tertiary || {}
   })
-  let coreTermZh = context.coreTermZh
-  let coreTermEn = context.coreTermEn
-  let termReason = ''
-  if (!coreTermZh) {
-    const local = database.getEbayLocalProducts().find(row => row.listingId === `PALLET-${warehouseProductId}` && (row.coreTermZh || row.coreTermEn))
-    if (local) {
-      coreTermZh = local.coreTermZh
-      coreTermEn = local.coreTermEn
-      database.setCoreTerms(warehouseProductId, coreTermZh, coreTermEn)
-    } else {
-      const fetched = await fetchLocalCoreTerms(context.title)
-      if (fetched.terms) {
-        coreTermZh = fetched.terms.zh
-        coreTermEn = fetched.terms.en
-        database.setCoreTerms(warehouseProductId, coreTermZh, coreTermEn)
-      } else termReason = fetched.reason
-    }
-  }
-  const { suggestion, reason } = await suggestInboundCategoryViaLlm({ coreTerm: coreTermZh || coreTermEn, title: context.title, sourceCategory: String(payload?.sourceCategory || ''), branches })
-  return { suggestion, reason: suggestion ? '' : (reason || termReason || '千问未返回类目建议'), coreTermZh, coreTermEn }
+  const { suggestion, reason } = await suggestInboundCategoryViaLlm({ coreTerm: ctx.coreTermZh || ctx.coreTermEn, title: ctx.title, sourceCategory: String(payload?.sourceCategory || ''), branches })
+  return { suggestion, reason: suggestion ? '' : (reason || ctx.reason || '千问未返回类目建议'), coreTermZh: ctx.coreTermZh, coreTermEn: ctx.coreTermEn }
 })
 ipcMain.handle('pallet:remove', async (_event, ids: string[], accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')

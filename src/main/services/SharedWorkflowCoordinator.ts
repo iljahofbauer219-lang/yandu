@@ -175,4 +175,13 @@ export class SharedWorkflowCoordinator {
     await this.refresh(orgId, accessToken, 'warehouse', 'selections')
     return result
   }
+
+  /** 核心商品词服务端共享读写（全组织一致，不按机器隔离）。 */
+  async getWarehouseCoreTerms(orgId: string, accessToken: string, id: string): Promise<{ coreTermZh: string; coreTermEn: string }> {
+    return await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}/core-terms`, accessToken) as { coreTermZh: string; coreTermEn: string }
+  }
+
+  async setWarehouseCoreTerms(orgId: string, accessToken: string, id: string, coreTermZh: string, coreTermEn: string): Promise<{ coreTermZh: string; coreTermEn: string }> {
+    return await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}/core-terms`, accessToken, 'PUT', { coreTermZh, coreTermEn }) as { coreTermZh: string; coreTermEn: string }
+  }
 }

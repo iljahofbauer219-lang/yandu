@@ -1336,6 +1336,24 @@ export class CollectionRepository {
     })
   }
 
+  /** 核心商品词（中文/英文产品）服务端共享读写：存仓库行 payload，全组织一致，不按机器隔离。 */
+  async getWarehouseCoreTerms(id: string): Promise<{ coreTermZh: string; coreTermEn: string } | null> {
+    const row = await this.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: this.orgId }, select: { payload: true } })
+    if (!row) return null
+    const payload = parsePayload<{ coreTermZh?: string; coreTermEn?: string }>(row.payload)
+    return { coreTermZh: payload.coreTermZh || '', coreTermEn: payload.coreTermEn || '' }
+  }
+
+  async setWarehouseCoreTerms(id: string, coreTermZh: string, coreTermEn: string): Promise<{ coreTermZh: string; coreTermEn: string }> {
+    return this.inTx(async repo => {
+      const row = await repo.db.supplyWarehouseProduct.findFirst({ where: { id, orgId: repo.orgId } })
+      if (!row) throw httpError(404, 'WAREHOUSE_NOT_FOUND', '货盘商品不存在')
+      const payload = { ...parsePayload<Record<string, unknown>>(row.payload), coreTermZh, coreTermEn }
+      await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { payload: payload as unknown as Prisma.JsonObject, updatedAt: new Date().toISOString() } })
+      return { coreTermZh, coreTermEn }
+    })
+  }
+
   /** 服务端先写：打回优选（置 ARCHIVED）。对齐本地语义：回联选品 revert 为 PENDING／无回联按仓库行合成 PENDING 选品，
    *  杜绝打回后商品在优选与正式入库双视图消失。 */
   async returnWarehouseToPreferred(id: string): Promise<SupplyWarehouseProduct> {

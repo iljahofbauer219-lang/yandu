@@ -198,7 +198,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     if (!unique.length) return
     unique.forEach(wp => coreTermsAttempted.current.add(wp))
     let reason = ''
-    void Promise.all(unique.map(wp => window.desktop.pallet.coreTerms(wp)
+    void Promise.all(unique.map(wp => runWithSessionRetry(token => window.desktop.pallet.coreTerms(orgId, wp, token))
       .then(result => { if (result.reason && !reason) reason = result.reason; return result.item })
       .catch(() => null)))
       .then(updated => {
@@ -354,7 +354,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     const changed = !!editTerms && (zh !== core.zh || en !== core.en)
     const saveTerms = () => {
       if (!wp || !changed) return Promise.resolve()
-      return window.desktop.pallet.saveCoreTerms({ warehouseProductId: wp, coreTermZh: zh, coreTermEn: en }).then(() => {
+      return runWithSessionRetry(token => window.desktop.pallet.saveCoreTerms(orgId, { warehouseProductId: wp, coreTermZh: zh, coreTermEn: en }, token)).then(() => {
         setCoreTermsByWp(prev => ({ ...prev, [wp]: { zh, en } }))
         const merge = <T extends { warehouseProductId: string }>(list: T[]) => list.map(entry => (entry.warehouseProductId === wp ? { ...entry, coreTermZh: zh, coreTermEn: en } : entry))
         setMasterItems(merge); setItems(merge); setDelistedItems(merge)
@@ -536,11 +536,11 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     setAutoClassifyBusy(item.id)
     setInboundNotice('')
     setInboundOk('')
-    void window.desktop.pallet.autoClassify({
+    void runWithSessionRetry(token => window.desktop.pallet.autoClassify(orgId, {
       warehouseProductId,
       sourceCategory: [snapshot.sourceCategory, snapshot.sourceSubcategory, snapshot.sourceTertiaryCategory].filter(Boolean).join(' / '),
       tree: catalogTree
-    }).then(result => {
+    }, token)).then(result => {
       setAutoClassifyBusy('')
       if (result.coreTermZh || result.coreTermEn) {
         const zh = result.coreTermZh || ''

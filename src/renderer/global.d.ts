@@ -354,10 +354,10 @@ declare global {
       pallet: {
         list(): Promise<PalletWarehouseItem[]>
         remove(ids: string[], accessToken: string): Promise<PalletWarehouseItem[]>
-        coreTerms(warehouseProductId: string): Promise<{ item: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }; reason: string }>
-        saveCoreTerms(payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }): Promise<{ warehouseProductId: string; coreTermZh: string; coreTermEn: string }>
+        coreTerms(orgId: string, warehouseProductId: string, accessToken: string): Promise<{ item: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }; reason: string }>
+        saveCoreTerms(orgId: string, payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }, accessToken: string): Promise<{ warehouseProductId: string; coreTermZh: string; coreTermEn: string }>
         translateCoreTerm(zh: string): Promise<{ en: string; reason: string }>
-        autoClassify(payload: { warehouseProductId: string; sourceCategory?: string; tree: { categories: { name: string; children: string[] }[]; tertiary: Record<string, { name: string }[]> } }): Promise<{ suggestion: InboundCategorySuggestion | null; reason: string; coreTermZh: string; coreTermEn: string }>
+        autoClassify(orgId: string, payload: { warehouseProductId: string; sourceCategory?: string; tree: { categories: { name: string; children: string[] }[]; tertiary: Record<string, { name: string }[]> } }, accessToken: string): Promise<{ suggestion: InboundCategorySuggestion | null; reason: string; coreTermZh: string; coreTermEn: string }>
       }
       myPallet: {
         list(): Promise<PalletWarehouseItem[]>
