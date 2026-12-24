@@ -357,6 +357,14 @@ export function SessionGate() {
     }
   }, [state.kind])
 
+  // 组织级 AI 设置继承：登录/组织变化时拉取组织设置同步主进程 env，成员无需本机配置密钥
+  useEffect(() => {
+    if (state.kind !== 'authed') return
+    const accessToken = getTokens()?.accessToken
+    if (!accessToken) return
+    void window.desktop.org.refreshAiSettings(accessToken).catch(() => undefined)
+  }, [state])
+
   const sessionValue = useMemo<SessionValue | null>(() => {
     if (state.kind !== 'authed') return null
     return {

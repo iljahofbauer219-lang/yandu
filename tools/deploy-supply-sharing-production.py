@@ -25,8 +25,8 @@ SSH = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'Stri
 BASE = '/opt/yandu/app/docker-compose.yaml'
 DOMAIN = ROOT / 'packages' / 'candidate-domain'
 SHARING_MIGRATION = '20261220150000_add_shared_candidate_import_operations'
-EXPECTED_PRE_MIGRATIONS = 15
-EXPECTED_POST_MIGRATIONS = 16
+EXPECTED_PRE_MIGRATIONS = 16
+EXPECTED_POST_MIGRATIONS = 17
 
 
 def remote(command, data=None, timeout=180):

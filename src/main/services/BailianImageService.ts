@@ -69,7 +69,16 @@ async function pollTask(host: string, taskId: string, apiKey: string): Promise<s
 }
 
 export class BailianImageService {
-  constructor(private readonly apiKey: string, private readonly baseUrl: string) {}
+  constructor(private readonly fallbackApiKey: string, private readonly fallbackBaseUrl: string) {}
+
+  // 懒读 env：组织级设置/本地 API Key 页保存后同步 process.env，立即继承生效，无需重启
+  private get apiKey(): string {
+    return String(process.env.BAILIAN_API_KEY || '').trim() || this.fallbackApiKey
+  }
+
+  private get baseUrl(): string {
+    return String(process.env.BAILIAN_BASE_URL || '').trim() || this.fallbackBaseUrl
+  }
 
   async connection(): Promise<ImageModelConnection> {
     if (!this.apiKey) return { connected:false, models:[], message:'未配置百炼 API Key' }

@@ -359,6 +359,10 @@ declare global {
         translateCoreTerm(zh: string): Promise<{ en: string; reason: string }>
         autoClassify(orgId: string, payload: { warehouseProductId: string; sourceCategory?: string; tree: { categories: { name: string; children: string[] }[]; tertiary: Record<string, { name: string }[]> } }, accessToken: string): Promise<{ suggestion: InboundCategorySuggestion | null; reason: string; coreTermZh: string; coreTermEn: string }>
       }
+      org: {
+        refreshAiSettings(accessToken: string): Promise<{ ok: boolean }>
+        migrateLocalAiSettings(accessToken: string, dryRun: boolean): Promise<{ keys: string[]; masked?: Record<string, string>; ok?: boolean }>
+      }
       myPallet: {
         list(): Promise<PalletWarehouseItem[]>
         ids(): Promise<string[]>

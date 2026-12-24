@@ -418,6 +418,10 @@ contextBridge.exposeInMainWorld('desktop', {
     translateCoreTerm: (zh: string): Promise<{ en: string; reason: string }> => ipcRenderer.invoke('pallet:core-terms:translate', zh),
     autoClassify: (orgId: string, payload: { warehouseProductId: string; sourceCategory?: string; tree: { categories: { name: string; children: string[] }[]; tertiary: Record<string, { name: string }[]> } }, accessToken: string): Promise<{ suggestion: InboundCategorySuggestion | null; reason: string; coreTermZh: string; coreTermEn: string }> => ipcRenderer.invoke('pallet:auto-classify', orgId, payload, accessToken)
   },
+  org: {
+    refreshAiSettings: (accessToken: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('org:refresh-ai-settings', accessToken),
+    migrateLocalAiSettings: (accessToken: string, dryRun: boolean): Promise<{ keys: string[]; masked?: Record<string, string>; ok?: boolean }> => ipcRenderer.invoke('org:migrate-local-ai-settings', accessToken, dryRun)
+  },
   myPallet: {
     list: (): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:list'),
     ids: (): Promise<string[]> => ipcRenderer.invoke('my-pallet:ids'),

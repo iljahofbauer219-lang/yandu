@@ -25,6 +25,7 @@ model Organization {
   auditLogs   AuditLog[]
   aiUsageLogs AiUsageLog[]
   aiQuotas    AiQuota[]
+  orgSettings OrgSetting[]
 
   // ---- 业务域（全部 org 隔离，级联删除） ----
   selectionTasks                 SelectionTask[]
@@ -1877,4 +1878,17 @@ model ErpDownloadJob {
   // 列表按 orgId(+productId) 等值 + createdAt desc 排序（download-worker.listDownloadJobs）
   @@index([orgId, productId, createdAt(sort: Desc)])
   @@map("erp_download_jobs")
+}
+
+// 组织级设置（AI/模型类密钥等）：value 为 AES-256-GCM 密文（密钥派生自 JWT_SECRET），
+// owner 写、组织成员读继承；不按机器隔离（2026-12-24 组织级 AI 设置共享）。
+model OrgSetting {
+  orgId     String       @map("org_id")
+  key       String
+  value     String       @default("")
+  updatedAt String       @map("updated_at")
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([orgId, key])
+  @@map("org_settings")
 }

@@ -81,6 +81,16 @@ export function hasPermission(profile: UserProfile | null | undefined, code: str
   return profile.permissions.includes(code)
 }
 
+// ---------------------------------------------------------------- 组织级 AI 设置（owner 写、成员读继承）
+
+export async function fetchOrgAiSettings(): Promise<Record<string, string>> {
+  return apiFetch<Record<string, string>>('/api/org/settings/ai', { method: 'GET' })
+}
+
+export async function updateOrgAiSettings(settings: Record<string, string>): Promise<{ ok: boolean; keys: string[] }> {
+  return apiFetch<{ ok: boolean; keys: string[] }>('/api/org/settings/ai', { method: 'PUT', body: settings })
+}
+
 // ---------------------------------------------------------------- 成员管理 API
 
 export interface MemberView {

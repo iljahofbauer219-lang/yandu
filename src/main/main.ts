@@ -24,6 +24,7 @@ import { SupplyProductDownloadService } from './services/SupplyProductDownloadSe
 import { AiAssetAuthError, recoverGeneratedMediaUrls, rehostVideoFileToServer } from './services/AiAssetRehostService'
 import { generatePersistedImage, savePersistedOptimizationDraft } from './services/AiImagePersistence'
 import { requireInboundEditPermission } from './services/InboundPermissionGuard'
+import { mergeOrgAiSettingsIntoEnv, ORG_AI_SETTING_KEYS } from '../shared/aiSettingsEnv'
 import { SharedCandidateCoordinator } from './services/SharedCandidateCoordinator'
 import { SharedWorkflowCoordinator } from './services/SharedWorkflowCoordinator'
 import { registerSharedCandidateIpc } from './ipc/sharedCandidateIpc'
@@ -3551,10 +3552,57 @@ ipcMain.handle('warehouse:open-download', async (_event, warehouseProductId: str
   return true
 })
 ipcMain.handle('pallet:list', () => database?.listPalletItems() ?? [])
+// 组织级 AI 设置继承：拉取组织设置写入 process.env（仅内存），使所有懒读 env 的服务/helper 继承 owner 配置；
+// 组织设置不可达时保留本机 .env 回退。60s 缓存按 token 指纹。
+const orgAiSettingsCache = new Map<string, { settings: Record<string, unknown>; fetchedAt: number }>()
+async function applyOrgAiSettings(accessToken: string): Promise<void> {
+  if (!accessToken) return
+  const fingerprint = accessToken.slice(-24)
+  const hit = orgAiSettingsCache.get(fingerprint)
+  if (hit && Date.now() - hit.fetchedAt < 60_000) return
+  try {
+    const response = await net.fetch(`${readServerUrl()}/api/org/settings/ai`, { headers: { Authorization: `Bearer ${accessToken}` } })
+    if (!response.ok) return
+    const settings = await response.json() as Record<string, unknown>
+    orgAiSettingsCache.set(fingerprint, { settings, fetchedAt: Date.now() })
+    const merged = mergeOrgAiSettingsIntoEnv(process.env as Record<string, string>, settings)
+    for (const key of ORG_AI_SETTING_KEYS) if (merged[key] !== undefined) process.env[key] = merged[key]
+  } catch { /* 组织设置不可达保留本机 env */ }
+}
+ipcMain.handle('org:refresh-ai-settings', async (_event, accessToken: string) => {
+  await applyOrgAiSettings(accessToken)
+  return { ok: true }
+})
+// 本机已配 AI 密钥一次性迁移上服务端（owner 执行）：dryRun 仅返回 masked 清单供确认；commit 合并写组织密文
+ipcMain.handle('org:migrate-local-ai-settings', async (_event, accessToken: string, dryRun: boolean) => {
+  const local: Record<string, string> = {}
+  for (const key of ORG_AI_SETTING_KEYS) {
+    const value = String(process.env[key] || '').trim()
+    if (value) local[key] = value
+  }
+  const masked = Object.fromEntries(Object.entries(local).map(([key, value]) => [key, value.length > 8 ? `${value.slice(0, 4)}…${value.slice(-4)}` : '…']))
+  if (dryRun) return { keys: Object.keys(local), masked }
+  let existing: Record<string, string> = {}
+  try {
+    const res = await net.fetch(`${readServerUrl()}/api/org/settings/ai`, { headers: { Authorization: `Bearer ${accessToken}` } })
+    if (res.ok) existing = await res.json() as Record<string, string>
+  } catch { /* 读旧组织设置失败则仅写本机键 */ }
+  const merged = { ...existing, ...local }
+  const put = await net.fetch(`${readServerUrl()}/api/org/settings/ai`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(merged)
+  })
+  if (!put.ok) throw new Error(`组织设置写入失败：HTTP ${put.status}`)
+  orgAiSettingsCache.clear()
+  await applyOrgAiSettings(accessToken)
+  return { ok: true, keys: Object.keys(local) }
+})
 // 核心商品词/自动分类的货盘上下文与词服务端优先解析：共享行（仅存服务端）不再因本地库查无而报「货盘商品不存在」，
 // 核心词全组织共享（服务端 payload），本地仅作回退与缓存。
 async function resolvePalletCoreContext(orgId: string, accessToken: string, warehouseProductId: string): Promise<{ title: string; coreTermZh: string; coreTermEn: string; reason: string }> {
   if (!database) throw new Error('数据库尚未初始化')
+  await applyOrgAiSettings(accessToken)
   const local = database.getCoreTermsContext(warehouseProductId)
   const serverProduct = await workflowOf().getWarehouseProduct(orgId, accessToken, warehouseProductId).catch(() => null)
   if (!local && !serverProduct) throw new Error('货盘商品不存在')

@@ -10,6 +10,7 @@ import { aiRoutes } from './modules/ai/routes.js'
 import { auditRoutes } from './modules/audit/routes.js'
 import { authRoutes } from './modules/auth/routes.js'
 import { collectionRoutes } from './modules/collection/routes.js'
+import { orgSettingsRoutes } from './modules/org-settings/routes.js'
 import { complianceRoutes } from './modules/compliance/routes.js'
 import { erpRoutes } from './modules/erp/routes.js'
 import { ebayRoutes } from './modules/ebay/routes.js'
@@ -80,6 +81,7 @@ export async function buildApp() {
   await app.register(auditRoutes, { prefix: '/api/audit-logs' })
   await app.register(dashboardRoutes, { prefix: '/api/dashboard' })
   await app.register(collectionRoutes, { prefix: '/api/collection' })
+  await app.register(orgSettingsRoutes, { prefix: '/api/org' })
   await app.register(complianceRoutes, { prefix: '/api/compliance' })
   await app.register(erpRoutes, { prefix: '/api/erp' })
   await app.register(ebayRoutes, { prefix: '/api/ebay' })

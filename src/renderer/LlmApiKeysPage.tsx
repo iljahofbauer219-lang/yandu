@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { getTokens, SESSION_EXPIRED_EVENT } from './serverApi'
+import { fetchOrgAiSettings, getTokens, hasPermission, runWithSessionRetry, SESSION_EXPIRED_EVENT, updateOrgAiSettings } from './serverApi'
 import { refreshSession } from '../shared/serverHttp'
 import { unwrapIpcError } from './friendlyError'
 import { PagePortal } from './PageFrame'
+import { useSession } from './SessionGate'
 import type { LinduoLoginStatus, LinduoModelPricing } from '../shared/contracts'
 
 type LlmKeyStatus = { id: string; configured: boolean; maskedKey: string }
@@ -52,6 +53,19 @@ const LLM_PROVIDERS: LlmProviderMeta[] = [
     icon: <><path d="M12 2l2.39 6.96H22l-6.19 4.5 2.36 6.94L12 15.9l-6.17 4.5 2.36-6.94L2 8.96h7.61z"/></>
   }
 ]
+
+/** 组织级共享的提供商→env 键映射（owner 配置、成员继承）；其余提供商仍本机 .env */
+const ORG_KEY_BY_PROVIDER: Record<string, string> = {
+  bailian: 'BAILIAN_API_KEY',
+  deepseek: 'DEEPSEEK_API_KEY',
+  ark: 'ARK_API_KEY'
+}
+
+function maskKey(value: string): string {
+  const trimmed = (value || '').trim()
+  if (!trimmed) return ''
+  return trimmed.length > 8 ? `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}` : '…'
+}
 
 /**
  * 零度API 价格抓取登录面板：LlmApiKeysPage 零度API 卡片底部内嵌。
@@ -288,7 +302,10 @@ function LinduoLoginPanel({ configured }: { configured: boolean }) {
 }
 
 export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () => void; onOpenAmazonDataSource: () => void }) {
+  const { profile } = useSession()
+  const canEditOrg = hasPermission(profile, 'role.manage')
   const [statuses, setStatuses] = useState<LlmKeyStatus[] | null>(null)
+  const [orgSettings, setOrgSettings] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
@@ -306,6 +323,9 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
     window.desktop.llmKeys.list()
       .then(setStatuses)
       .catch(reason => setError(reason instanceof Error ? reason.message : '读取密钥配置失败'))
+    runWithSessionRetry(() => fetchOrgAiSettings())
+      .then(setOrgSettings)
+      .catch(() => setOrgSettings({}))
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -329,11 +349,19 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
     setSavingId(targetId)
     setSaveError('')
     try {
-      const result = await window.desktop.llmKeys.save(targetId, editValue.trim())
-      if (!result.ok) throw new Error(result.error || '保存失败')
-      setEditingId(null)
-      setRestartNeeded(true)
-      load()
+      const orgKey = ORG_KEY_BY_PROVIDER[targetId]
+      if (orgKey) {
+        // 组织级：owner 写服务端密文，成员继承；保存后立即同步主进程 env，无需重启
+        await runWithSessionRetry(token => updateOrgAiSettings({ [orgKey]: editValue.trim() }).then(() => window.desktop.org.refreshAiSettings(token)))
+        setEditingId(null)
+        load()
+      } else {
+        const result = await window.desktop.llmKeys.save(targetId, editValue.trim())
+        if (!result.ok) throw new Error(result.error || '保存失败')
+        setEditingId(null)
+        setRestartNeeded(true)
+        load()
+      }
     } catch (reason) {
       setSaveError(reason instanceof Error ? reason.message : '保存失败')
     } finally {
@@ -378,7 +406,11 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
       ? <div className="llm-keys-status">{error ? <>读取失败：{error}<button type="button" onClick={load}>重试</button></> : '正在读取密钥配置…'}</div>
       : <div className="ai-crossborder-entries llm-keys-entries">{LLM_PROVIDERS.map(provider => {
           const status = statuses.find(item => item.id === provider.id)
-          const configured = Boolean(status?.configured)
+          const orgKey = ORG_KEY_BY_PROVIDER[provider.id]
+          const orgValue = orgKey ? orgSettings[orgKey] : undefined
+          const configured = Boolean(orgValue) || Boolean(status?.configured)
+          const masked = orgValue ? maskKey(orgValue) : (status?.maskedKey || '')
+          const editable = orgKey ? canEditOrg : true
           const editing = editingId === provider.id
           const testResult = testResults[provider.id]
           return <div className="ai-crossborder-card" key={provider.id}>
@@ -390,7 +422,8 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
             {configured
               ? <em className="ready">已配置</em>
               : <em className="llm-pending">未配置</em>}
-            {configured && status?.maskedKey && <code className="llm-keys-mask">{status.maskedKey}</code>}
+            {configured && masked && <code className="llm-keys-mask">{masked}</code>}
+            {orgKey && <small className="llm-keys-edit-hint">{canEditOrg ? '组织级：保存后全成员继承' : '组织级密钥由主帐号配置，成员自动继承'}</small>}
             {editing
               ? <div className="llm-keys-edit">
                   <div className="llm-keys-edit-row">
@@ -419,7 +452,7 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
                   <span className="llm-keys-edit-hint">留空保存 = 清除该 Key</span>
                 </div>
               : <div className="llm-keys-actions">
-                  <button type="button" onClick={() => startEdit(provider.id)} disabled={Boolean(testingId)}>编辑</button>
+                  {editable && <button type="button" onClick={() => startEdit(provider.id)} disabled={Boolean(testingId)}>编辑</button>}
                   <button type="button" onClick={() => void runTest(provider.id)} disabled={Boolean(testingId)}>{testingId === provider.id ? '测试中…' : '测试'}</button>
                 </div>}
             {testingId === provider.id && <span className="llm-keys-test llm-keys-test-running">正在验证连接…</span>}
@@ -438,7 +471,7 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
           <em className="ready">进入</em>
         </div>
       </div>}
-    <p className="llm-keys-note">密钥仅存于本机 .env.local，本页不展示完整 Key；保存后需重启应用生效。服务端密钥依架构不在此展示。</p>
+    <p className="llm-keys-note">百炼/DeepSeek/方舟为组织级密钥：主帐号配置一次、全成员自动继承（服务端密文存储），保存后立即生效无需重启；其余提供商密钥仅存本机 .env.local。本页不展示完整 Key。</p>
   </section>
 }
 
