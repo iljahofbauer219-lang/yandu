@@ -1385,7 +1385,8 @@ export function App() {
   const pageAllowed = (p: AppPage) => {
     const code = PAGE_PERM[p]
     // 货盘仓库与 AI仓库 同级：显式持有父权限也可进入，不把其他仓库子权限抬升为本页权限；我的货盘与货盘仓库同口径。
-    return !code || hasPermission(profile, code) || ((p === 'ai-hub-warehouse' || p === 'ai-hub-my-pallet') && hasPermission(profile, 'menu.warehouse'))
+    // 系统管理是个人自助页（修改密码等）全员可达；管理员模块在页内按 menu.hq.admin 门禁。
+    return !code || p === 'system-admin' || hasPermission(profile, code) || ((p === 'ai-hub-warehouse' || p === 'ai-hub-my-pallet') && hasPermission(profile, 'menu.warehouse'))
   }
   // 权限变更后的页面可达性（成员端免重登即时生效用）：
   // 1) PAGE_PERM 映射的门槛失效即越权；
@@ -1393,6 +1394,7 @@ export function App() {
   //    货盘仓库/我的货盘共用卡码 menu.warehouse.hub，持父码者由 pageAllowed 放行，不做回退跳页。
   const pageReachable = (p: AppPage) => {
     if (!pageAllowed(p)) return false
+    if (p === 'system-admin') return true
     const nav = aiModuleNav.find(item => item.page === p)
     return !nav || !MENU_PERMISSION_TREE.some(node => node.code === nav.perm) || canMenu(nav.perm)
   }
@@ -2624,11 +2626,7 @@ export function App() {
             </div>
           </>}
         </div>
-        <button type="button" title="设置" onClick={() => {
-          // R-2:齿轮点 Linduo 选用 — admin(member.manage)→ 分配穿梭;普通用户 → 个人偏好
-          if (hasPermission(profile, 'member.manage')) setLinduoModal('assignment')
-          else setLinduoModal('preference')
-        }}>
+        <button type="button" title="设置" onClick={() => setPage('system-admin')}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>设置
         </button>
         <button type="button" title="退出登录" onClick={()=>void signOut()}>
@@ -2831,7 +2829,7 @@ export function App() {
       {alive('feishu')&&<PageFrame show={page==='feishu'}>{ pageAllowed('feishu') && <FeishuBotPage activeTask={activeTask} />}</PageFrame>}
       {alive('amazon-data-source')&&<PageFrame show={page==='amazon-data-source'}>{ <AmazonDataSourcePage onBack={()=>setPage('llm-keys')} />}</PageFrame>}
       {alive('llm-keys')&&<PageFrame show={page==='llm-keys'}>{<LlmApiKeysPage onBack={()=>setPage('ai-hq')} onOpenAmazonDataSource={()=>setPage('amazon-data-source')}/>}</PageFrame>}
-      {alive('linduo-mall')&&<PageFrame show={page==='linduo-mall'}>{<LinduoModelMallPage onBack={()=>setPage('ai-hq')} onOpenLlmKeys={()=>setPage('llm-keys')} />}</PageFrame>}
+      {alive('linduo-mall')&&<PageFrame show={page==='linduo-mall'}>{<LinduoModelMallPage onBack={()=>setPage('ai-hq')} onOpenLlmKeys={()=>setPage('llm-keys')} onOpenLinduo={mode => setLinduoModal(mode)} />}</PageFrame>}
       {alive('bailian-mall')&&<PageFrame show={page==='bailian-mall'}>{<BailianModelMallPage onBack={()=>setPage('ai-hq')} />}</PageFrame>}
       {eliminateCandidate&&<EliminateReasonDialog kind="candidate" title={eliminateCandidate.title} meta={`${eliminateCandidate.platformCode} · ID ${eliminateCandidate.productId||'待识别'} · ${eliminateCandidate.url}`} onCancel={()=>setEliminateCandidate(null)} onConfirm={reason=>void confirmEliminateCandidate(reason)} />}
       {factsGate&&<FactsGateDialog title={factsGate.product.title} meta={`${factsGate.product.platformCode} · ID ${factsGate.product.productId||'待识别'} · ${factsGate.product.url}`} missing={factsGate.missing} canEdit={erpCanEdit} onCancel={()=>setFactsGate(null)} onReread={()=>{const target=factsGate.product;setFactsGate(null);rereadCandidate(target)}} />}

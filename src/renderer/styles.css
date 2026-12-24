@@ -436,6 +436,12 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .sysadmin-tabs button { padding:6px 14px; border:none; border-radius:7px; background:transparent; color:#607069; font-size:12px; font-weight:600; cursor:pointer; }
 .sysadmin-tabs button.active { background:#fff; color:var(--yd-content-brand-ink); box-shadow:0 1px 4px rgba(0,0,0,.08); }
 .sysadmin-toolbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+.sysadmin-self-note { margin:0; color:#607069; font-size:12px; }
+.sysadmin-self-card { background:#fff; border:1px solid #e3e8e5; border-radius:12px; padding:18px 20px; max-width:640px; }
+.sysadmin-self-card h3 { margin:14px 0 6px; font-size:13px; color:#17201d; }
+.sysadmin-self-card h3:first-child { margin-top:0; }
+.sysadmin-self-card .sysadmin-primary { margin-top:14px; }
+.sysadmin-self-card .sysadmin-msg { margin-top:12px; }
 .sysadmin-primary { padding:7px 16px; border:none; border-radius:8px; background:var(--yd-content-brand-bright); color:#fff; font-size:12px; font-weight:700; cursor:pointer; }
 .sysadmin-primary:hover { background:#089e9a; }
 .sysadmin-primary:disabled { opacity:.5; cursor:default; }

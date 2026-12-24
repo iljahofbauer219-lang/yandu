@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getTokens } from './serverApi'
+import { getTokens, hasPermission } from './serverApi'
+import { useSession } from './SessionGate'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
 import type { LinduoLoginStatus, LinduoModelPricing } from '../shared/contracts'
 import {
@@ -27,7 +28,9 @@ import {
  * - 卡片复用 .ai-crossborder-card 样式，扩展 .linduo-mall-* 类做细节。
  */
 
-export function LinduoModelMallPage({ onBack, onOpenLlmKeys }: { onBack: () => void; onOpenLlmKeys: () => void }) {
+export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { onBack: () => void; onOpenLlmKeys: () => void; onOpenLinduo: (mode: 'assignment' | 'preference') => void }) {
+  const { profile } = useSession()
+  const linduoAdmin = hasPermission(profile, 'member.manage')
   const filterPanel = usePanelCollapse('linduo-mall-filter')
   const [vendorFilter, setVendorFilter] = useState<Set<LinduoVendor>>(new Set(VENDORS))
   const [capabilityFilter, setCapabilityFilter] = useState<Set<LinduoCapability>>(new Set(CAPABILITIES))
@@ -167,6 +170,7 @@ export function LinduoModelMallPage({ onBack, onOpenLlmKeys }: { onBack: () => v
         <button type="button" onClick={() => void triggerPricingRefresh()} disabled={!linduoConfigured || refreshing}>
           {refreshing ? '抓取中…' : '立即抓取价格'}
         </button>
+        <button type="button" onClick={() => onOpenLinduo(linduoAdmin ? 'assignment' : 'preference')}>{linduoAdmin ? '模型分配' : '个人偏好'}</button>
         <button type="button" onClick={onOpenLlmKeys}>配置 Key</button>
         <button type="button" onClick={onBack}>返回 AI总部</button>
       </div>

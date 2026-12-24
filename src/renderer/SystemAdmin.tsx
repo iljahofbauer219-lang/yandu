@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { MemberView, RoleView } from './serverApi'
-import { ApiError, approveMember, changePassword, createMember, deleteMember, fetchLinduoTiers, fetchMembers, fetchPendingMembers, fetchRoles, rejectMember, resetMemberPassword, setLinduoMemberTier, updateMember, updateMemberPermissions } from './serverApi'
+import { ApiError, approveMember, changePassword, createMember, deleteMember, fetchLinduoTiers, fetchMembers, fetchPendingMembers, fetchRoles, hasPermission, rejectMember, resetMemberPassword, setLinduoMemberTier, updateMember, updateMemberPermissions } from './serverApi'
 import type { LinduoChatModelView, LinduoModelTierView } from '../shared/contracts'
 import { LinduoExceptionModal } from './LinduoExceptionModal'
 import { fetchAllLinduoChatModels, fetchLinduoMemberTier } from './serverApi'
@@ -529,6 +529,58 @@ function CrawlerConfigTab() {
 // ---------------------------------------------------------------- 主组件
 
 export default function SystemAdmin() {
+  const { profile } = useSession()
+  return hasPermission(profile, 'menu.hq.admin') ? <AdminConsole /> : <PersonalSelfService />
+}
+
+/** 普通用户个人自助版：只改本帐号密码与看帐号信息；管理栏目不渲染（服务端亦有权限校验兜底）。 */
+function PersonalSelfService() {
+  const { profile } = useSession()
+  const [oldPassword, setOldPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (busy) return
+    if (!oldPassword || !newPassword) { setMessage('请输入原密码与新密码'); return }
+    if (newPassword !== confirmPassword) { setMessage('两次输入的新密码不一致'); return }
+    setBusy(true); setMessage('')
+    try {
+      await changePassword(oldPassword, newPassword)
+      setOldPassword(''); setNewPassword(''); setConfirmPassword('')
+      setMessage('密码已修改，下次操作需重新登录')
+    } catch (err) { setMessage(errorText(err, '修改失败')) } finally { setBusy(false) }
+  }
+
+  return <div className="sysadmin-page">
+    <div className="sysadmin-header">
+      <h2>系统管理</h2>
+      <p className="sysadmin-self-note">个人自助：管理本帐号登录密码；成员与组织管理仅管理员可见。</p>
+    </div>
+    <section className="sysadmin-self-card">
+      <h3>帐号信息</h3>
+      <div className="field-row">
+        <label>姓名<input value={profile?.name ?? ''} readOnly /></label>
+        <label>手机号<input value={profile?.email ?? ''} readOnly /></label>
+      </div>
+      <h3>修改密码</h3>
+      <form onSubmit={e => void submit(e)}>
+        <div className="field-row">
+          <label>原密码<input type="password" value={oldPassword} onChange={e => setOldPassword(e.target.value)} autoComplete="current-password" /></label>
+          <label>新密码<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} autoComplete="new-password" /></label>
+        </div>
+        <label>确认新密码<input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" /></label>
+        <button type="submit" className="sysadmin-primary" disabled={busy}>{busy ? '修改中…' : '确认修改'}</button>
+        {message && <Notice className="sysadmin-msg" tone={message.startsWith('密码已修改') ? 'success' : 'danger'} role="status">{message}</Notice>}
+      </form>
+    </section>
+  </div>
+}
+
+function AdminConsole() {
   const { profile } = useSession()
   const [tab, setTab] = useState<AdminTab>('members')
   const [members, setMembers] = useState<MemberView[]>([])
