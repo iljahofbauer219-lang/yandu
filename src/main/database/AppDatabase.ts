@@ -3825,7 +3825,8 @@ export class AppDatabase {
     const pallet = this.database.prepare(`UPDATE pallet_warehouse_items SET core_term_zh=?, core_term_en=? WHERE warehouse_product_id=?`).run(coreTermZh, coreTermEn, warehouseProductId)
     if (pallet.changes) return
     const warehouse = this.database.prepare(`UPDATE supply_warehouse_products SET core_term_zh=?, core_term_en=? WHERE id=?`).run(coreTermZh, coreTermEn, warehouseProductId)
-    if (!warehouse.changes) throw new Error('货盘商品不存在')
+    // 共享行可能仅存服务端（本地无行）：服务端为真值，本地无行静默跳过，不抛「货盘商品不存在」
+    if (!warehouse.changes) return
   }
 
   /** 我的货盘入选关系（warehouse_product_id 去重）；列表内容始终取自货盘仓库现行数据，总货盘删除后自动消失 */
