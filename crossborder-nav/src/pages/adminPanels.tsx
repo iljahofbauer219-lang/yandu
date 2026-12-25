@@ -815,6 +815,7 @@ interface AdminArticle {
   sourceUrl: string | null
   tags: string[]
   isFeatured: boolean
+  isPremium: boolean
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
 }
 
@@ -831,8 +832,8 @@ interface AdminCourse {
   lessons: { id: string; title: string; videoUrl: string; isFree: boolean; durationSec: number | null; sort: number }[]
 }
 
-interface ArticleDraft { category: 'NEWS' | 'MECHANISM' | 'LEARN'; title: string; summary: string; contentHtml: string; sourceName: string; sourceUrl: string; tagsText: string; isFeatured: boolean; status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED' }
-const emptyArticle: ArticleDraft = { category: 'NEWS', title: '', summary: '', contentHtml: '', sourceName: '', sourceUrl: '', tagsText: '', isFeatured: false, status: 'PUBLISHED' }
+interface ArticleDraft { category: 'NEWS' | 'MECHANISM' | 'LEARN'; title: string; summary: string; contentHtml: string; sourceName: string; sourceUrl: string; tagsText: string; isFeatured: boolean; isPremium: boolean; status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED' }
+const emptyArticle: ArticleDraft = { category: 'NEWS', title: '', summary: '', contentHtml: '', sourceName: '', sourceUrl: '', tagsText: '', isFeatured: false, isPremium: false, status: 'PUBLISHED' }
 interface CourseDraft { title: string; summary: string; level: string; category: string; isFree: boolean; priceYuan: string; status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'; lessons: LessonDraft[] }
 const emptyCourse: CourseDraft = { title: '', summary: '', level: '入门', category: '平台运营', isFree: true, priceYuan: '0', status: 'PUBLISHED', lessons: [{ title: '', videoUrl: '', isFree: true, durationSec: 0 }] }
 
@@ -866,7 +867,7 @@ export function ContentPanel() {
       category: af.category, title: af.title, summary: af.summary, contentHtml,
       sourceName: af.sourceName, sourceUrl: af.sourceUrl,
       tags: af.tagsText.split(/[,，]/).map((t) => t.trim()).filter(Boolean).slice(0, 10),
-      isFeatured: af.isFeatured, status: af.status,
+      isFeatured: af.isFeatured, isPremium: af.isPremium, status: af.status,
     }
     try {
       if (editArticleId) {
@@ -946,6 +947,9 @@ export function ContentPanel() {
               <label className="yd-check" style={{ alignSelf: 'end', paddingBottom: 12 }}>
                 <input type="checkbox" checked={af.isFeatured} onChange={(e) => setAf({ ...af, isFeatured: e.target.checked })} />设为精选
               </label>
+              <label className="yd-check yd-span-2" title="勾选后需套餐含学习网精品专栏阅读权限（learn:premium）或全站通看权益方可阅读全文">
+                <input type="checkbox" checked={af.isPremium} onChange={(e) => setAf({ ...af, isPremium: e.target.checked })} />设为精品专栏（需学习网精品权益 learn:premium 或全站 VIP 解锁全文，未解锁仅展示摘要）
+              </label>
               <div className="yd-span-2 yd-actions-row">
                 <button type="submit" className="yd-btn yd-btn--solid">{editArticleId ? '保存修改' : '提交发布'}</button>
                 {editArticleId && <button type="button" className="yd-btn yd-btn--soft" onClick={() => { setEditArticleId(''); setAf(emptyArticle) }}>取消编辑</button>}
@@ -958,13 +962,13 @@ export function ContentPanel() {
               <tbody>
                 {articles.map((a) => (
                   <tr key={a.id}>
-                    <td className="yd-strong">{a.title}</td>
+                    <td className="yd-strong">{a.title} {a.isPremium && <span className="yd-badge yd-badge--lock">精品</span>}</td>
                     <td>{catLabel(a.category)}</td>
                     <td><span className={`yd-badge ${a.status === 'PUBLISHED' ? 'yd-badge--ok' : ''}`}>{statusLabel(a.status)}</span></td>
                     <td className="yd-nowrap">
                       <button type="button" className="yd-link-btn" onClick={() => {
                         setEditArticleId(a.id)
-                        setAf({ category: a.category, title: a.title, summary: a.summary || '', contentHtml: a.contentHtml, sourceName: a.sourceName || '', sourceUrl: a.sourceUrl || '', tagsText: (a.tags || []).join(', '), isFeatured: a.isFeatured, status: a.status })
+                        setAf({ category: a.category, title: a.title, summary: a.summary || '', contentHtml: a.contentHtml, sourceName: a.sourceName || '', sourceUrl: a.sourceUrl || '', tagsText: (a.tags || []).join(', '), isFeatured: a.isFeatured, isPremium: a.isPremium, status: a.status })
                         window.scrollTo({ top: 0, behavior: 'smooth' })
                       }}>编辑</button>
                       <button type="button" className="yd-link-btn yd-danger" onClick={async () => { await apiRequest(`/v1/admin/content/articles/${a.id}`, { method: 'DELETE' }); await loadArticles() }}>删除</button>
@@ -1388,6 +1392,169 @@ export function BillingPanel() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/* ================= 操作审计日志（只读） ================= */
+interface AuditLogRow {
+  id: string
+  action: string
+  targetType: string | null
+  targetId: string | null
+  detail: Record<string, unknown> | null
+  ip: string | null
+  createdAt: string
+  actor: { id: string; phone: string; nickname: string | null } | null
+}
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  'user.create': '手工开通账号',
+  'user.disable': '停用账号',
+  'user.enable': '启用账号',
+  'user.roles.update': '调整用户角色',
+  'user.password.reset': '重置用户密码',
+  'role.create': '新建角色',
+  'role.update': '修改角色权限',
+  'role.delete': '删除角色',
+  'category.create': '新建分栏',
+  'category.update': '修改分栏',
+  'category.delete': '删除分栏',
+  'site.create': '后台添加网址',
+  'site.update': '修改网址内容',
+  'site.delete': '删除网址',
+  'submission.approve': '投稿审核通过',
+  'submission.reject': '投稿审核驳回',
+  'article.create': '发布文章',
+  'article.update': '更新文章',
+  'article.delete': '删除文章',
+  'course.create': '发布课程',
+  'plan.create': '新建套餐',
+  'plan.update': '修改套餐',
+  'order.mark_paid': '确认订单收款',
+  'order.refund': '订单退款',
+}
+
+export function AuditPanel() {
+  const [logs, setLogs] = useState<AuditLogRow[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [actionFilter, setActionFilter] = useState('')
+  const [keywordInput, setKeywordInput] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [reloadTick, setReloadTick] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const pageSize = 20
+
+  useEffect(() => {
+    const t = window.setTimeout(() => { setKeyword(keywordInput.trim()); setPage(1) }, 300)
+    return () => window.clearTimeout(t)
+  }, [keywordInput])
+
+  const loadLogs = useCallback(async () => {
+    setLoading(true)
+    try {
+      const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+      if (actionFilter) qs.set('action', actionFilter)
+      if (keyword) qs.set('keyword', keyword)
+      const d = await apiRequest<{ logs: AuditLogRow[]; total: number }>(`/v1/admin/audit-logs?${qs}`)
+      setLogs(d.logs)
+      setTotal(d.total)
+      setError('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载操作日志失败')
+      setLogs([])
+    } finally {
+      setLoading(false)
+    }
+  }, [page, actionFilter, keyword])
+
+  useEffect(() => { void loadLogs() }, [loadLogs, reloadTick])
+
+  return (
+    <div className="yd-audit-panel">
+      <Msg error={error} notice="" />
+      <div className="yd-panel">
+        <div className="yd-head" style={{ marginBottom: 10 }}>
+          <h3 className="yd-panel-title" style={{ margin: 0 }}>操作审计日志 <span className="yd-muted yd-small">（只读记录，共 {total} 条）</span></h3>
+        </div>
+        <p className="yd-muted yd-small" style={{ marginTop: 0 }}>
+          自动记录后台开通账号、重置密码、角色权限调整、网址与投稿审核、文章发布、套餐变更、订单收款与退款等关键操作；查询本身不写入审计。
+        </p>
+        <div className="yd-toolbar" style={{ flexWrap: 'wrap' }}>
+          <select
+            className="yd-input yd-select-sm"
+            value={actionFilter}
+            aria-label="按操作类型筛选"
+            onChange={(e) => { setActionFilter(e.target.value); setPage(1) }}
+          >
+            <option value="">全部操作类型</option>
+            {Object.entries(AUDIT_ACTION_LABELS).map(([code, label]) => (
+              <option key={code} value={code}>{label}（{code}）</option>
+            ))}
+          </select>
+          <input
+            className="yd-input yd-search-inline"
+            placeholder="搜索操作人手机号 / 昵称 / 目标 ID / IP"
+            value={keywordInput}
+            onChange={(e) => setKeywordInput(e.target.value)}
+          />
+          <button type="button" className="yd-btn yd-btn--soft" onClick={() => setReloadTick((t) => t + 1)} disabled={loading}>刷新</button>
+        </div>
+        <div className="yd-table-wrap">
+          <table className="yd-table yd-audit-table">
+            <thead>
+              <tr><th>时间</th><th>操作人</th><th>操作</th><th>操作对象</th><th>详情摘要</th><th>IP</th></tr>
+            </thead>
+            <tbody>
+              {logs.map((l) => {
+                const label = AUDIT_ACTION_LABELS[l.action] || l.action
+                const hasDetail = !!l.detail && typeof l.detail === 'object' && Object.keys(l.detail).length > 0
+                const oneLine = hasDetail ? JSON.stringify(l.detail) : ''
+                const pretty = hasDetail ? JSON.stringify(l.detail, null, 2) : ''
+                return (
+                  <tr key={l.id}>
+                    <td className="yd-nowrap">{formatDate(l.createdAt)}</td>
+                    <td>
+                      {l.actor ? (
+                        <>
+                          <div className="yd-strong">{l.actor.nickname || l.actor.phone}</div>
+                          {l.actor.nickname && <div className="yd-muted yd-small">{l.actor.phone}</div>}
+                        </>
+                      ) : <span className="yd-muted">系统 / 已注销账号</span>}
+                    </td>
+                    <td>
+                      <span className="yd-badge">{label}</span>
+                      <div className="yd-muted yd-small">{l.action}</div>
+                    </td>
+                    <td className="yd-audit-target">
+                      <div>{l.targetType || '-'}</div>
+                      {l.targetId && <div className="yd-muted yd-small yd-break-all">{l.targetId}</div>}
+                    </td>
+                    <td>
+                      {hasDetail ? (
+                        <>
+                          <div className="yd-small yd-audit-preview" title={oneLine}>{oneLine.length > 72 ? `${oneLine.slice(0, 72)}…` : oneLine}</div>
+                          <details className="yd-small">
+                            <summary style={{ cursor: 'pointer' }} className="yd-muted">完整 JSON</summary>
+                            <pre className="yd-audit-json">{pretty}</pre>
+                          </details>
+                        </>
+                      ) : <span className="yd-muted">-</span>}
+                    </td>
+                    <td className="yd-nowrap yd-small">{l.ip || '-'}</td>
+                  </tr>
+                )
+              })}
+              {!loading && logs.length === 0 && (
+                <tr><td colSpan={6} className="yd-muted" style={{ textAlign: 'center' }}>暂无匹配的操作日志</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <Pager page={page} pageSize={pageSize} total={total} loading={loading} onChange={setPage} />
+      </div>
     </div>
   )
 }

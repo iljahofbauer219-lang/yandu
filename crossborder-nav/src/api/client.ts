@@ -103,6 +103,7 @@ export interface ArticleSummary {
   coverUrl: string
   tags: string[]
   isFeatured: boolean
+  isPremium: boolean
   sourceName: string | null
   publishedAt: string | null
   createdAt: string
@@ -110,6 +111,7 @@ export interface ArticleSummary {
 
 export interface ArticleDetail extends ArticleSummary {
   contentHtml: string
+  unlocked: boolean
   sourceUrl: string | null
 }
 

@@ -244,3 +244,7 @@
   .yd-lesson-edit-row { grid-template-columns: 1fr; }
   .yd-review-row { flex-wrap: wrap; }
 }
+
+.yd-audit-preview { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yd-audit-json { margin: 6px 0 0; padding: 8px 10px; max-width: 360px; max-height: 220px; overflow: auto; background: #fafbfc; border: 1px solid var(--line, #eaecf0); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.yd-break-all { word-break: break-all; max-width: 180px; }

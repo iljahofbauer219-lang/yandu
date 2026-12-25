@@ -495,4 +495,41 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     })
     return { submission: updated }
   })
+
+  // ---------- 操作审计日志（只读） ----------
+  app.get('/audit-logs', { preHandler: requirePermissions('audit:view') }, async (req) => {
+    const q = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(20),
+      action: z.string().trim().max(64).default(''),
+      keyword: z.string().trim().max(80).default(''),
+    }).parse(req.query)
+    const where = {
+      ...(q.action ? { action: q.action } : {}),
+      ...(q.keyword
+        ? {
+            OR: [
+              { action: { contains: q.keyword } },
+              { targetId: { contains: q.keyword } },
+              { ip: { contains: q.keyword } },
+              { actor: { is: { OR: [{ phone: { contains: q.keyword } }, { nickname: { contains: q.keyword } }] } } },
+            ],
+          }
+        : {}),
+    }
+    const [total, logs] = await Promise.all([
+      app.prisma.auditLog.count({ where }),
+      app.prisma.auditLog.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        select: {
+          id: true, action: true, targetType: true, targetId: true, detail: true, ip: true, createdAt: true,
+          actor: { select: { id: true, phone: true, nickname: true } },
+        },
+      }),
+    ])
+    return { total, page: q.page, pageSize: q.pageSize, logs }
+  })
 }

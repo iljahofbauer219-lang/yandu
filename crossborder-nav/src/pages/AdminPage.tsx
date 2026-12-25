@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { PageShell } from '../components/PageShell'
-import { BillingPanel, CategoriesPanel, ContentPanel, ReviewPanel, RolesPanel, SitesPanel, UsersPanel } from './adminPanels'
+import { AuditPanel, BillingPanel, CategoriesPanel, ContentPanel, ReviewPanel, RolesPanel, SitesPanel, UsersPanel } from './adminPanels'
 
 interface Props {
   base: string
@@ -21,6 +21,7 @@ export function AdminPage({ base, onBack, onOpenTools, onNavigate }: Props) {
     { key: 'review', label: '投稿审核', show: hasPermission('submission:review'), node: <ReviewPanel /> },
     { key: 'content', label: '学习/资讯/视频发布', show: hasPermission('content:manage'), node: <ContentPanel /> },
     { key: 'billing', label: '套餐与订单', show: hasPermission('plan:manage') || hasPermission('order:manage'), node: <BillingPanel /> },
+    { key: 'audit', label: '操作日志', show: hasPermission('audit:view'), node: <AuditPanel /> },
   ].filter((t) => t.show), [hasPermission])
 
   const [active, setActive] = useState('')

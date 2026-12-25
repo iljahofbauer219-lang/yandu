@@ -3,6 +3,7 @@ export const PHONE_REGEX = /^1\d{10}$/
 export const PERMISSIONS = [
   { code: 'user:manage', name: '用户管理', groupName: '系统管理' },
   { code: 'role:manage', name: '权限与角色管理', groupName: '系统管理' },
+  { code: 'audit:view', name: '操作审计日志查看', groupName: '系统管理' },
   { code: 'category:manage', name: '分栏管理', groupName: '网址管理' },
   { code: 'site:manage', name: '网址内容管理', groupName: '网址管理' },
   { code: 'submission:review', name: '用户投稿审核', groupName: '网址管理' },

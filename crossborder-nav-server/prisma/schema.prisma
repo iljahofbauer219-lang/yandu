@@ -189,6 +189,7 @@ model Article {
   sourceUrl   String?
   tags        String[]        @default([])
   isFeatured  Boolean         @default(false)
+  isPremium   Boolean         @default(false)
   status      ContentStatus   @default(DRAFT)
   publishedAt DateTime?
   authorId    String?

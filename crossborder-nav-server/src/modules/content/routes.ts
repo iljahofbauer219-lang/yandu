@@ -17,6 +17,7 @@ const articleWriteSchema = z.object({
   sourceUrl: z.string().trim().max(500).default(''),
   tags: z.array(z.string().trim().min(1).max(30)).max(10).default([]),
   isFeatured: z.boolean().default(false),
+  isPremium: z.boolean().default(false),
   status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).default('DRAFT'),
   sort: z.number().int().min(0).default(0),
 })
@@ -73,12 +74,12 @@ export async function registerContentRoutes(app: FastifyInstance) {
       app.prisma.article.count({ where }),
       app.prisma.article.findMany({
         where,
-        orderBy: [{ isFeatured: 'desc' }, { sort: 'asc' }, { publishedAt: 'desc' }],
+        orderBy: [{ isFeatured: 'desc' }, { sort: 'asc' }, { publishedAt: 'desc' }, { id: 'asc' }],
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
         select: {
           id: true, category: true, title: true, summary: true, coverUrl: true, tags: true,
-          isFeatured: true, sourceName: true, publishedAt: true, createdAt: true,
+          isFeatured: true, isPremium: true, sourceName: true, publishedAt: true, createdAt: true,
         },
       }),
     ])
@@ -89,7 +90,10 @@ export async function registerContentRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string }
     const article = await app.prisma.article.findFirst({ where: { id, status: 'PUBLISHED' } })
     if (!article) return reply.code(404).send({ message: '文章不存在或未发布' })
-    return { article }
+    const userId = await optionalUserId(req)
+    const features = await activeFeatureCodes(app.prisma, userId)
+    const unlocked = !article.isPremium || canAccessPaidContent(features, 'learn:premium')
+    return { article: { ...article, contentHtml: unlocked ? article.contentHtml : '', unlocked } }
   })
 
   app.get('/public/courses', async (req) => {
@@ -103,7 +107,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
       app.prisma.course.count({ where }),
       app.prisma.course.findMany({
         where,
-        orderBy: [{ sort: 'asc' }, { createdAt: 'desc' }],
+        orderBy: [{ sort: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
         select: {
@@ -150,7 +154,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
         ...(q.status === 'DRAFT' || q.status === 'PUBLISHED' || q.status === 'ARCHIVED' ? { status: q.status } : {}),
         ...(q.keyword ? { title: { contains: q.keyword } } : {}),
       },
-      orderBy: [{ updatedAt: 'desc' }],
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: 200,
     })
     return { items }
@@ -169,6 +173,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
         sourceUrl: body.sourceUrl || null,
         tags: body.tags,
         isFeatured: body.isFeatured,
+        isPremium: body.isPremium,
         status: body.status,
         publishedAt: body.status === 'PUBLISHED' ? new Date() : null,
         sort: body.sort,
@@ -196,18 +201,31 @@ export async function registerContentRoutes(app: FastifyInstance) {
         ...(body.sourceUrl !== undefined ? { sourceUrl: body.sourceUrl || null } : {}),
         ...(body.tags !== undefined ? { tags: body.tags } : {}),
         ...(body.isFeatured !== undefined ? { isFeatured: body.isFeatured } : {}),
+        ...(body.isPremium !== undefined ? { isPremium: body.isPremium } : {}),
         ...(body.sort !== undefined ? { sort: body.sort } : {}),
         ...(body.status !== undefined
           ? { status: body.status, publishedAt: body.status === 'PUBLISHED' ? (existing.publishedAt ?? new Date()) : null }
           : {}),
       },
     })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'article.update',
+      targetType: 'article',
+      targetId: id,
+      detail: { fields: Object.keys(body), isPremium: updated.isPremium, status: updated.status },
+      ip: req.ip,
+    })
     return { article: updated }
   })
 
   app.delete('/admin/content/articles/:id', { preHandler: requirePermissions('content:manage') }, async (req) => {
     const { id } = req.params as { id: string }
+    const existing = await app.prisma.article.findUnique({ where: { id }, select: { title: true } })
     await app.prisma.article.delete({ where: { id } }).catch(() => null)
+    if (existing) {
+      await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'article.delete', targetType: 'article', targetId: id, detail: { title: existing.title }, ip: req.ip })
+    }
     return { ok: true }
   })
 
