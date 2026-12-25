@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
-import { apiRequest, formatDate, formatYuan, type EntitlementItem, type OrderItem, type PlanItem } from '../api/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError, apiRequest, formatDate, formatYuan, type EntitlementItem, type OrderItem, type PlanItem } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { PageShell } from '../components/PageShell'
+import { Pager } from '../components/Pager'
 
 interface Props {
   base: string
@@ -22,8 +23,13 @@ export function PricingPage({ base, onBack, onOpenTools, onNavigate }: Props) {
   const [plans, setPlans] = useState<PlanItem[]>([])
   const [featureCatalog, setFeatureCatalog] = useState<{ code: string; name: string }[]>([])
   const [orders, setOrders] = useState<OrderItem[]>([])
+  const [orderTotal, setOrderTotal] = useState(0)
+  const [orderPage, setOrderPage] = useState(1)
+  const orderPageSize = 10
+  const ordersReqRef = useRef(0)
   const [entitlements, setEntitlements] = useState<EntitlementItem[]>([])
   const [busyPlanId, setBusyPlanId] = useState('')
+  const [busyOrderId, setBusyOrderId] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -35,18 +41,21 @@ export function PricingPage({ base, onBack, onOpenTools, onNavigate }: Props) {
   }, [featureCatalog])
 
   const loadMine = useCallback(async () => {
-    if (!user) { setOrders([]); setEntitlements([]); return }
+    if (!user) { setOrders([]); setOrderTotal(0); setEntitlements([]); return }
+    const reqId = ++ordersReqRef.current
     try {
       const [o, e] = await Promise.all([
-        apiRequest<{ orders: OrderItem[] }>('/v1/orders/mine'),
+        apiRequest<{ orders: OrderItem[]; total: number }>(`/v1/orders/mine?page=${orderPage}&pageSize=${orderPageSize}`),
         apiRequest<{ entitlements: EntitlementItem[] }>('/v1/entitlements/mine'),
       ])
+      if (reqId !== ordersReqRef.current) return
       setOrders(o.orders)
+      setOrderTotal(o.total)
       setEntitlements(e.entitlements)
     } catch {
       // 登录态过期时静默
     }
-  }, [user])
+  }, [user, orderPage])
 
   useEffect(() => {
     apiRequest<{ plans: PlanItem[]; featureCatalog: { code: string; name: string }[] }>('/v1/public/plans', { auth: false })
@@ -67,20 +76,31 @@ export function PricingPage({ base, onBack, onOpenTools, onNavigate }: Props) {
         body: { planId: plan.id },
       })
       setNotice(d.payment.instructions)
-      await loadMine()
+      if (orderPage !== 1) setOrderPage(1)
+      else await loadMine()
     } catch (err) {
       setError(err instanceof Error ? err.message : '下单失败')
+      if (err instanceof ApiError && err.status === 409 && orderPage !== 1) setOrderPage(1)
+      else await loadMine()
     } finally {
       setBusyPlanId('')
     }
   }
 
   const cancel = async (id: string) => {
+    if (busyOrderId) return
+    setError('')
+    setNotice('')
+    setBusyOrderId(id)
     try {
       await apiRequest(`/v1/orders/${id}/cancel`, { method: 'POST' })
+      setNotice('订单已取消，可重新下单')
       await loadMine()
     } catch (err) {
       setError(err instanceof Error ? err.message : '取消失败')
+      await loadMine()
+    } finally {
+      setBusyOrderId('')
     }
   }
 
@@ -131,7 +151,11 @@ export function PricingPage({ base, onBack, onOpenTools, onNavigate }: Props) {
       {user && (
         <>
           <div className="yd-panel">
-            <h2 className="yd-panel-title">我的订单</h2>
+            <div className="yd-toolbar" style={{ marginBottom: 12 }}>
+              <h2 className="yd-panel-title" style={{ margin: 0 }}>我的订单</h2>
+              <span className="yd-muted">共 {orderTotal} 笔</span>
+              <button type="button" className="yd-btn yd-btn--soft" style={{ marginLeft: 'auto' }} onClick={() => void loadMine()}>刷新</button>
+            </div>
             {orders.length === 0 ? (
               <p className="yd-muted">暂无订单</p>
             ) : (
@@ -150,7 +174,7 @@ export function PricingPage({ base, onBack, onOpenTools, onNavigate }: Props) {
                           <td>{formatYuan(o.amountCents)}</td>
                           <td><span className={`yd-badge ${st.cls}`}>{st.text}</span></td>
                           <td className="yd-nowrap">{formatDate(o.createdAt)}</td>
-                          <td>{o.status === 'PENDING' && <button type="button" className="yd-link-btn" onClick={() => cancel(o.id)}>取消订单</button>}</td>
+                          <td>{o.status === 'PENDING' && <button type="button" className="yd-link-btn" disabled={busyOrderId === o.id} onClick={() => cancel(o.id)}>取消订单</button>}</td>
                         </tr>
                       )
                     })}
@@ -158,6 +182,7 @@ export function PricingPage({ base, onBack, onOpenTools, onNavigate }: Props) {
                 </table>
               </div>
             )}
+            <Pager page={orderPage} pageSize={orderPageSize} total={orderTotal} onChange={(p) => setOrderPage(p)} />
           </div>
 
           <div className="yd-panel">

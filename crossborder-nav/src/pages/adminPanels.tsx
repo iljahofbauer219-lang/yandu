@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiRequest, formatDate, formatYuan, type OrderItem, type PlanItem } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { usePublicNav } from '../api/usePublicNav'
+import { Pager } from '../components/Pager'
 
 interface RoleLite { id: string; code: string; name: string }
 interface RoleFull extends RoleLite { description: string | null; isSystem: boolean; userCount: number; permissions: string[] }
@@ -13,35 +14,6 @@ function Msg({ error, notice }: { error: string; notice: string }) {
       {error && <div className="yd-alert yd-alert--error">{error}</div>}
       {notice && <div className="yd-alert yd-alert--ok">{notice}</div>}
     </>
-  )
-}
-
-function Pager({ page, pageSize, total, loading, onChange }: { page: number; pageSize: number; total: number; loading?: boolean; onChange: (p: number) => void }) {
-  if (total <= 0) return null
-  const pages = Math.max(1, Math.ceil(total / pageSize))
-  const cur = Math.min(page, pages)
-  const start = Math.max(1, Math.min(cur - 2, pages - 4))
-  const nums = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i)
-  return (
-    <div className="yd-pager" aria-busy={loading || undefined}>
-      <span className="yd-muted">第 {cur} / {pages} 页（每页 {pageSize} 条）</span>
-      <div className="yd-pager-btns">
-        <button type="button" className="yd-btn yd-btn--soft" disabled={loading || cur <= 1} onClick={() => onChange(cur - 1)}>上一页</button>
-        {nums.map((n) => (
-          <button
-            key={n}
-            type="button"
-            className={`yd-btn yd-btn--soft yd-pager-page${n === cur ? ' is-current-page' : ''}`}
-            aria-current={n === cur ? 'page' : undefined}
-            disabled={loading || n === cur}
-            onClick={() => onChange(n)}
-          >
-            {n}
-          </button>
-        ))}
-        <button type="button" className="yd-btn yd-btn--soft" disabled={loading || cur >= pages} onClick={() => onChange(cur + 1)}>下一页</button>
-      </div>
-    </div>
   )
 }
 
@@ -1078,11 +1050,36 @@ export function BillingPanel() {
   const [plans, setPlans] = useState<PlanItem[]>([])
   const [catalog, setCatalog] = useState<{ code: string; name: string }[]>([])
   const [orders, setOrders] = useState<OrderItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const pageSize = 20
   const [orderStatus, setOrderStatus] = useState('')
+  const [keywordInput, setKeywordInput] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const queryKey = `${page}|${orderStatus}|${keyword}`
+  const [loadedKey, setLoadedKey] = useState('')
+  const loading = loadedKey !== queryKey
+  const reqIdRef = useRef(0)
+
   const [pf, setPf] = useState({ code: '', name: '', description: '', priceYuan: '99', durationDays: 30, features: ['all_access'], sort: 0 })
-  const [refs, setRefs] = useState<Record<string, string>>({})
+  const [planBusy, setPlanBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+
+  const [payTarget, setPayTarget] = useState<OrderItem | null>(null)
+  const [payRef, setPayRef] = useState('')
+  const [payError, setPayError] = useState('')
+  const [refundTarget, setRefundTarget] = useState<OrderItem | null>(null)
+  const [refundReason, setRefundReason] = useState('')
+  const [refundError, setRefundError] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+
+  const featureName = useCallback((code: string) => {
+    const hit = catalog.find((f) => f.code === code)
+    if (hit) return hit.name
+    if (code.startsWith('course:')) return `指定课程解锁（${code.slice(7, 15)}…）`
+    return code
+  }, [catalog])
 
   const loadPlans = useCallback(async () => {
     if (!canPlan) return
@@ -1095,19 +1092,77 @@ export function BillingPanel() {
 
   const loadOrders = useCallback(async () => {
     if (!canOrder) return
+    const reqId = ++reqIdRef.current
+    const key = queryKey
     try {
-      const qs = orderStatus ? `?status=${orderStatus}` : ''
-      const d = await apiRequest<{ orders: OrderItem[] }>(`/v1/admin/billing/orders${qs}`)
+      const qs = new URLSearchParams({
+        page: String(page),
+        pageSize: String(pageSize),
+        ...(orderStatus ? { status: orderStatus } : {}),
+        ...(keyword ? { keyword } : {}),
+      })
+      const d = await apiRequest<{ orders: OrderItem[]; total: number }>(`/v1/admin/billing/orders?${qs}`)
+      if (reqId !== reqIdRef.current) return
       setOrders(d.orders)
-    } catch { setOrders([]) }
-  }, [canOrder, orderStatus])
+      setTotal(d.total)
+      setLoadedKey(key)
+    } catch (e) {
+      if (reqId === reqIdRef.current) {
+        setError(e instanceof Error ? e.message : '加载订单失败')
+        setLoadedKey(key)
+      }
+    }
+  }, [canOrder, orderStatus, keyword, page, queryKey])
 
   useEffect(() => { void loadPlans() }, [loadPlans])
   useEffect(() => { void loadOrders() }, [loadOrders])
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const next = keywordInput.trim()
+      if (next === keyword) return
+      setKeyword(next)
+      setPage(1)
+    }, 300)
+    return () => window.clearTimeout(t)
+  }, [keywordInput, keyword])
+
+  const modalOpen = Boolean(payTarget || refundTarget)
+  const closePay = useCallback(() => {
+    if (actionBusy) return
+    setPayTarget(null)
+    setPayRef('')
+    setPayError('')
+  }, [actionBusy])
+  const closeRefund = useCallback(() => {
+    if (actionBusy) return
+    setRefundTarget(null)
+    setRefundReason('')
+    setRefundError('')
+  }, [actionBusy])
+
+  useEffect(() => {
+    if (!modalOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (payTarget) closePay()
+      if (refundTarget) closeRefund()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [modalOpen, payTarget, refundTarget, closePay, closeRefund])
+
   const createPlan = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (planBusy) return
     setError(''); setNotice('')
+    if (pf.features.length === 0) { setError('请至少勾选一项套餐权益'); return }
+    setPlanBusy(true)
     try {
       await apiRequest('/v1/admin/billing/plans', {
         method: 'POST',
@@ -1120,19 +1175,61 @@ export function BillingPanel() {
       setNotice('套餐已创建并上架')
       setPf({ code: '', name: '', description: '', priceYuan: '99', durationDays: 30, features: ['all_access'], sort: 0 })
       await loadPlans()
-    } catch (e) { setError(e instanceof Error ? e.message : '创建套餐失败') }
+    } catch (e) { setError(e instanceof Error ? e.message : '创建套餐失败') } finally {
+      setPlanBusy(false)
+    }
   }
 
-  const orderAction = async (o: OrderItem, action: 'mark-paid' | 'refund') => {
-    setError(''); setNotice('')
-    try {
-      await apiRequest(`/v1/admin/billing/orders/${o.id}/${action}`, {
-        method: 'POST',
-        body: action === 'mark-paid' ? { transactionRef: refs[o.id] || '' } : {},
-      })
-      setNotice(action === 'mark-paid' ? `订单 ${o.orderNo} 已确认收款，权益已发放` : `订单 ${o.orderNo} 已登记退款并收回关联权益`)
+  const refreshOrdersAfterAction = async (removedFromFilter: boolean) => {
+    if (removedFromFilter && orders.length === 1 && page > 1) {
+      setPage(page - 1)
+    } else {
       await loadOrders()
-    } catch (e) { setError(e instanceof Error ? e.message : '操作失败') }
+    }
+  }
+
+  const submitPay = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!payTarget || actionBusy) return
+    setPayError(''); setError(''); setNotice('')
+    setActionBusy(true)
+    try {
+      await apiRequest(`/v1/admin/billing/orders/${payTarget.id}/mark-paid`, {
+        method: 'POST',
+        body: { transactionRef: payRef.trim() },
+      })
+      setNotice(`订单 ${payTarget.orderNo} 已确认收款，权益已发放`)
+      setPayTarget(null)
+      setPayRef('')
+      await refreshOrdersAfterAction(Boolean(orderStatus && orderStatus !== 'PAID'))
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : '确认收款失败')
+      await loadOrders()
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const submitRefund = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!refundTarget || actionBusy) return
+    setRefundError(''); setError(''); setNotice('')
+    setActionBusy(true)
+    try {
+      await apiRequest(`/v1/admin/billing/orders/${refundTarget.id}/refund`, {
+        method: 'POST',
+        body: { reason: refundReason.trim() },
+      })
+      setNotice(`订单 ${refundTarget.orderNo} 已登记退款并按该单时长扣减权益（其它有效购买时长保留）`)
+      setRefundTarget(null)
+      setRefundReason('')
+      await refreshOrdersAfterAction(Boolean(orderStatus && orderStatus !== 'REFUNDED'))
+    } catch (err) {
+      setRefundError(err instanceof Error ? err.message : '退款登记失败')
+      await loadOrders()
+    } finally {
+      setActionBusy(false)
+    }
   }
 
   const orderStatusText: Record<string, string> = { PENDING: '待支付', PAID: '已支付', CANCELLED: '已取消', REFUNDED: '已退款' }
@@ -1150,24 +1247,29 @@ export function BillingPanel() {
               <label className="yd-field yd-span-2"><span>套餐说明</span><input className="yd-input" value={pf.description} onChange={(e) => setPf({ ...pf, description: e.target.value })} /></label>
               <label className="yd-field"><span>价格（元）</span><input className="yd-input" type="number" min={0} step="0.01" required value={pf.priceYuan} onChange={(e) => setPf({ ...pf, priceYuan: e.target.value })} /></label>
               <label className="yd-field"><span>有效天数</span><input className="yd-input" type="number" min={1} required value={pf.durationDays} onChange={(e) => setPf({ ...pf, durationDays: Number(e.target.value) })} /></label>
-              <div className="yd-span-2 yd-check-group">
-                {(catalog.length > 0 ? catalog : [{ code: 'all_access', name: '全站付费内容通看（VIP 权益）' }]).map((f) => (
-                  <label key={f.code} className="yd-check">
-                    <input type="checkbox" checked={pf.features.includes(f.code)} onChange={() => setPf({ ...pf, features: pf.features.includes(f.code) ? pf.features.filter((x) => x !== f.code) : [...pf.features, f.code] })} />
-                    {f.name}
-                  </label>
-                ))}
+              <div className="yd-span-2">
+                <div className="yd-muted yd-small" style={{ marginBottom: 8 }}>勾选套餐包含的权益（支持全站通看或单独解锁某门已发布课程）</div>
+                <div className="yd-check-group">
+                  {(catalog.length > 0 ? catalog : [{ code: 'all_access', name: '全站付费内容通看（VIP 权益）' }]).map((f) => (
+                    <label key={f.code} className="yd-check">
+                      <input type="checkbox" checked={pf.features.includes(f.code)} onChange={() => setPf({ ...pf, features: pf.features.includes(f.code) ? pf.features.filter((x) => x !== f.code) : [...pf.features, f.code] })} />
+                      {f.name}
+                    </label>
+                  ))}
+                </div>
               </div>
-              <div className="yd-span-2"><button type="submit" className="yd-btn yd-btn--solid">创建套餐</button></div>
+              <div className="yd-span-2"><button type="submit" className="yd-btn yd-btn--solid" disabled={planBusy}>{planBusy ? '创建中…' : '创建套餐'}</button></div>
             </form>
           </div>
           <div className="yd-table-wrap" style={{ marginBottom: 24 }}>
             <table className="yd-table">
-              <thead><tr><th>套餐</th><th>编码</th><th>价格 / 时长</th><th>状态</th><th>操作</th></tr></thead>
+              <thead><tr><th>套餐</th><th>编码</th><th>价格 / 时长</th><th>包含权益</th><th>状态</th><th>操作</th></tr></thead>
               <tbody>
+                {plans.length === 0 && <tr><td colSpan={6} className="yd-muted">暂无套餐</td></tr>}
                 {plans.map((p) => (
                   <tr key={p.id}>
                     <td className="yd-strong">{p.name}</td><td>{p.code}</td><td>{formatYuan(p.priceCents)} / {p.durationDays}天</td>
+                    <td>{p.features.map((f) => <div key={f} className="yd-small">{featureName(f)}</div>)}</td>
                     <td><span className={`yd-badge ${p.active ? 'yd-badge--ok' : ''}`}>{p.active ? '上架中' : '已下架'}</span></td>
                     <td><button type="button" className="yd-link-btn" onClick={async () => { await apiRequest(`/v1/admin/billing/plans/${p.id}`, { method: 'PATCH', body: { active: !p.active } }); await loadPlans() }}>{p.active ? '下架' : '上架'}</button></td>
                   </tr>
@@ -1179,38 +1281,112 @@ export function BillingPanel() {
       )}
 
       {canOrder && (
-        <>
+        <div className="yd-panel" aria-busy={loading || undefined}>
           <div className="yd-toolbar">
             <h3 className="yd-panel-title" style={{ margin: 0 }}>订单管理</h3>
-            <select className="yd-input yd-select-sm" value={orderStatus} onChange={(e) => setOrderStatus(e.target.value)}>
+            <input
+              className="yd-input yd-search-inline"
+              placeholder="搜索订单号 / 手机号 / 昵称"
+              value={keywordInput}
+              onChange={(e) => setKeywordInput(e.target.value)}
+            />
+            <select className="yd-input yd-select-sm" value={orderStatus} onChange={(e) => { setOrderStatus(e.target.value); setPage(1) }}>
               <option value="">全部状态</option><option value="PENDING">待支付</option><option value="PAID">已支付</option><option value="CANCELLED">已取消</option><option value="REFUNDED">已退款</option>
             </select>
+            <button type="button" className="yd-btn yd-btn--soft" disabled={loading} onClick={() => void loadOrders()}>刷新</button>
+            <span className="yd-muted">共 {total} 单</span>
           </div>
-          <div className="yd-table-wrap">
+          <div className="yd-table-wrap yd-orders-table">
             <table className="yd-table">
-              <thead><tr><th>订单号 / 用户</th><th>套餐</th><th>金额</th><th>状态</th><th>收款凭证 / 操作</th></tr></thead>
+              <thead><tr><th>订单号 / 用户</th><th>套餐</th><th>金额</th><th>状态</th><th>收款凭证 / 支付时间</th><th>操作</th></tr></thead>
               <tbody>
+                {orders.length === 0 && <tr><td colSpan={6} className="yd-muted">暂无符合条件的订单</td></tr>}
                 {orders.map((o) => (
                   <tr key={o.id}>
-                    <td><div className="yd-strong">{o.orderNo}</div><div className="yd-muted yd-small">{o.user?.phone}</div></td>
-                    <td>{o.plan?.name}</td>
+                    <td><div className="yd-strong">{o.orderNo}</div><div className="yd-muted yd-small">{o.user?.phone}{o.user?.nickname ? `（${o.user.nickname}）` : ''}</div></td>
+                    <td>{o.plan?.name}<div className="yd-muted yd-small">{o.plan?.durationDays} 天</div></td>
                     <td>{formatYuan(o.amountCents)}</td>
-                    <td><span className={`yd-badge ${o.status === 'PAID' ? 'yd-badge--ok' : o.status === 'PENDING' ? 'yd-badge--pending' : ''}`}>{orderStatusText[o.status] || o.status}</span></td>
                     <td>
+                      <span className={`yd-badge ${o.status === 'PAID' ? 'yd-badge--ok' : o.status === 'PENDING' ? 'yd-badge--pending' : o.status === 'REFUNDED' ? 'yd-badge--bad' : ''}`}>{orderStatusText[o.status] || o.status}</span>
+                    </td>
+                    <td className="yd-small">
+                      {o.channelTradeNo ? <div className="yd-break">流水号：{o.channelTradeNo}</div> : <span className="yd-muted">-</span>}
+                      {o.paidAt && <div className="yd-muted">{formatDate(o.paidAt)}</div>}
+                    </td>
+                    <td className="yd-nowrap">
                       {o.status === 'PENDING' && (
-                        <div className="yd-review-row">
-                          <input className="yd-input" placeholder="收款备注（选填）" value={refs[o.id] || ''} onChange={(e) => setRefs({ ...refs, [o.id]: e.target.value })} />
-                          <button type="button" className="yd-btn yd-btn--solid" onClick={() => orderAction(o, 'mark-paid')}>确认收款并开通</button>
-                        </div>
+                        <button type="button" className="yd-btn yd-btn--solid" onClick={() => { setPayTarget(o); setPayRef(''); setPayError(''); setError(''); setNotice('') }}>确认收款</button>
                       )}
-                      {o.status === 'PAID' && <button type="button" className="yd-link-btn yd-danger" onClick={() => orderAction(o, 'refund')}>退款登记并收回权益</button>}
+                      {o.status === 'PAID' && (
+                        <button type="button" className="yd-link-btn yd-danger" onClick={() => { setRefundTarget(o); setRefundReason(''); setRefundError(''); setError(''); setNotice('') }}>退款登记</button>
+                      )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </>
+          <Pager page={page} pageSize={pageSize} total={total} loading={loading} onChange={(p) => setPage(p)} />
+        </div>
+      )}
+
+      {payTarget && (
+        <div className="yd-modal-mask" onClick={closePay}>
+          <div className="yd-modal-card" role="dialog" aria-modal="true" aria-label="确认收款并开通权益" onClick={(e) => e.stopPropagation()}>
+            <div className="yd-modal-head">
+              <h3 className="yd-modal-title">确认收款并开通权益</h3>
+              <button type="button" className="yd-modal-close" aria-label="关闭" disabled={actionBusy} onClick={closePay}>×</button>
+            </div>
+            <p className="yd-modal-tip">请核对线下已实际到账后再确认，确认后系统将立即为该用户发放权益（重复提交同一流水号会被拒绝）。</p>
+            {payError && <div className="yd-alert yd-alert--error">{payError}</div>}
+            <div className="yd-panel" style={{ background: '#fafbfc', boxShadow: 'none', padding: '12px 14px' }}>
+              <div className="yd-small">订单号：<span className="yd-strong">{payTarget.orderNo}</span></div>
+              <div className="yd-small">用户：{payTarget.user?.phone}{payTarget.user?.nickname ? `（${payTarget.user.nickname}）` : ''}</div>
+              <div className="yd-small">套餐：{payTarget.plan?.name}（{formatYuan(payTarget.amountCents)} / {payTarget.plan?.durationDays} 天）</div>
+            </div>
+            <form className="yd-form" onSubmit={submitPay}>
+              <label className="yd-field">
+                <span>收款流水号 / 转账备注（选填，用于防重复入账核对）</span>
+                <input className="yd-input" maxLength={120} placeholder="例如微信/支付宝/银行转账单号" value={payRef} onChange={(e) => setPayRef(e.target.value)} autoFocus />
+              </label>
+              <div className="yd-actions-row">
+                <button type="submit" className="yd-btn yd-btn--solid" disabled={actionBusy}>{actionBusy ? '开通中…' : '确认已收款并开通'}</button>
+                <button type="button" className="yd-btn yd-btn--soft" disabled={actionBusy} onClick={closePay}>取消</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {refundTarget && (
+        <div className="yd-modal-mask" onClick={closeRefund}>
+          <div className="yd-modal-card" role="dialog" aria-modal="true" aria-label="退款登记确认" onClick={(e) => e.stopPropagation()}>
+            <div className="yd-modal-head">
+              <h3 className="yd-modal-title">退款登记确认</h3>
+              <button type="button" className="yd-modal-close" aria-label="关闭" disabled={actionBusy} onClick={closeRefund}>×</button>
+            </div>
+            <p className="yd-modal-tip">
+              此处仅登记线下退款并扣减本订单对应时长（{refundTarget.plan?.durationDays} 天）的权益；若用户还有其它已购订单，剩余有效时长将保留。请先在微信/支付宝等渠道完成实际退款操作。
+            </p>
+            {refundError && <div className="yd-alert yd-alert--error">{refundError}</div>}
+            <div className="yd-panel" style={{ background: '#fafbfc', boxShadow: 'none', padding: '12px 14px' }}>
+              <div className="yd-small">订单号：<span className="yd-strong">{refundTarget.orderNo}</span></div>
+              <div className="yd-small">用户：{refundTarget.user?.phone}{refundTarget.user?.nickname ? `（${refundTarget.user.nickname}）` : ''}</div>
+              <div className="yd-small">套餐：{refundTarget.plan?.name}（{formatYuan(refundTarget.amountCents)}）</div>
+              {refundTarget.channelTradeNo && <div className="yd-small">原收款流水号：{refundTarget.channelTradeNo}</div>}
+            </div>
+            <form className="yd-form" onSubmit={submitRefund}>
+              <label className="yd-field">
+                <span>退款原因（选填，记入审计日志）</span>
+                <input className="yd-input" maxLength={200} placeholder="例如：用户重复支付 / 协商退款" value={refundReason} onChange={(e) => setRefundReason(e.target.value)} autoFocus />
+              </label>
+              <div className="yd-actions-row">
+                <button type="submit" className="yd-btn yd-btn--solid yd-btn--danger" style={{ background: '#d92d20', borderColor: '#d92d20', color: '#fff' }} disabled={actionBusy}>{actionBusy ? '处理中…' : '确认已退款并扣减权益'}</button>
+                <button type="button" className="yd-btn yd-btn--soft" disabled={actionBusy} onClick={closeRefund}>取消</button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   )

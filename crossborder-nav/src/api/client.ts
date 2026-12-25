@@ -166,9 +166,10 @@ export interface OrderItem {
   amountCents: number
   status: 'PENDING' | 'PAID' | 'CANCELLED' | 'REFUNDED'
   channel?: string | null
+  channelTradeNo?: string | null
   paidAt?: string | null
   createdAt: string
-  plan: { id: string; name: string; code: string; durationDays: number }
+  plan: { id: string; name: string; code: string; durationDays: number; features?: string[] }
   user?: { id: string; phone: string; nickname: string | null }
 }
 

@@ -100,15 +100,23 @@ export function VideoPage({ base, onBack, onOpenTools, onNavigate }: Props) {
                 )}
 
                 {playing ? (
-                  <div className="yd-player-box">
-                    <video key={playing.videoUrl} controls preload="metadata" src={playing.videoUrl} className="yd-player">
-                      当前浏览器不支持 video 播放，可点击下方链接观看。
-                    </video>
-                    <div className="yd-now-playing">
-                      <span>正在播放：{playing.title}</span>
-                      <a className="yd-link" href={playing.videoUrl} target="_blank" rel="noopener noreferrer">新窗口打开 ↗</a>
+                  <>
+                    <div className="yd-player-box">
+                      <video key={playing.videoUrl} controls preload="metadata" src={playing.videoUrl} className="yd-player">
+                        当前浏览器不支持 video 播放，可点击下方链接观看。
+                      </video>
+                      <div className="yd-now-playing">
+                        <span>正在播放：{playing.title}</span>
+                        <a className="yd-link" href={playing.videoUrl} target="_blank" rel="noopener noreferrer">新窗口打开 ↗</a>
+                      </div>
                     </div>
-                  </div>
+                    {playing.content && (
+                      <div className="yd-lesson-notes">
+                        <h3 className="yd-section-subtitle">本课时讲义</h3>
+                        <div className="yd-rich-text" dangerouslySetInnerHTML={{ __html: playing.content }} />
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <div className="yd-empty-box yd-muted">选择下方已解锁的课时开始学习</div>
                 )}

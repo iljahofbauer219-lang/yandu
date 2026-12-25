@@ -23,7 +23,7 @@ const articleWriteSchema = z.object({
 
 const lessonSchema = z.object({
   title: z.string().trim().min(1).max(120),
-  videoUrl: z.string().trim().min(1).max(500),
+  videoUrl: z.string().trim().min(1).max(500).refine((v) => /^https?:\/\//i.test(v) || v.startsWith('/'), '课时视频地址须以 http:// 或 https:// 开头或为站内路径'),
   durationSec: z.number().int().min(0).nullable().optional(),
   content: z.string().max(20000).default(''),
   isFree: z.boolean().default(true),
@@ -133,7 +133,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
         lessons: course.lessons.map((l) => {
           const unlocked = unlockedCourse || l.isFree
           return {
-            id: l.id, title: l.title, durationSec: l.durationSec, content: l.content, isFree: l.isFree, sort: l.sort,
+            id: l.id, title: l.title, durationSec: l.durationSec, content: unlocked ? l.content : '', isFree: l.isFree, sort: l.sort,
             unlocked, videoUrl: unlocked ? l.videoUrl : '',
           }
         }),

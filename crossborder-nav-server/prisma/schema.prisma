@@ -69,6 +69,7 @@ model User {
   articles       Article[]
   orders         Order[]
   entitlements   Entitlement[]
+  entitlementGrants EntitlementGrant[]
   auditLogs      AuditLog[]
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
@@ -268,6 +269,7 @@ model Order {
   paidAt          DateTime?
   expiresAt       DateTime?
   entitlements    Entitlement[]
+  entitlementGrants EntitlementGrant[]
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
@@ -292,6 +294,22 @@ model Entitlement {
   @@unique([userId, featureCode])
   @@index([userId, status])
   @@map("entitlements")
+}
+
+model EntitlementGrant {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  featureCode String
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  days        Int
+  paidAt      DateTime
+  createdAt   DateTime @default(now())
+
+  @@unique([orderId, featureCode])
+  @@index([userId, featureCode])
+  @@map("entitlement_grants")
 }
 
 model AuditLog {

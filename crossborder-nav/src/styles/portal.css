@@ -172,6 +172,9 @@
 .yd-course-title { font-size: 15px; font-weight: 600; color: var(--ink); }
 .yd-course-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--ink-3); }
 .yd-player-box { margin: 16px 0 20px; border-radius: 10px; overflow: hidden; background: #111; }
+.yd-lesson-notes { background: #fafbfc; border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin-bottom: 20px; }
+.yd-lesson-notes .yd-section-subtitle { margin: 4px 0 10px; font-size: 15px; }
+.yd-lesson-notes .yd-rich-text { font-size: 14.5px; }
 .yd-player { width: 100%; max-height: 480px; display: block; background: #000; }
 .yd-now-playing { display: flex; justify-content: space-between; padding: 10px 14px; background: #1f2329; color: #fff; font-size: 13px; }
 .yd-section-subtitle { font-size: 16px; margin: 16px 0 10px; }
