@@ -17,6 +17,10 @@
 | pageKey | 页面定位 | 规则文件 |
 | --- | --- | --- |
 | `ebay-title` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 标题优化（`optimizeMode='title'`） | `docs/dev-rules/ebay-title.md` |
+| `ebay-content` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 描述优化（`optimizeMode='content'`） | `docs/dev-rules/ebay-content.md` |
+| `ebay-image` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 图片优化（`optimizeMode='image'`） | `docs/dev-rules/ebay-image.md` |
+| `ebay-video` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 视频生成（`optimizeMode='video'`） | `docs/dev-rules/ebay-video.md` |
+| `ebay-pricing` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 售价设定（`optimizeMode='pricing'`） | `docs/dev-rules/ebay-pricing.md` |
 
 ## 常用校验命令
 

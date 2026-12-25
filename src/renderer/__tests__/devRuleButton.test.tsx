@@ -91,4 +91,22 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(ruleDoc).toContain('80')
     expect(ruleDoc.length).toBeGreaterThan(1500)
   })
+
+  it('AI 优化其余 4 个子模式规则文件已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表 5 行齐全', () => {
+    const agents = readFileSync(agentsPath, 'utf8')
+    for (const [key, label] of [
+      ['ebay-title', '标题优化'],
+      ['ebay-content', '描述优化'],
+      ['ebay-image', '图片优化'],
+      ['ebay-video', '视频生成'],
+      ['ebay-pricing', '售价设定']
+    ] as const) {
+      expect(agents).toContain(`\`${key}\``)
+      expect(agents).toContain(`optimizeMode='${key.replace('ebay-', '')}'`)
+      const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
+      expect(doc).toContain(`# 开发规则：AI跨境（eBay平台）→ AI优化 → ${label}`)
+      expect(doc).toContain(`pageKey：\`${key}\``)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-title' ? 8 : 4)
+    }
+  })
 })

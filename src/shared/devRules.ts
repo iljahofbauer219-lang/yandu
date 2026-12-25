@@ -13,6 +13,30 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     fileName: 'ebay-title.md',
     relativePath: 'docs/dev-rules/ebay-title.md',
     label: 'AI跨境（eBay平台）→ AI优化 → 标题优化'
+  },
+  'ebay-content': {
+    pageKey: 'ebay-content',
+    fileName: 'ebay-content.md',
+    relativePath: 'docs/dev-rules/ebay-content.md',
+    label: 'AI跨境（eBay平台）→ AI优化 → 描述优化'
+  },
+  'ebay-image': {
+    pageKey: 'ebay-image',
+    fileName: 'ebay-image.md',
+    relativePath: 'docs/dev-rules/ebay-image.md',
+    label: 'AI跨境（eBay平台）→ AI优化 → 图片优化'
+  },
+  'ebay-video': {
+    pageKey: 'ebay-video',
+    fileName: 'ebay-video.md',
+    relativePath: 'docs/dev-rules/ebay-video.md',
+    label: 'AI跨境（eBay平台）→ AI优化 → 视频生成'
+  },
+  'ebay-pricing': {
+    pageKey: 'ebay-pricing',
+    fileName: 'ebay-pricing.md',
+    relativePath: 'docs/dev-rules/ebay-pricing.md',
+    label: 'AI跨境（eBay平台）→ AI优化 → 售价设定'
   }
 }
 
@@ -22,9 +46,17 @@ export interface DevRuleLocation {
   optimizeMode?: string | null
 }
 
+const EBAY_OPTIMIZE_RULE_MODES: Record<string, string> = {
+  title: 'ebay-title',
+  content: 'ebay-content',
+  image: 'ebay-image',
+  video: 'ebay-video',
+  pricing: 'ebay-pricing'
+}
+
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {
-  if (location.page === 'ebay' && location.ebayTab === 'optimize' && location.optimizeMode === 'title') return 'ebay-title'
-  return null
+  if (location.page !== 'ebay' || location.ebayTab !== 'optimize' || !location.optimizeMode) return null
+  return EBAY_OPTIMIZE_RULE_MODES[location.optimizeMode] ?? null
 }
 
 export function devRuleFileName(pageKey: unknown): string {
