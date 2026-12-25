@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { EbayContentTranslationResult, EbayOriginalInfoPreview } from '../contracts'
+import * as productPageFacts from '../productPageFacts'
 import { cleanPageDescriptionText, parseProductPageFacts } from '../productPageFacts'
 
 const PAGE_HTML = `
@@ -13,6 +15,78 @@ const PAGE_HTML = `
 <section class="pp-desc pp-features"><b>产品特点</b><ul><li>可调节滑轨</li><li> recline 靠背 </li></ul></section>
 <section class="pp-desc"><b>图文描述</b><p>2件装桶形赛车座椅。</p><table class="pp-desc-table"><tbody><tr><td>含安装工具</td></tr></tbody></table></section>
 </div></body>`
+
+describe('产品原始信息预览', () => {
+  it('只保留清理后的规格与特点，不带图文描述或媒体资产', () => {
+    const pick = productPageFacts.pickProductPageOriginalInfo
+    expect(typeof pick).toBe('function')
+    if (typeof pick !== 'function') return
+    const facts = {
+      specs: [{ key: ' 材质 ', value: ' PVC 皮革 ' }, { key: '', value: '忽略' }],
+      features: [' 可调节滑轨 ', '', 'recline 靠背'],
+      descriptionText: '这段图文描述不得进入原始信息面板',
+      imageAssets: ['secret-description.jpg']
+    }
+    const original = pick(facts)
+    expect(original).toEqual({
+      specs: [{ key: '材质', value: 'PVC 皮革' }],
+      features: ['可调节滑轨', 'recline 靠背']
+    })
+    expect(JSON.stringify(original)).not.toContain('图文描述')
+    expect(JSON.stringify(original)).not.toContain('secret-description')
+  })
+
+  it('规格与特点都为空时返回两个空数组', () => {
+    const pick = productPageFacts.pickProductPageOriginalInfo
+    expect(typeof pick).toBe('function')
+    if (typeof pick !== 'function') return
+    expect(pick({ specs: [], features: [] })).toEqual({ specs: [], features: [] })
+  })
+})
+
+describe('产品原始信息翻译缓存', () => {
+  const info: EbayOriginalInfoPreview = {
+    specs: [{ key: 'Material', value: 'PVC leather' }],
+    features: ['Adjustable rails']
+  }
+  const translated: EbayContentTranslationResult = {
+    model: 'qwen-mt-flash',
+    translatedAt: '2026-12-25T00:00:00.000Z',
+    segments: [
+      { id: 'S001', english: 'Material: PVC leather', chinese: '材质：PVC 皮革', sourceHash: 'a', status: 'SYNCED' },
+      { id: 'F001', english: 'Adjustable rails', chinese: '可调节滑轨', sourceHash: 'b', status: 'SYNCED' }
+    ]
+  }
+
+  it('翻译源只包含规格行和特点行', () => {
+    const source = productPageFacts.productPageOriginalInfoTranslationSource
+    expect(typeof source).toBe('function')
+    if (typeof source !== 'function') return
+    expect(source(info)).toEqual([
+      { id: 'S001', english: 'Material: PVC leather' },
+      { id: 'F001', english: 'Adjustable rails' }
+    ])
+  })
+
+  it('原文未变化时所有已译段落保持同步，没有待译段落', () => {
+    const reconcile = productPageFacts.reconcileProductPageOriginalInfoTranslation
+    expect(typeof reconcile).toBe('function')
+    if (typeof reconcile !== 'function') return
+    const result = reconcile(info, translated)
+    expect(result.segments).toEqual(translated.segments)
+    expect(result.segments.filter(segment => segment.status !== 'SYNCED')).toEqual([])
+  })
+
+  it('只有变化规格重新待译，未变化特点继续复用缓存', () => {
+    const reconcile = productPageFacts.reconcileProductPageOriginalInfoTranslation
+    expect(typeof reconcile).toBe('function')
+    if (typeof reconcile !== 'function') return
+    const result = reconcile({ specs: [{ key: 'Material', value: 'Wood' }], features: info.features }, translated)
+    expect(result.segments[0]).toEqual({ id: 'S001', english: 'Material: Wood', chinese: '', sourceHash: '', status: 'STALE' })
+    expect(result.segments[1]).toEqual(translated.segments[1])
+    expect(result.segments.filter(segment => segment.status !== 'SYNCED').map(segment => segment.id)).toEqual(['S001'])
+  })
+})
 
 describe('服务器产品页事实解析', () => {
   it('规格/特点/图文描述入事实，费用表排除', () => {

@@ -69,6 +69,17 @@ describe('原标优化 · 主进程与契约接线', () => {
     expect(globals).toContain('titleFactsPreview(')
   })
 
+  it('事实源预览附带最新规格与特点，失败仍保留来源原因且不混入图文描述', () => {
+    const handler = main.slice(main.indexOf("ipcMain.handle('ebay:title:facts-preview'"), main.indexOf('interface ProductPageFactBundle'))
+    expect(handler).toContain('originalInfo:facts.originalInfo')
+    expect(main).toContain('originalInfo:pickProductPageOriginalInfo(probed.bundle)')
+    expect(main).toContain('probeProductPageFacts(record.pageUrl,palletProductId,accessToken,true)')
+    expect(contracts).toContain('originalInfo?:EbayOriginalInfoPreview')
+    expect(contracts).toContain('interface EbayOriginalInfoPreview')
+    const preview = contracts.slice(contracts.indexOf('interface EbayOriginalInfoPreview'), contracts.indexOf('interface EbayContentOptimizationRequest'))
+    expect(preview).not.toContain('descriptionText')
+  })
+
   it('探测区分服务器页不可达与页面解析为空', () => {
     const fn = main.slice(main.indexOf('async function probeProductPageFacts('), main.indexOf('async function fetchProductPageFacts('))
     expect(fn).toContain("'PAGE_UNREACHABLE'")

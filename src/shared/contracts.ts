@@ -622,6 +622,11 @@ export type EbayTitleFactsSource='SERVER_PAGE'|'LOCAL_SNAPSHOT'|'NONE'
 /** 事实源不可用的分层原因，供界面给全文中文指引 */
 export type EbayTitleFactsFailure='NO_DOWNLOAD_RECORD'|'PAGE_UNREACHABLE'|'PAGE_EMPTY'|'LOCAL_EMPTY'
 
+export interface EbayOriginalInfoPreview {
+  specs:Array<{key:string;value:string}>
+  features:string[]
+}
+
 export interface EbayTitleFactsPreview {
   source:EbayTitleFactsSource
   failure?:EbayTitleFactsFailure
@@ -632,6 +637,7 @@ export interface EbayTitleFactsPreview {
   localSpecsCount:number
   localDescriptionChars:number
   fetchedAt:string
+  originalInfo?:EbayOriginalInfoPreview
 }
 
 export interface EbayContentOptimizationRequest {

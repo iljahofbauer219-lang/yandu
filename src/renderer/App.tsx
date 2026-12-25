@@ -9,6 +9,7 @@ import { activeTabIdOf, createKeepAliveRegistry, ebayBrowserLaunchKey } from './
 import { createSectionPageMemory, resolveSectionTarget, sectionOfPage } from './sectionMemory'
 import { addressAfterPush } from './addressDraft'
 import { PageFrame, PagePortal } from './PageFrame'
+import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from './ui/primitives'
 import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
 import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
@@ -26,7 +27,8 @@ import { ebayMarketTermDisplayGloss, isEbayMarketTermNumericSpec } from '../shar
 import { EBAY_MARKET_QUERY_MAX_LENGTH, normalizeEbayMarketQuery } from '../shared/ebayMarketResearchQuery'
 import { EBAY_GLOSS_FAILURE_UNKNOWN, describeEbayGlossFailure } from '../shared/ebayGlossFailure'
 import { auditEbayTitle } from '../shared/ebayTitleAudit'
-import { formatEbayTitleFactsSourceDetail, formatEbayTitleFactsSummary } from '../shared/ebayTitleFactsSource'
+import { describeEbayTitleFactsFailure, formatEbayTitleFactsSourceDetail, formatEbayTitleFactsSummary } from '../shared/ebayTitleFactsSource'
+import { reconcileProductPageOriginalInfoTranslation } from '../shared/productPageFacts'
 import { buildEbayTitleStageDraftFingerprint, isEbayTitleStageDraftFresh, pendingEbayTitleVariantTranslations } from '../shared/ebayTitleStageDraft'
 import { EBAY_TITLE_SOURCE_VARIANT_IDS, ebayTitleDecisionSource, ebayTitleVariantsMatchSource } from '../shared/ebayTitleSourceVariants'
 import { topMarketingSearchTerms } from '../shared/ebayImageCategoryPlan'
@@ -4003,6 +4005,10 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [contentResult,setContentResult]=useState<EbayContentOptimizationResult|null>(null)
   const [contentResultTitle,setContentResultTitle]=useState('')
   const [contentTranslationView,setContentTranslationView]=useState<'BILINGUAL'|'ENGLISH'|'CHINESE'>('ENGLISH')
+  const [originalInfoTranslationView,setOriginalInfoTranslationView]=useState<'BILINGUAL'|'ENGLISH'|'CHINESE'>('ENGLISH')
+  const [originalInfoTranslations,setOriginalInfoTranslations]=useState<Record<string,EbayContentTranslationResult>>({})
+  const [originalInfoTranslationBusy,setOriginalInfoTranslationBusy]=useState(false)
+  const [originalInfoTranslationError,setOriginalInfoTranslationError]=useState('')
   const [literalTitleTranslation,setLiteralTitleTranslation]=useState('')
   const [titleVariantTranslations,setTitleVariantTranslations]=useState<Record<string,string>>({})
   const [titleVariantTranslationLoading,setTitleVariantTranslationLoading]=useState(false)
@@ -4549,6 +4555,10 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const currentEnglishDescription=titleResult?.description||contentResult?.englishDescription||''
   const currentContentTranslation=contentResult?reconcileEbayContentTranslation(currentEnglishDescription,contentResult.translation):null
   const staleContentTranslationCount=currentContentTranslation?.segments.filter(segment=>segment.status!=='SYNCED').length||0
+  const originalInfo=titleFactsPreview?.originalInfo
+  const currentOriginalInfoTranslation=originalInfo?reconcileProductPageOriginalInfoTranslation(originalInfo,originalInfoTranslations[selectedListing?.listingId||'']||{model:'qwen-mt-flash',translatedAt:'',segments:[]}):null
+  const staleOriginalInfoTranslationCount=currentOriginalInfoTranslation?.segments.filter(segment=>segment.status!=='SYNCED').length||0
+  const originalInfoReadFailure=titleFactsPreview?.source==='NONE'?(titleFactsPreview.failure?describeEbayTitleFactsFailure(titleFactsPreview.failure):'最新本地详情暂时不可用，请重试读取。'):''
   const normalizedResearchQuery=normalizeEbayMarketQuery(researchQuery).toLowerCase()
   const marketResearchCurrent=Boolean(marketResearch&&selectedListing&&marketResearch.listingId===selectedListing.listingId&&normalizeEbayMarketQuery(marketResearch.query).toLowerCase()===normalizedResearchQuery&&marketResearch.periodDays===researchPeriod&&marketResearch.categoryId===selectedListing.categoryId&&(marketResearch.condition||'')===(selectedListing.condition||''))
   const selectedPricingFactTokens=ebayPricingTokens([
@@ -5469,6 +5479,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   // DeepSeek 侧失败（Key 失效、连不上、超时）都能在 AI总部 大模型 API Key 页自查并连接测试，故统一挂跳转按钮
   const attachAiServiceAction=(display:string)=>{if(!/DeepSeek|大模型|API Key|余额不足|未能连上|无法连接|401|403/i.test(display))return;setEbayErrorActionFor(display);setEbayErrorAction({label:'去 AI总部 大模型 API Key 配置',run:()=>onOpenLlmKeys?.()})}
   const loadTitleFactsPreview=async()=>{if(!selectedListing)return;setTitleFactsPreviewBusy(true);setTitleFactsPreviewError('');try{const preview=await runWithSessionRetry(token=>window.desktop.ebay.titleFactsPreview({storeId:activeStore?.id,listingId:selectedListing.listingId},token));setTitleFactsPreview(preview)}catch(reason){setTitleFactsPreview(null);setTitleFactsPreviewError(readableError(reason,'读取事实源失败'))}finally{setTitleFactsPreviewBusy(false)}}
+  const loadOriginalInfoPreview=async()=>{setOriginalInfoTranslationError('');await loadTitleFactsPreview()}
   useEffect(()=>{if(titleSourceTab!=='ORIGINAL_FACTS'||!selectedListing?.listingId)return;void loadTitleFactsPreview()},[titleSourceTab,selectedListing?.listingId,activeStore?.id])
   const optimizeTitleFromFacts=async()=>{if(!selectedListing)return;if(!selectedOriginalTitleVerified){setEbayError('当前商品尚未取得 eBay 可验证原标题，请返回“店铺采集”，在店铺商品列表页重新采集。');return}setBusy('optimize-title-facts');setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('');try{const result=await runWithSessionRetry(token=>window.desktop.ebay.optimizeTitleFromFacts({listingId:selectedListing.listingId,title:selectedOriginalTitle,categoryName:selectedListing.categoryName,marketplaceId:selectedListing.marketplaceId,sku:selectedListing.sku,itemSpecifics:selectedListing.itemSpecifics||[],condition:selectedListing.condition||'',verifiedDescription:selectedLocalProduct?.snapshot.details.descriptionText||'',mode:'ORIGINAL_FACTS'},token));const preferred=pickDefaultFactsTitleVariant(result);setTitleResult(result);setTitleDecision(null);setSelectedTitle(preferred);titleDraftStore.current.ORIGINAL_FACTS={result,selectedTitle:preferred};setNotice('原标优化两套标题方案已生成，中文直译正在同步。')}catch(reason){setEbayError(readableError(reason,'原标优化生成失败'))}finally{setBusy('')}}
   const optimizeTitle=async()=>{if(!selectedListing)return;if(!selectedOriginalTitleVerified){setEbayError('当前商品尚未取得 eBay 可验证原标题，请返回“店铺采集”，在店铺商品列表页重新采集。');return}if(!marketResearchCurrent||!marketResearch){setEbayError('市场调研条件已变化，请按当前关键词、时间、类目和 Condition 重新获取数据。');return}if(!confirmedMarketTerms){setEbayError('请至少确认一个与当前商品事实一致的市场词，再生成标题。');return}setBusy('optimize-title');setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('');try{const result=await window.desktop.ebay.optimizeTitle({listingId:selectedListing.listingId,title:selectedOriginalTitle,categoryName:selectedListing.categoryName,marketplaceId:selectedListing.marketplaceId,sku:selectedListing.sku,itemSpecifics:selectedListing.itemSpecifics||[],condition:selectedListing.condition||'',verifiedDescription:selectedLocalProduct?.snapshot.details.descriptionText||'',marketResearch:{...marketResearch,combinations:[...marketResearch.combinations,...(marketResearch.coreVariants||[]).filter(item=>item.factStatus==='CONFIRMED')]},marketResearchHistory});setTitleResult(result);setTitleDecision(null);setSelectedTitle(result.variants.find(item=>item.id==='BALANCED')?.title||result.optimizedTitle);titleDraftStore.current.MARKET={result,selectedTitle:result.variants.find(item=>item.id==='BALANCED')?.title||result.optimizedTitle};setNotice('新版六套标题方案已生成，中文直译正在同步。')}catch(reason){const message=readableError(reason,'AI优化生成失败');const display=/insufficient balance/i.test(message)?'AI服务余额不足，标题、属性和描述生成暂不可用；产品合规检查仍可正常使用。':message;setEbayError(display);attachAiServiceAction(display)}finally{setBusy('')}}
@@ -5629,6 +5640,25 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   }
   const optimizeContent=async()=>{if(!selectedListing||!activeStore||!selectedTitle||!titleDecisionCurrent){setEbayError('请先在标题与关键词阶段选择方案并完成第四阶段审核确认');setOptimizeMode('title');return}setBusy('optimize-content');setEbayError('');setEbayErrorAction(null);setEbayErrorActionFor('');try{const result=await runWithSessionRetry(token=>window.desktop.ebay.optimizeContent({listingId:selectedListing.listingId,originalTitle:selectedOriginalTitle||selectedListing.title,selectedTitle,categoryName:selectedListing.categoryName,condition:selectedListing.condition,itemSpecifics:(titleResult?.itemSpecifics||selectedListing.itemSpecifics||[]).map(item=>({name:item.name,value:item.value})),sourceDescription:selectedLocalProduct?.snapshot.details.descriptionText||'',sellerNotes:selectedLocalProduct?.snapshot.details.sellerNotes||''},token));const saved=await persistContentOptimization(result);setNotice(`详情页已按 ${saved.sourceFacts.length} 条原始事实重新分类排版并自动保存，事实覆盖率 ${saved.validation.factCoverage}%；程序重启后会继续保留。`)}catch(reason){const display=readableError(reason,'AI详情内容生成或保存失败');setEbayError(display);attachAiServiceAction(display)}finally{setBusy('')}}
   const syncContentTranslation=async()=>{if(!contentResult||!currentContentTranslation)return;const pending=currentContentTranslation.segments.filter(segment=>segment.status!=='SYNCED');if(!pending.length){setNotice('中英文逐段翻译已经同步，无需重复翻译。');return}setBusy('translate-content');setEbayError('');try{const translated=await window.desktop.ebay.translateContent({segments:pending.map(segment=>({id:segment.id,english:segment.english}))});const updates=new Map(translated.segments.map(segment=>[segment.id,segment]));const segments=currentContentTranslation.segments.map(segment=>updates.get(segment.id)||segment);const translation={...translated,segments};await persistContentOptimization({...contentResult,englishDescription:currentEnglishDescription,translation,chineseReference:segments.map(segment=>segment.chinese).filter(Boolean).join('\n')});if(translated.error)setEbayError(`Qwen-MT Flash 翻译未完成：${translated.error}`);else setNotice(`Qwen-MT Flash 已同步并保存 ${translated.segments.length} 个变化段落，中英文编号、数量和顺序保持一致。`)}catch(reason){setEbayError(readableError(reason,'Qwen-MT Flash 翻译或保存失败'))}finally{setBusy('')}}
+  const syncOriginalInfoTranslation=async()=>{
+    if(!selectedListing||!currentOriginalInfoTranslation)return
+    const listingId=selectedListing.listingId
+    const pending=currentOriginalInfoTranslation.segments.filter(segment=>segment.status!=='SYNCED')
+    if(!pending.length)return
+    setOriginalInfoTranslationBusy(true)
+    setOriginalInfoTranslationError('')
+    try{
+      const translated=await window.desktop.ebay.translateContent({segments:pending.map(segment=>({id:segment.id,english:segment.english}))})
+      const updates=new Map(translated.segments.map(segment=>[segment.id,segment]))
+      const translation={...translated,segments:currentOriginalInfoTranslation.segments.map(segment=>updates.get(segment.id)||segment)}
+      setOriginalInfoTranslations(current=>({...current,[listingId]:translation}))
+      if(translated.error)setOriginalInfoTranslationError(`产品原始信息翻译失败：${translated.error}`)
+    }catch(reason){
+      setOriginalInfoTranslationError(readableError(reason,'产品原始信息翻译失败'))
+    }finally{
+      setOriginalInfoTranslationBusy(false)
+    }
+  }
   const editFinalEnglishDescription=(description:string)=>{
     setTitleResult(current=>current?{...current,description}:current)
     setContentResult(current=>current?{...current,englishDescription:description}:current)
@@ -6134,6 +6164,21 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
           <header><div><b>详情页与多语言核对</b><small>DeepSeek 负责英文内容优化；Qwen-MT Flash 按最终英文逐段翻译，中文仅用于内部核对。</small></div><button className="primary" disabled={!selectedTitle||busy==='optimize-content'} onClick={()=>void optimizeContent()}>{busy==='optimize-content'?'生成中…':contentResult?'重新生成内容方案':'生成详情内容方案'}</button></header>
           {contentResult||currentEnglishDescription?<>
             {contentResult&&<div className="ebay-content-validation"><article><small>事实覆盖率</small><b>{contentResult.validation.factCoverage}%</b><span>{contentResult.validation.coveredFactCount}/{contentResult.validation.sourceFactCount} 条</span></article><article><small>数字规格</small><b>{contentResult.validation.numericFactCount}</b><span>{contentResult.validation.missingNumericFacts.length?'存在遗漏':'全部保留'}</span></article><article><small>痛点解决</small><b>{contentResult.benefits.length}</b><span>均绑定事实依据</span></article><article><small>应用场景</small><b>{contentResult.scenarios.length}</b><span>均绑定事实依据</span></article><article className={contentResult.validation.passed?'passed':'failed'}><small>完整性门禁</small><b>{contentResult.validation.passed?'通过':'拦截'}</b><span>{contentResult.validation.unsupportedClaimCount?`${contentResult.validation.unsupportedClaimCount} 项已拦截`:'0 项无依据表达'}</span></article></div>}
+            <details className="ebay-content-facts ebay-original-info" onToggle={event=>{if(event.currentTarget.open)void loadOriginalInfoPreview()}}>
+              <summary>查看产品原始信息</summary>
+              <div className="ebay-original-info-body">
+                {titleFactsPreview&&<div className="ebay-original-info-source"><span>来源：{titleFactsPreview.source==='SERVER_PAGE'?'最新本地详情下载页':titleFactsPreview.source==='LOCAL_SNAPSHOT'?'本地快照（服务器详情暂不可用）':'暂无可用来源'}</span><time>读取于 {new Date(titleFactsPreview.fetchedAt).toLocaleString('zh-CN')}</time></div>}
+                {titleFactsPreview?.source==='LOCAL_SNAPSHOT'&&titleFactsPreview.failure&&<Notice tone="warning" className="ebay-original-info-source-warning">{describeEbayTitleFactsFailure(titleFactsPreview.failure)}</Notice>}
+                {titleFactsPreviewBusy?<LoadingState className="ebay-original-info-status" label="正在读取产品原始信息…"/>:titleFactsPreviewError||originalInfoReadFailure?<Notice tone="danger" className="ebay-original-info-error" role="alert"><b>产品原始信息读取失败</b><p>{titleFactsPreviewError||originalInfoReadFailure}</p><Button type="button" onClick={()=>void loadOriginalInfoPreview()}>重试读取</Button></Notice>:originalInfo&&(originalInfo.specs.length||originalInfo.features.length)?<>
+                  <div className="ebay-content-language-bar ebay-original-info-language-bar"><div><b>原始信息语言</b><small>中文仅供内部核对，不会写入 eBay</small></div><div className="ebay-translation-actions"><div className="ebay-translation-view" aria-label="产品原始信息语言"><Button type="button" className={originalInfoTranslationView==='ENGLISH'?'active':''} onClick={()=>setOriginalInfoTranslationView('ENGLISH')}>英文</Button><Button type="button" className={originalInfoTranslationView==='CHINESE'?'active':''} onClick={()=>setOriginalInfoTranslationView('CHINESE')}>中文</Button><Button type="button" className={originalInfoTranslationView==='BILINGUAL'?'active':''} onClick={()=>setOriginalInfoTranslationView('BILINGUAL')}>中英对照</Button></div><Button type="button" className={`ebay-translation-sync ${staleOriginalInfoTranslationCount?'pending':'synced'}`} disabled={!staleOriginalInfoTranslationCount||originalInfoTranslationBusy} onClick={()=>void syncOriginalInfoTranslation()}>{originalInfoTranslationBusy?'正在翻译…':staleOriginalInfoTranslationCount?`更新中文（${staleOriginalInfoTranslationCount}）`:'✓ 中文已同步'}</Button></div></div>
+                  {originalInfoTranslationError&&<Notice tone="danger" className="ebay-original-info-error" role="alert"><b>产品原始信息翻译失败</b><p>{originalInfoTranslationError}</p><Button type="button" disabled={originalInfoTranslationBusy} onClick={()=>void syncOriginalInfoTranslation()}>重试翻译</Button></Notice>}
+                  <div className="ebay-original-info-grid">
+                    {originalInfo.specs.length>0&&<section><h4>产品规格 <span>{originalInfo.specs.length} 条</span></h4><div>{originalInfo.specs.map((item,index)=>{const id=`S${String(index+1).padStart(3,'0')}`;const segment=currentOriginalInfoTranslation?.segments.find(item=>item.id===id);return <article key={`${item.key}:${item.value}:${index}`}>{originalInfoTranslationView!=='CHINESE'&&<p className="english"><b>{item.key}</b><span>{item.value}</span></p>}{originalInfoTranslationView!=='ENGLISH'&&<p className={`chinese ${segment?.status==='SYNCED'?'':'pending'}`}>{segment?.chinese||'中文待更新，请点击“更新中文”。'}</p>}</article>})}</div></section>}
+                    {originalInfo.features.length>0&&<section><h4>产品特点 <span>{originalInfo.features.length} 条</span></h4><div>{originalInfo.features.map((feature,index)=>{const id=`F${String(index+1).padStart(3,'0')}`;const segment=currentOriginalInfoTranslation?.segments.find(item=>item.id===id);return <article key={`${feature}:${index}`}>{originalInfoTranslationView!=='CHINESE'&&<p className="english">{feature}</p>}{originalInfoTranslationView!=='ENGLISH'&&<p className={`chinese ${segment?.status==='SYNCED'?'':'pending'}`}>{segment?.chinese||'中文待更新，请点击“更新中文”。'}</p>}</article>})}</div></section>}
+                  </div>
+                </>:<PrimitiveEmptyState className="ebay-original-info-status" title="最新本地详情中没有可展示的产品规格或产品特点。"/>}
+              </div>
+            </details>
             {contentResult&&<details className="ebay-content-facts"><summary>查看原始事实依据 · {contentResult.sourceFacts.length} 条</summary><div>{contentResult.sourceFacts.map(fact=><article key={fact.id}><em>{fact.id}</em><span><b>{fact.sourceLabel}</b><small>{fact.text}</small></span></article>)}</div></details>}
             {currentContentTranslation&&<div className="ebay-content-language-bar"><div><b>内容语言</b><small>中文仅供内部核对，不会写入 eBay</small></div><div className="ebay-translation-actions"><div className="ebay-translation-view"><button className={contentTranslationView==='ENGLISH'?'active':''} onClick={()=>setContentTranslationView('ENGLISH')}>英文</button><button className={contentTranslationView==='CHINESE'?'active':''} onClick={()=>setContentTranslationView('CHINESE')}>中文</button><button className={contentTranslationView==='BILINGUAL'?'active':''} onClick={()=>setContentTranslationView('BILINGUAL')}>中英对照</button></div><button className={`ebay-translation-sync ${staleContentTranslationCount?'pending':'synced'}`} disabled={!staleContentTranslationCount||busy==='translate-content'} onClick={()=>void syncContentTranslation()}>{busy==='translate-content'?'正在翻译…':staleContentTranslationCount?`更新中文（${staleContentTranslationCount}）`:'✓ 中文已同步'}</button></div></div>}
             {currentContentTranslation?.error&&<p className="ebay-translation-error">Qwen-MT Flash 上次未完成：{currentContentTranslation.error}</p>}

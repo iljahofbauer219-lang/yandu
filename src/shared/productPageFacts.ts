@@ -1,9 +1,38 @@
+import type { EbayContentTranslationResult, EbayOriginalInfoPreview } from './contracts'
+
 export interface ProductPageFacts {
   specs: Array<{ key: string; value: string }>
   features: string[]
   descriptionText: string
   imageAssets: string[]
   videoAssets?: string[]
+}
+
+export function pickProductPageOriginalInfo(facts: Pick<ProductPageFacts, 'specs' | 'features'>) {
+  return {
+    specs: facts.specs.map(item => ({ key: item.key.trim(), value: item.value.trim() })).filter(item => item.key && item.value),
+    features: facts.features.map(item => item.trim()).filter(Boolean)
+  }
+}
+
+export function productPageOriginalInfoTranslationSource(info: EbayOriginalInfoPreview) {
+  const specs = info.specs.map(item => ({ key: item.key.trim(), value: item.value.trim() })).filter(item => item.key && item.value)
+  return [
+    ...specs.map((item, index) => ({ id: `S${String(index + 1).padStart(3, '0')}`, english: `${item.key}: ${item.value}` })),
+    ...info.features.map(item => item.trim()).filter(Boolean).map((english, index) => ({ id: `F${String(index + 1).padStart(3, '0')}`, english }))
+  ]
+}
+
+export function reconcileProductPageOriginalInfoTranslation(info: EbayOriginalInfoPreview, translation: EbayContentTranslationResult): EbayContentTranslationResult {
+  const reusable = new Map<string, typeof translation.segments>()
+  for (const segment of translation.segments) reusable.set(segment.english, [...(reusable.get(segment.english) || []), segment])
+  const segments = productPageOriginalInfoTranslationSource(info).map(source => {
+    const pool = reusable.get(source.english) || []
+    const previous = pool.shift()
+    reusable.set(source.english, pool)
+    return previous ? { ...previous, id: source.id } : { id: source.id, english: source.english, chinese: '', sourceHash: '', status: 'STALE' as const }
+  })
+  return { ...translation, segments }
 }
 
 function decodeEntities(value: string): string {

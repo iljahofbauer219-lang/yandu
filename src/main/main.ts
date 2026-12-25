@@ -83,7 +83,7 @@ import { applyEbayMarketTermTranslations, isEbayMarketTermNumericSpec, isReliabl
 import { describeEbayGlossFailure } from '../shared/ebayGlossFailure'
 import { ebayTitleFactsKey } from '../shared/ebayTitleFacts'
 import { describeEbayTitleFactsFailure } from '../shared/ebayTitleFactsSource'
-import type { EbayTitleFactsFailure, EbayTitleFactsPreview, EbayTitleFactsSource } from '../shared/contracts'
+import type { EbayOriginalInfoPreview, EbayTitleFactsFailure, EbayTitleFactsPreview, EbayTitleFactsSource } from '../shared/contracts'
 import { selectEbayMarketResearchBackfillTargets } from '../shared/ebayMarketResearchBackfill'
 import { parseResearchQueryReply } from '../shared/ebayResearchQueryLlm'
 import { parseCoreTermTranslationReply, parseCoreTermsReply, type LocalCoreTerms } from '../shared/localCoreTerms'
@@ -175,7 +175,7 @@ import { autoUpdater } from 'electron-updater'
 import { reloadLinduoChatModels, shutdownAdvisorRuntime } from './advisor/AdvisorRuntime'
 import { auditEbayTitle } from '../shared/ebayTitleAudit'
 import { confirmedEbayMarketTerms } from '../shared/ebayMarketDecision'
-import { cleanPageDescriptionText, parseProductPageFacts } from '../shared/productPageFacts'
+import { cleanPageDescriptionText, parseProductPageFacts, pickProductPageOriginalInfo } from '../shared/productPageFacts'
 import { mergeMissingItemSpecifics, resolveContentPlanSource } from '../shared/contentPlanSource'
 import type { BrowserBounds, BrowserTranslationMode, CandidateUpdateRequest, CollectedOzonProduct, CollectedSupplyProduct, CollectionPreviewConfirmRequest, CollectionPreviewResult, CollectorPluginImportResult, CollectorPluginProduct, ComparisonImportRequest, ComparisonPromotionRequest, ComparisonUpdateRequest, ComplianceCategoryTemplateDraft, ComplianceCheckRequest, ComplianceDocumentDraft, ComplianceEnforcementStatus, ComplianceProductProfileDraft, ComplianceRecall, ComplianceReviewStatus, ComplianceRuleDraft, ComplianceSourceChangeDecision, ComplianceTaskStatus, EbayAcceptanceBatch, EbayAcceptanceCheck, EbayAcceptanceItemResult, EbayAcceptanceRunRequest, EbayAcceptanceScenarioResult, EbayBusinessPolicyKind, EbayContentOptimizationRecordInput, EbayContentOptimizationRequest, EbayContentTranslationRequest, EbayContentTranslationResult, EbayDirectoryProductSyncRequest, EbayDirectoryProductSyncResult, EbayImageCandidateReviewRequest, EbayImageGroundingRequest, EbayImageInspection, EbayImageInspectionReport, EbayImageRoleSuggestionRequest, EbayImageStage, EbayImageVisualInspectionReport, EbayImageVisualReviewInput, EbayListing, EbayLocalProduct, EbayLocalProductMedia, EbayLocalProductMediaUploadInput, EbayLocalProductSnapshotInput, EbayLocalProductUpdateInput, EbayLocalRevisionPreparationResult, EbayMarketKeywordStat, EbayMarketResearchDecisionRequest, EbayMarketResearchFinding, EbayMarketResearchRequest, EbayMarketResearchSnapshot, EbayOptimizationDraft, EbayOptimizationDraftInput, EbayOptimizationExportInput, EbayProductDetails, EbayPublishAuditEvent, EbayPublishComparisonItem, EbayPublishTask, EbaySellerHubAcceptanceSnapshot, EbayStageGroundingRequest, EbayStageStoryboardRequest, EbayTitleDecisionInput, EbayTitleOptimizationRequest, EbayTitleStageDraftInput, EbayVideoStudioRequest, EliminateRequest, ImageGenerationRequest, ImageGenerationResult, ImageModelProfile, ImportedProductImage, ImportedProductSource, InboundErpIntakeInput, InboundSnapshot, MarketplaceCredentialInput, MarketplaceMediaAssetType, MarketplacePlatformCode, MarketplacePublishDraftUpdate, NetworkStrategy, Platform, RealShiftRequest, SelectionDecision, SelectionImportRequest, SelectionTask, SelectionTaskDraft, SupplyPlatformCode, TaskProgress, WorkflowHistoryExport } from '../shared/contracts'
 
@@ -4501,22 +4501,23 @@ ipcMain.handle('ebay:report:import', async (_event, storeId:string) => {
 ipcMain.handle('ebay:optimize:title', (_event, request:EbayTitleOptimizationRequest) => ebayOptimizationService.optimizeTitle(request))
 
 // 原标优化事实源：优先重读中央服务器最新下载页（与描述优化同源），不可达回落调用方给的本地快照事实
-type ResolvedEbayTitleFacts={description:string;specifics:Array<{name:string;value:string}>;source:EbayTitleFactsSource;failure?:EbayTitleFactsFailure;pageId?:string;pageUrl?:string}
+type ResolvedEbayTitleFacts={description:string;specifics:Array<{name:string;value:string}>;originalInfo:EbayOriginalInfoPreview;source:EbayTitleFactsSource;failure?:EbayTitleFactsFailure;pageId?:string;pageUrl?:string}
 async function resolveEbayTitleFactsDetailed(listingId:string,accessToken:string,fallback:{description:string;specifics:Array<{name:string;value:string}>}):Promise<ResolvedEbayTitleFacts>{
   const hasLocal=Boolean(fallback.description.trim())||fallback.specifics.some(item=>item.name.trim()&&item.value.trim())
+  const originalInfo=pickProductPageOriginalInfo({specs:fallback.specifics.map(item=>({key:item.name,value:item.value})),features:[]})
   const palletProductId=listingId.startsWith('PALLET-')?listingId.slice('PALLET-'.length):''
   const record=palletProductId&&database?database.getSupplyDownload(palletProductId):undefined
   if(!record||record.status!=='DOWNLOADED'||!record.pageUrl){
-    return {...fallback,source:hasLocal?'LOCAL_SNAPSHOT':'NONE',failure:palletProductId?'NO_DOWNLOAD_RECORD':(hasLocal?undefined:'LOCAL_EMPTY')}
+    return {...fallback,originalInfo,source:hasLocal?'LOCAL_SNAPSHOT':'NONE',failure:palletProductId?'NO_DOWNLOAD_RECORD':(hasLocal?undefined:'LOCAL_EMPTY')}
   }
   const pageId=(record.pageUrl.match(/\/product-pages\/([A-Za-z0-9_-]+)/)||[])[1]||record.pageId||''
   const probed=await probeProductPageFacts(record.pageUrl,palletProductId,accessToken,true)
   if(probed.bundle){
     const description=cleanPageDescriptionText([probed.bundle.descriptionText,...probed.bundle.features].filter(Boolean).join('\n'))
     const specifics=probed.bundle.specs.map(item=>({name:item.key,value:item.value}))
-    if(description||specifics.length)return {description:description||fallback.description,specifics:specifics.length?specifics:fallback.specifics,source:'SERVER_PAGE',pageId,pageUrl:record.pageUrl}
+    if(description||specifics.length)return {description:description||fallback.description,specifics:specifics.length?specifics:fallback.specifics,originalInfo:pickProductPageOriginalInfo(probed.bundle),source:'SERVER_PAGE',pageId,pageUrl:record.pageUrl}
   }
-  return {...fallback,source:hasLocal?'LOCAL_SNAPSHOT':'NONE',failure:probed.failure||'PAGE_UNREACHABLE',pageId,pageUrl:record.pageUrl}
+  return {...fallback,originalInfo,source:hasLocal?'LOCAL_SNAPSHOT':'NONE',failure:probed.failure||'PAGE_UNREACHABLE',pageId,pageUrl:record.pageUrl}
 }
 async function resolveEbayTitleFacts(listingId:string,accessToken:string,fallback:{description:string;specifics:Array<{name:string;value:string}>}):Promise<{description:string;specifics:Array<{name:string;value:string}>}>{
   const facts=await resolveEbayTitleFactsDetailed(listingId,accessToken,fallback)
@@ -4546,7 +4547,8 @@ ipcMain.handle('ebay:title:facts-preview', async (_event, input:{storeId?:string
     descriptionChars:facts.description.trim().length,
     localSpecsCount:fallback.specifics.filter(item=>item.name.trim()&&item.value.trim()).length,
     localDescriptionChars:fallback.description.trim().length,
-    fetchedAt:new Date().toISOString()
+    fetchedAt:new Date().toISOString(),
+    originalInfo:facts.originalInfo
   }
 })
 interface ProductPageFactBundle { descriptionText:string; specs:Array<{key:string;value:string}>; features:string[]; imageAssets:string[]; videoAssets?:string[] }
