@@ -11,6 +11,8 @@ import { addressAfterPush } from './addressDraft'
 import { PageFrame, PagePortal } from './PageFrame'
 import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from './ui/primitives'
 import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
+import DevRuleModal from './DevRuleModal'
+import { DEV_RULE_REGISTRY, resolveDevRuleKey } from '../shared/devRules'
 import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
 import { MENU_PERMISSION_TREE, hasMenuAccess } from '../shared/menuPermissionTree'
@@ -1426,6 +1428,30 @@ export function App() {
   keepAliveRef.current.visit(page)
   const alive = (key: AppPage) => keepAliveRef.current.alive(key)
   const [ebayEntryTab, setEbayEntryTab] = useState<EbayWorkspaceTab|undefined>(undefined)
+  const [devRuleModalOpen,setDevRuleModalOpen]=useState(false)
+  const [ebayRuleLocation,setEbayRuleLocation]=useState<{activeTab:string|null;optimizeMode:string|null}>({activeTab:null,optimizeMode:null})
+  const [devRuleContent,setDevRuleContent]=useState('')
+  const [devRuleSavedContent,setDevRuleSavedContent]=useState('')
+  const [devRuleLoading,setDevRuleLoading]=useState(false)
+  const [devRuleSaving,setDevRuleSaving]=useState(false)
+  const [devRuleError,setDevRuleError]=useState('')
+  const activeDevRuleKey=resolveDevRuleKey({page,ebayTab:ebayRuleLocation.activeTab,optimizeMode:ebayRuleLocation.optimizeMode})
+  const loadDevRule=useCallback(async(pageKey:string)=>{
+    setDevRuleLoading(true);setDevRuleError('')
+    try{
+      const doc=await window.desktop.devRules.read(pageKey,getTokens()?.accessToken??'')
+      setDevRuleContent(doc.content);setDevRuleSavedContent(doc.content)
+    }catch(reason){setDevRuleError(readableError(reason,'开发规则读取失败（仅主帐号可用）'))}finally{setDevRuleLoading(false)}
+  },[])
+  useEffect(()=>{if(devRuleModalOpen&&activeDevRuleKey)void loadDevRule(activeDevRuleKey)},[devRuleModalOpen,activeDevRuleKey,loadDevRule])
+  const saveDevRule=async()=>{
+    if(!activeDevRuleKey||devRuleSaving)return
+    setDevRuleSaving(true);setDevRuleError('')
+    try{
+      const saved=await window.desktop.devRules.save(activeDevRuleKey,devRuleContent,getTokens()?.accessToken??'')
+      setDevRuleSavedContent(saved.content);setDevRuleContent(saved.content)
+    }catch(reason){setDevRuleError(readableError(reason,'开发规则保存失败'))}finally{setDevRuleSaving(false)}
+  }
   const [ebaySentPalletIds,setEbaySentPalletIds]=useState<ReadonlySet<string>>(()=>new Set())
   // 已送判定：跨店铺读本地产品+优品草稿的同源 listingId（PALLET-<货盘编号>）；产品在任一 eBay 环节即算已送，线上产品无同源字段不纳入。
   // 仅在货盘页可见时轮询刷新；读取失败保留上次标记，避免把已送误判为未送。
@@ -2615,6 +2641,7 @@ export function App() {
 
   return <div className="app-shell">
     <UpdateStatusPill />
+    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} content={devRuleContent} savedContent={devRuleSavedContent} loading={devRuleLoading} saving={devRuleSaving} error={devRuleError} onChange={setDevRuleContent} onSave={()=>void saveDevRule()} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>setDevRuleModalOpen(false)} />
     {updateHint && <div className="update-pill update-pill--info" role="status" aria-live="polite">
       <span>{updateHint}</span>
       <button type="button" className="update-pill-close" aria-label="关闭提示" onClick={() => setUpdateHint('')}>×</button>
@@ -2648,6 +2675,7 @@ export function App() {
         <button type="button" title="设置" onClick={() => setPage('system-admin')}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>设置
         </button>
+        {profile?.isOwner&&<button type="button" title="开发规则" onClick={()=>setDevRuleModalOpen(true)}>开发规则</button>}
         <button type="button" title="退出登录" onClick={()=>void signOut()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>退出
         </button>
@@ -2666,7 +2694,7 @@ export function App() {
       {/* 阶段 3.9：RAGFlow → MaxKB 30 天迁移公告 banner（截止 2026-09-23 隐藏） */}
       <MigrationBanner />
       {/* 导航功能统一直接渲染工作区，不使用占用顶部空间的全局页面头部。 */}
-      {alive('ebay')&&<PageFrame show={page==='ebay'}>{pageAllowed('ebay')&&<EbayPlatformWorkspace active={page==='ebay'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface} initialTab={ebayEntryTab} onOpenMyPallet={()=>setPage('ai-hub-my-pallet')} onOpenAmazonDataSource={()=>setPage('amazon-data-source')} onOpenLlmKeys={()=>setPage('llm-keys')}/>}</PageFrame>}
+      {alive('ebay')&&<PageFrame show={page==='ebay'}>{pageAllowed('ebay')&&<EbayPlatformWorkspace active={page==='ebay'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface} initialTab={ebayEntryTab} onOpenMyPallet={()=>setPage('ai-hub-my-pallet')} onOpenAmazonDataSource={()=>setPage('amazon-data-source')} onOpenLlmKeys={()=>setPage('llm-keys')} onDevRuleContextChange={setEbayRuleLocation}/>}</PageFrame>}
       {alive('ebay-search-collect')&&<PageFrame show={page==='ebay-search-collect'}>{pageAllowed('ebay-search-collect')&&<EbayPlatformWorkspace browserOnly workspace="search-collect" active={page==='ebay-search-collect'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface} initialTab="browser"/>}</PageFrame>}
       {alive('ie-browser')&&<PageFrame show={page==='ie-browser'}>{canMenu('menu.ie-browser')&&<IEBrowserPanel active={page==='ie-browser'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface}/>}</PageFrame>}
       {page==='ai-crossborder'&&canMenu('menu.crossborder')&&<section className="ai-crossborder-page">
@@ -3726,7 +3754,7 @@ const EBAY_WORKSPACE_TABS:Array<{id:EbayWorkspaceTab;name:string}>=[
 type EbayInfoToast={kind:'progress'|'success'|'warning'|'error';message:string}
 const ebayWorkspaceTabKey=(workspace:string)=>`ebay-workspace-tab:v1:${workspace}`
 
-function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initialTab,lockTitleMode,browserOnly,workspace='ebay',onOpenMyPallet,onOpenAmazonDataSource,onOpenLlmKeys}:{active:boolean;browserFullscreen:boolean;onBrowserSurface:(next:BrowserSurface|null)=>void;initialTab?:EbayWorkspaceTab;lockTitleMode?:boolean;browserOnly?:boolean;workspace?:string;onOpenMyPallet?:()=>void;onOpenAmazonDataSource?:()=>void;onOpenLlmKeys?:()=>void}) {
+function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initialTab,lockTitleMode,browserOnly,workspace='ebay',onOpenMyPallet,onOpenAmazonDataSource,onOpenLlmKeys,onDevRuleContextChange}:{active:boolean;browserFullscreen:boolean;onBrowserSurface:(next:BrowserSurface|null)=>void;initialTab?:EbayWorkspaceTab;lockTitleMode?:boolean;browserOnly?:boolean;workspace?:string;onOpenMyPallet?:()=>void;onOpenAmazonDataSource?:()=>void;onOpenLlmKeys?:()=>void;onDevRuleContextChange?:(ctx:{activeTab:string;optimizeMode:string})=>void}) {
   const { profile: sessionProfile } = useSession()
   const sessionOrgId = sessionProfile?.org?.id ?? ''
   // 顶栏刷新走整窗 reload：子页签读会话存储恢复，停在原页签重拉内容，不回落店铺采集；显式 initialTab（入口跳转）优先
@@ -3874,6 +3902,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   // 「保存并准备到 eBay」的保存加灌字段要跑十几秒，异步回来时只有会话没变才写回编辑器，避免幽灵重开或覆盖新打开的那一个。
   const publishEditorSession=useRef('')
   const [optimizeMode,setOptimizeMode]=useState<'title'|'image'|'content'|'video'|'pricing'>('title')
+  useEffect(()=>{onDevRuleContextChange?.({activeTab: activeTabState,optimizeMode})},[activeTabState,optimizeMode,onDevRuleContextChange])
   const [profitAssumptions,setProfitAssumptions]=useState<EbayProfitAssumptions>(defaultEbayProfitAssumptions)
   // 定时发布行黄位：美元价。USD 直显；CNY 按核算汇率折算；其余币种保留原币标识不假造美元
   const scheduledUsdPrice=(p:EbayLocalProduct):string=>{

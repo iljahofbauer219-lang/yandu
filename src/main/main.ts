@@ -28,6 +28,8 @@ import { mergeOrgAiSettingsIntoEnv, ORG_AI_SETTING_KEYS } from '../shared/aiSett
 import { SharedCandidateCoordinator } from './services/SharedCandidateCoordinator'
 import { SharedWorkflowCoordinator } from './services/SharedWorkflowCoordinator'
 import { registerSharedCandidateIpc } from './ipc/sharedCandidateIpc'
+import { registerDevRulesIpc } from './ipc/devRulesIpc'
+import { findRepoRootFrom } from './services/DevRulesService'
 import { resolveMacUpdaterZipPath } from './macUpdaterCache'
 import { hasFreeSpaceForUpdate, UPDATE_REQUIRED_FREE_BYTES } from './updateFreeSpace'
 import { attachUpdaterDiagnostics, formatDownloadProgress } from './updateDiagnostics'
@@ -3449,6 +3451,12 @@ registerSharedCandidateIpc({
   getWorkspace: () => workspace,
   getCoordinator: () => sharedCandidates,
   requireEditPermission: requireInboundEditPermission
+})
+registerDevRulesIpc({
+  handle: (channel, listener) => ipcMain.handle(channel, listener as never),
+  fetchImpl: (url, init) => net.fetch(url, init),
+  getServerUrl: () => readServerUrl(),
+  getRootDir: () => findRepoRootFrom(app.getAppPath()) || findRepoRootFrom(process.cwd())
 })
 const workflowOf = (): SharedWorkflowCoordinator => {
   if (!sharedWorkflow) throw new Error('共享工作流协调器尚未初始化')

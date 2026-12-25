@@ -14,6 +14,7 @@ import type { EbayTitleDecision, EbayTitleDecisionInput, EbayImageStage, EbaySta
 import type { EbayTitleFactsPreview } from '../shared/contracts'
 import type { WorkflowHistoryExport, WorkflowMigrationResult } from '../shared/contracts'
 import type { AdvisorDesktopApi } from '../shared/advisor'
+import type { DevRuleDocument } from '../shared/devRules'
 import type { AiEmployeeAskRequest, AiEmployeeChatModelProfile, AiEmployeePickResult } from '../shared/aiEmployee'
 import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowledge'
 import type { GuardianRunEvent, GuardianRunLog, GuardianSkill, GuardianSkillInput, GuardianState } from '../shared/kbGuardian'
@@ -66,6 +67,10 @@ declare global {
       serverConfig: {
         get(): Promise<string>
         set(url: string): Promise<string>
+      }
+      devRules: {
+        read(pageKey: string, accessToken: string): Promise<DevRuleDocument>
+        save(pageKey: string, content: string, accessToken: string): Promise<{ ok: boolean; content: string; relativePath: string; updatedAt: string }>
       }
       appInfo: {
         buildStamp(): Promise<{ version: string; builtAt: string } | null>

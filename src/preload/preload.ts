@@ -19,6 +19,7 @@ import type { AmazonDataSourceSearchResult, AmazonListingEvidence, AmazonMarketS
 import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowledge'
 import type { GuardianRetryRequest, GuardianRetryResult, GuardianRunEvent, GuardianRunLog, GuardianSkill, GuardianSkillInput, GuardianState } from '../shared/kbGuardian'
 import type { GigaPageExpiredNotice } from '../shared/gigaSession'
+import type { DevRuleDocument } from '../shared/devRules'
 
 contextBridge.exposeInMainWorld('desktop', {
   platform: ipcRenderer.sendSync('app:platform') as string,
@@ -59,6 +60,10 @@ contextBridge.exposeInMainWorld('desktop', {
   serverConfig: {
     get: (): Promise<string> => ipcRenderer.invoke('server-config:get'),
     set: (url: string): Promise<string> => ipcRenderer.invoke('server-config:set', url)
+  },
+  devRules: {
+    read: (pageKey: string, accessToken: string): Promise<DevRuleDocument> => ipcRenderer.invoke('dev-rules:read', pageKey, accessToken),
+    save: (pageKey: string, content: string, accessToken: string): Promise<{ ok: boolean; content: string; relativePath: string; updatedAt: string }> => ipcRenderer.invoke('dev-rules:write', pageKey, content, accessToken)
   },
   appInfo: {
     buildStamp: (): Promise<{ version: string; builtAt: string } | null> => ipcRenderer.invoke('app:build-stamp'),

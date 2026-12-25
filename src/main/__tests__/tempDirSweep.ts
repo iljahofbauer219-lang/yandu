@@ -24,6 +24,7 @@ export const testTempDirFamilies = [
   'realshift-test-user-data',
   'yandu-advisor-test-',
   'yandu-boot-',
+  'yandu-dev-rules-',
   'yandu-doc-e2e-'
 ]
 
