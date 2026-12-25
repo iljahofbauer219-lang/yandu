@@ -16,7 +16,7 @@ describe('readEbayProductDetails · 标题只取原文', () => {
   const body = ws.slice(start, ws.indexOf('async readEbayRevisionCore(', start))
   it('脚本分别回传原文浮层、页面标题、结构化名与 DOM 文本', () => {
     expect(start).toBeGreaterThan(-1)
-    expect(body).toContain("const domTitle=clean(document.querySelector('h1,[data-testid=\"x-item-title\"]')?.textContent||'');")
+    expect(body).toContain("const domTitle=clean((document.querySelector('.x-item-title__mainTitle')||document.querySelector('h1')||document.querySelector('[data-testid=\"x-item-title\"]'))?.textContent||'');")
     expect(body).toContain("const structuredName=clean(structuredProduct?.name||'');")
     expect(body).toContain("const originalOverlayText=clean(document.querySelector('.x-item-title__infoOverlay_content')?.textContent||'');")
     expect(body).toContain("const titleNodePresent=Boolean(document.querySelector('[data-testid=\"x-item-title\"],.x-item-title__mainTitle'));")
@@ -39,7 +39,7 @@ describe('readEbayActiveListingRow · 在售行标题不可信时回落物品页
     expect(body).not.toContain('if(row)return row')
   })
   it('物品页回落同样先取原文浮层与页面标题，结构化名与 DOM 文本只作回落', () => {
-    expect(body).toContain("const domTitle=clean((document.querySelector('h1,[data-testid=\"x-item-title\"]')||{}).textContent||'');")
+    expect(body).toContain("const domTitle=clean((document.querySelector('.x-item-title__mainTitle')||document.querySelector('h1')||document.querySelector('[data-testid=\"x-item-title\"]')||{}).textContent||'');")
     expect(body).toContain("const structuredName=clean((structured&&structured.name)||'');")
     expect(body).toContain("const originalOverlayText=clean((document.querySelector('.x-item-title__infoOverlay_content')||{}).textContent||'');")
     expect(body).toContain("const titleNodePresent=Boolean(document.querySelector('[data-testid=\"x-item-title\"],.x-item-title__mainTitle'));")

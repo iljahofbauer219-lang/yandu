@@ -28,6 +28,10 @@ describe('采集插件物品页标题原文优先接线', () => {
     expect(extractBody).toContain("const originalTitle=isItemPage?'':(linkOriginalTitle||fallbackTitle)")
   })
 
+  it('domText 取叶子标题节点，不取整容器拼接串（译文+提示+原文）', () => {
+    expect(extractBody).toContain('domText:clean((document.querySelector(\'.x-item-title__mainTitle\')||document.querySelector(\'h1\')||document.querySelector(\'[data-testid="x-item-title"]\'))?.textContent)')
+  })
+
   it('structuredTitleOf 只认 JSON-LD，不再回落带后缀的 og:title', () => {
     expect(structuredTitleOf).toContain('application/ld+json')
     expect(structuredTitleOf).not.toContain('og:title')
