@@ -21,6 +21,11 @@
 | `ebay-image` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 图片优化（`optimizeMode='image'`） | `docs/dev-rules/ebay-image.md` |
 | `ebay-video` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 视频生成（`optimizeMode='video'`） | `docs/dev-rules/ebay-video.md` |
 | `ebay-pricing` | AI跨境（eBay平台，`page='ebay'`）→ AI优化（`activeTab='optimize'`）→ 售价设定（`optimizeMode='pricing'`） | `docs/dev-rules/ebay-pricing.md` |
+| `ebay-browser` | AI跨境（eBay平台，`page='ebay'`）→ 店铺浏览（`activeTab='browser'`） | `docs/dev-rules/ebay-browser.md` |
+| `ebay-local` | AI跨境（eBay平台，`page='ebay'`）→ 本地产品（`activeTab='local'`） | `docs/dev-rules/ebay-local.md` |
+| `ebay-premium` | AI跨境（eBay平台，`page='ebay'`）→ 优品仓库（`activeTab='premium'`） | `docs/dev-rules/ebay-premium.md` |
+| `ebay-publish` | AI跨境（eBay平台，`page='ebay'`）→ 线上发布（`activeTab='publish'`） | `docs/dev-rules/ebay-publish.md` |
+| `ebay-library` | AI跨境（eBay平台，`page='ebay'`）→ 线上产品（`activeTab='library'`） | `docs/dev-rules/ebay-library.md` |
 
 ## 常用校验命令
 

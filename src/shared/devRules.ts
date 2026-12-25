@@ -37,6 +37,36 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     fileName: 'ebay-pricing.md',
     relativePath: 'docs/dev-rules/ebay-pricing.md',
     label: 'AI跨境（eBay平台）→ AI优化 → 售价设定'
+  },
+  'ebay-browser': {
+    pageKey: 'ebay-browser',
+    fileName: 'ebay-browser.md',
+    relativePath: 'docs/dev-rules/ebay-browser.md',
+    label: 'AI跨境（eBay平台）→ 店铺浏览'
+  },
+  'ebay-local': {
+    pageKey: 'ebay-local',
+    fileName: 'ebay-local.md',
+    relativePath: 'docs/dev-rules/ebay-local.md',
+    label: 'AI跨境（eBay平台）→ 本地产品'
+  },
+  'ebay-premium': {
+    pageKey: 'ebay-premium',
+    fileName: 'ebay-premium.md',
+    relativePath: 'docs/dev-rules/ebay-premium.md',
+    label: 'AI跨境（eBay平台）→ 优品仓库'
+  },
+  'ebay-publish': {
+    pageKey: 'ebay-publish',
+    fileName: 'ebay-publish.md',
+    relativePath: 'docs/dev-rules/ebay-publish.md',
+    label: 'AI跨境（eBay平台）→ 线上发布'
+  },
+  'ebay-library': {
+    pageKey: 'ebay-library',
+    fileName: 'ebay-library.md',
+    relativePath: 'docs/dev-rules/ebay-library.md',
+    label: 'AI跨境（eBay平台）→ 线上产品'
   }
 }
 
@@ -54,9 +84,20 @@ const EBAY_OPTIMIZE_RULE_MODES: Record<string, string> = {
   pricing: 'ebay-pricing'
 }
 
+const EBAY_TAB_RULE_PAGES: Record<string, string> = {
+  browser: 'ebay-browser',
+  local: 'ebay-local',
+  premium: 'ebay-premium',
+  publish: 'ebay-publish',
+  library: 'ebay-library'
+}
+
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {
-  if (location.page !== 'ebay' || location.ebayTab !== 'optimize' || !location.optimizeMode) return null
-  return EBAY_OPTIMIZE_RULE_MODES[location.optimizeMode] ?? null
+  if (location.page !== 'ebay' || !location.ebayTab) return null
+  if (location.ebayTab === 'optimize') {
+    return location.optimizeMode ? EBAY_OPTIMIZE_RULE_MODES[location.optimizeMode] ?? null : null
+  }
+  return EBAY_TAB_RULE_PAGES[location.ebayTab] ?? null
 }
 
 export function devRuleFileName(pageKey: unknown): string {

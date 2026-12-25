@@ -109,4 +109,25 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-title' ? 8 : 4)
     }
   })
+
+  it('5 个一级栏目规则文件已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 10 行齐全', () => {
+    const agents = readFileSync(agentsPath, 'utf8')
+    const mappingRows = agents.split('\n').filter(line => /^\| `ebay-[a-z]+` \|/.test(line))
+    expect(mappingRows).toHaveLength(10)
+    for (const [key, tab, label] of [
+      ['ebay-browser', 'browser', '店铺浏览'],
+      ['ebay-local', 'local', '本地产品'],
+      ['ebay-premium', 'premium', '优品仓库'],
+      ['ebay-publish', 'publish', '线上发布'],
+      ['ebay-library', 'library', '线上产品']
+    ] as const) {
+      expect(agents).toContain(`| \`${key}\` |`)
+      expect(agents).toContain(`activeTab='${tab}'`)
+      expect(agents).toContain(`docs/dev-rules/${key}.md`)
+      const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
+      expect(doc).toContain(`# 开发规则：AI跨境（eBay平台）→ ${label}`)
+      expect(doc).toContain(`pageKey：\`${key}\``)
+      expect(doc.match(/^## /gm)).toHaveLength(4)
+    }
+  })
 })
