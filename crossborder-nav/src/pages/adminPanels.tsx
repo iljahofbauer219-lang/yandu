@@ -990,7 +990,7 @@ export function ContentPanel() {
                         setAf({ category: a.category, title: a.title, summary: a.summary || '', contentHtml: a.contentHtml, sourceName: a.sourceName || '', sourceUrl: a.sourceUrl || '', tagsText: (a.tags || []).join(', '), isFeatured: a.isFeatured, isPremium: a.isPremium, status: a.status })
                         window.scrollTo({ top: 0, behavior: 'smooth' })
                       }}>编辑</button>
-                      <button type="button" className="yd-link-btn yd-danger" onClick={async () => { await apiRequest(`/v1/admin/content/articles/${a.id}`, { method: 'DELETE' }); await loadArticles() }}>删除</button>
+                      <button type="button" className="yd-link-btn yd-danger" onClick={async () => { setError(''); setNotice(''); try { await apiRequest(`/v1/admin/content/articles/${a.id}`, { method: 'DELETE' }); await loadArticles() } catch (e) { setError(e instanceof Error ? e.message : '删除失败') } }}>删除</button>
                     </td>
                   </tr>
                 ))}
@@ -1052,7 +1052,7 @@ export function ContentPanel() {
                         setCf({ title: c.title, summary: c.summary || '', level: c.level, category: c.category, isFree: c.isFree, priceYuan: String(c.priceCents / 100), status: c.status, lessons: c.lessons.map((l) => ({ title: l.title, videoUrl: l.videoUrl, isFree: l.isFree, durationSec: l.durationSec || 0 })) })
                         window.scrollTo({ top: 0, behavior: 'smooth' })
                       }}>编辑</button>
-                      <button type="button" className="yd-link-btn yd-danger" onClick={async () => { await apiRequest(`/v1/admin/content/courses/${c.id}`, { method: 'DELETE' }); await loadCourses() }}>删除</button>
+                      <button type="button" className="yd-link-btn yd-danger" onClick={async () => { setError(''); setNotice(''); try { await apiRequest(`/v1/admin/content/courses/${c.id}`, { method: 'DELETE' }); await loadCourses() } catch (e) { setError(e instanceof Error ? e.message : '删除失败') } }}>删除</button>
                     </td>
                   </tr>
                 ))}

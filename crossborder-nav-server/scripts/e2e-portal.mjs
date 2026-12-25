@@ -1037,6 +1037,200 @@ async function main() {
     )
     await snap(adminPage, '07-submission-review-state.png', true)
 
+    // #54 Round 5：角色定义与 token 解耦、权限实时生效、超管守卫、删除 404 零审计与定位审计、前端删除错误兜底
+    const auditsForTarget = async (targetId, action) => {
+      const r = await mustApi(`/admin/audit-logs?keyword=${encodeURIComponent(targetId)}&action=${encodeURIComponent(action)}&page=1&pageSize=100`, { token: adminToken })
+      return r.logs.filter((l) => l.targetId === targetId)
+    }
+    const r5RoleCode = `${ROLE_PFX}R5LIVE`.slice(0, 32)
+    const r5RoleRes = await mustApi('/admin/roles', {
+      method: 'POST', token: adminToken,
+      body: { code: r5RoleCode, name: `${TAG}R5实时权限角色`, permissionCodes: ['content:manage'] },
+    }, 201)
+    const r5RoleId = r5RoleRes.role.id
+    const u29Res = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: phoneAt(29), password: USER_PASSWORD, nickname: `${TAG}R5权限成员`, roleIds: [r5RoleId] },
+    }, 201)
+    const u30Res = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: phoneAt(30), password: USER_PASSWORD, nickname: `${TAG}R5超管甲`, roleIds: [superRoleId] },
+    }, 201)
+    const u31Res = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: phoneAt(31), password: USER_PASSWORD, nickname: `${TAG}R5超管乙`, roleIds: [superRoleId] },
+    }, 201)
+    const user29Id = u29Res.user.id
+    const user30Id = u30Res.user.id
+    const user31Id = u31Res.user.id
+    const r5Token = (await mustApi('/auth/login', { method: 'POST', body: { phone: phoneAt(29), password: USER_PASSWORD } })).token
+    const token30 = (await mustApi('/auth/login', { method: 'POST', body: { phone: phoneAt(30), password: USER_PASSWORD } })).token
+
+    const renameRoleR = await api(`/admin/roles/${r5RoleId}`, { method: 'PUT', token: adminToken, body: { name: `${TAG}R5已改名角色` } })
+    const meAfterRename = await api('/auth/me', { token: r5Token })
+    const artAfterRename = await api('/admin/content/articles', { token: r5Token })
+    assert(
+      renameRoleR.status === 200 && meAfterRename.status === 200 && artAfterRename.status === 200
+      && meAfterRename.data.user.permissions.includes('content:manage'),
+      'R5 角色定义仅改名不吊销成员既有 token，/auth/me 与受保护接口均保持 200',
+      JSON.stringify({ rename: renameRoleR.status, me: meAfterRename.status, art: artAfterRename.status }),
+    )
+
+    const stripPermR = await api(`/admin/roles/${r5RoleId}`, { method: 'PUT', token: adminToken, body: { permissionCodes: [] } })
+    const meAfterStrip = await api('/auth/me', { token: r5Token })
+    const artAfterStrip = await api('/admin/content/articles', { token: r5Token })
+    assert(
+      stripPermR.status === 200 && meAfterStrip.status === 200 && artAfterStrip.status === 403
+      && !meAfterStrip.data.user.permissions.includes('content:manage'),
+      'R5 角色权限收回后原 token 不失效（/auth/me 仍 200 且权限实时减少），受保护接口立即 403 而非 401',
+      JSON.stringify({ strip: stripPermR.status, me: meAfterStrip.status, art: artAfterStrip.status }),
+    )
+
+    const restorePermR = await api(`/admin/roles/${r5RoleId}`, { method: 'PUT', token: adminToken, body: { permissionCodes: ['content:manage'] } })
+    const artAfterRestore = await api('/admin/content/articles', { token: r5Token })
+    assert(
+      restorePermR.status === 200 && artAfterRestore.status === 200,
+      'R5 角色权限恢复后原 token 无需重新登录即恢复访问',
+      JSON.stringify({ restore: restorePermR.status, art: artAfterRestore.status }),
+    )
+
+    const u30AuditsBeforeSelf = (await mustApi(`/admin/audit-logs?keyword=${user30Id}&page=1&pageSize=100`, { token: adminToken })).total
+    const selfDisableR = await api(`/admin/users/${user30Id}/status`, { method: 'PATCH', token: token30, body: { status: 'DISABLED' } })
+    const selfStripSuperR = await api(`/admin/users/${user30Id}/roles`, { method: 'PUT', token: token30, body: { roleIds: [] } })
+    const u30AuditsAfterSelf = (await mustApi(`/admin/audit-logs?keyword=${user30Id}&page=1&pageSize=100`, { token: adminToken })).total
+    const u30AfterSelf = (await mustApi(`/admin/users?keyword=${phoneAt(30)}&page=1&pageSize=10`, { token: adminToken })).users.find((u) => u.id === user30Id)
+    const me30AfterSelf = await api('/auth/me', { token: token30 })
+    assert(
+      selfDisableR.status === 400 && selfDisableR.data.message === '不能停用当前登录的管理员账号'
+      && selfStripSuperR.status === 400 && selfStripSuperR.data.message === '不能移除自己的超级管理员角色'
+      && u30AuditsAfterSelf === u30AuditsBeforeSelf
+      && u30AfterSelf && u30AfterSelf.status === 'ACTIVE' && u30AfterSelf.roles.some((r) => r.code === 'SUPER_ADMIN')
+      && me30AfterSelf.status === 200,
+      'R5 测试超管自停用与自剥超管角色均 400 拒绝、零新增审计且账号/角色/会话状态不变',
+      JSON.stringify({ selfDisableR: selfDisableR.status, selfStripSuperR: selfStripSuperR.status, auditDelta: u30AuditsAfterSelf - u30AuditsBeforeSelf }),
+    )
+
+    const crossDisR = await api(`/admin/users/${user30Id}/status`, { method: 'PATCH', token: adminToken, body: { status: 'DISABLED' } })
+    const me30AfterDis = await api('/auth/me', { token: token30 })
+    const login30WhileDis = await api('/auth/login', { method: 'POST', body: { phone: phoneAt(30), password: USER_PASSWORD } })
+    const crossEnR = await api(`/admin/users/${user30Id}/status`, { method: 'PATCH', token: adminToken, body: { status: 'ACTIVE' } })
+    const u30StatusAudits = [
+      ...(await auditsForTarget(user30Id, 'user.disable')),
+      ...(await auditsForTarget(user30Id, 'user.enable')),
+    ]
+    assert(
+      crossDisR.status === 200 && crossDisR.data.user.status === 'DISABLED'
+      && me30AfterDis.status === 401
+      && login30WhileDis.status === 403 && login30WhileDis.data.message === '账号已被停用，请联系管理员'
+      && crossEnR.status === 200 && crossEnR.data.user.status === 'ACTIVE'
+      && u30StatusAudits.some((l) => l.action === 'user.disable' && l.detail?.status === 'DISABLED' && l.detail?.phone === phoneAt(30))
+      && u30StatusAudits.some((l) => l.action === 'user.enable' && l.detail?.status === 'ACTIVE' && l.detail?.phone === phoneAt(30)),
+      'R5 管理员跨账号停用/启用测试超管成功，旧 token 立即 401、停用态登录 403，审计 detail 含 phone 与 status',
+      JSON.stringify({ dis: crossDisR.status, oldMe: me30AfterDis.status, disLogin: login30WhileDis.status, en: crossEnR.status, auditN: u30StatusAudits.length }),
+    )
+
+    const raceRoleRs = await Promise.all([
+      api(`/admin/users/${user31Id}/roles`, { method: 'PUT', token: adminToken, body: { roleIds: [superRoleId] } }),
+      api(`/admin/users/${user31Id}/roles`, { method: 'PUT', token: adminToken, body: { roleIds: [superRoleId, noAuditRoleId] } }),
+      api(`/admin/users/${user31Id}/roles`, { method: 'PUT', token: adminToken, body: { roleIds: [superRoleId] } }),
+    ])
+    const u31AfterRace = (await mustApi(`/admin/users?keyword=${phoneAt(31)}&page=1&pageSize=10`, { token: adminToken })).users.find((u) => u.id === user31Id)
+    const u31RoleAudits = await auditsForTarget(user31Id, 'user.roles.update')
+    assert(
+      raceRoleRs.every((r) => r.status === 200)
+      && u31AfterRace && u31AfterRace.roles.some((r) => r.code === 'SUPER_ADMIN')
+      && u31RoleAudits.length === 3
+      && u31RoleAudits.every((l) => l.detail?.phone === phoneAt(31) && Array.isArray(l.detail?.beforeRoleCodes) && Array.isArray(l.detail?.roleCodes)),
+      'R5 真实库 3 路并发 PUT 用户角色在事务级咨询锁下全部 200 无 500，角色收敛且审计 detail 含 beforeRoleCodes/roleCodes/phone',
+      JSON.stringify({ statuses: raceRoleRs.map((r) => r.status), roleN: u31AfterRace?.roles.length, auditN: u31RoleAudits.length }),
+    )
+
+    const auditTotalBefore404 = (await mustApi('/admin/audit-logs?page=1&pageSize=1', { token: adminToken })).total
+    const missingIds = Array.from({ length: 4 }, () => `r5-missing-${randomBytes(8).toString('hex')}`)
+    const del404Rs = await Promise.all([
+      api(`/admin/categories/${missingIds[0]}`, { method: 'DELETE', token: adminToken }),
+      api(`/admin/sites/${missingIds[1]}`, { method: 'DELETE', token: adminToken }),
+      api(`/admin/content/articles/${missingIds[2]}`, { method: 'DELETE', token: adminToken }),
+      api(`/admin/content/courses/${missingIds[3]}`, { method: 'DELETE', token: adminToken }),
+    ])
+    const auditTotalAfter404 = (await mustApi('/admin/audit-logs?page=1&pageSize=1', { token: adminToken })).total
+    assert(
+      del404Rs.every((r) => r.status === 404) && auditTotalAfter404 === auditTotalBefore404,
+      'R5 分栏/网址/文章/课程删除不存在记录均返回 404 且审计总数零增长（失败不写审计）',
+      JSON.stringify({ statuses: del404Rs.map((r) => r.status), auditDelta: auditTotalAfter404 - auditTotalBefore404 }),
+    )
+
+    const r5TagHex = randomBytes(4).toString('hex')
+    const delArtTitle = `${TAG}R5真删文章${r5TagHex}`
+    const delCourseTitle = `${COURSE_TITLE_PFX}R5真删${r5TagHex}`.slice(0, 140)
+    const delArtCreated = await mustApi('/admin/content/articles', {
+      method: 'POST', token: r5Token,
+      body: { category: 'LEARN', title: delArtTitle, contentHtml: '<p>R5 删除定位测试</p>', tags: [TAG], status: 'DRAFT' },
+    }, 201)
+    const delCourseCreated = await mustApi('/admin/content/courses', {
+      method: 'POST', token: r5Token,
+      body: { title: delCourseTitle, summary: `${TAG}R5删除定位`, isFree: true, priceCents: 0, status: 'DRAFT', lessons: [] },
+    }, 201)
+    const delArtId = delArtCreated.article.id
+    const delCourseId = delCourseCreated.course.id
+    const realDelRs = await Promise.all([
+      api(`/admin/content/articles/${delArtId}`, { method: 'DELETE', token: r5Token }),
+      api(`/admin/content/courses/${delCourseId}`, { method: 'DELETE', token: r5Token }),
+    ])
+    const artDelAudits1 = await auditsForTarget(delArtId, 'article.delete')
+    const courseDelAudits1 = await auditsForTarget(delCourseId, 'course.delete')
+    assert(
+      realDelRs.every((r) => r.status === 200)
+      && artDelAudits1.length === 1 && artDelAudits1[0].detail?.title === delArtTitle
+      && courseDelAudits1.length === 1 && courseDelAudits1[0].detail?.title === delCourseTitle,
+      'R5 文章与课程真实删除 200 且各落 1 条含原 title 定位字段的删除审计（操作者为非超管测试角色）',
+      JSON.stringify({ statuses: realDelRs.map((r) => r.status), aN: artDelAudits1.length, cN: courseDelAudits1.length }),
+    )
+
+    const repeatDelRs = await Promise.all([
+      api(`/admin/content/articles/${delArtId}`, { method: 'DELETE', token: r5Token }),
+      api(`/admin/content/courses/${delCourseId}`, { method: 'DELETE', token: r5Token }),
+    ])
+    const artDelAudits2 = await auditsForTarget(delArtId, 'article.delete')
+    const courseDelAudits2 = await auditsForTarget(delCourseId, 'course.delete')
+    assert(
+      repeatDelRs.every((r) => r.status === 404)
+      && artDelAudits2.length === 1 && courseDelAudits2.length === 1,
+      'R5 已删文章/课程重复 DELETE 返回 404 且删除审计仍各仅 1 条不重复写',
+      JSON.stringify({ statuses: repeatDelRs.map((r) => r.status), aN: artDelAudits2.length, cN: courseDelAudits2.length }),
+    )
+
+    const uiArtTitle = `${TAG}R5界面删除兜底${r5TagHex}`
+    const uiArtCreated = await mustApi('/admin/content/articles', {
+      method: 'POST', token: r5Token,
+      body: { category: 'LEARN', title: uiArtTitle, contentHtml: '<p>R5 UI 删除错误展示</p>', tags: [TAG], status: 'DRAFT' },
+    }, 201)
+    const uiArtId = uiArtCreated.article.id
+    await openAdminTab(adminPage, '学习/资讯/视频发布', true)
+    const uiArtRow = adminPage.locator('table.yd-table tbody tr').filter({ hasText: uiArtTitle })
+    await uiArtRow.waitFor({ state: 'visible', timeout: 15000 })
+    const uiDelPattern = `**/v1/admin/content/articles/${uiArtId}`
+    let uiIntercepted = 0
+    await adminPage.route(uiDelPattern, async (route) => {
+      if (route.request().method() !== 'DELETE') return route.continue()
+      uiIntercepted++
+      await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ message: '文章不存在' }) })
+    })
+    const pageErrorsBeforeUiDel = pageErrors.length
+    try {
+      await uiArtRow.locator('button.yd-danger', { hasText: '删除' }).click()
+      await adminPage.locator('.yd-alert--error').filter({ hasText: '文章不存在' }).first().waitFor({ state: 'visible', timeout: 10000 })
+    } finally {
+      await adminPage.unroute(uiDelPattern)
+    }
+    const uiDelErrText = await adminPage.locator('.yd-alert--error').filter({ hasText: '文章不存在' }).first().innerText()
+    assert(
+      uiIntercepted === 1 && uiDelErrText.includes('文章不存在') && (await uiArtRow.count()) === 1
+      && pageErrors.length === pageErrorsBeforeUiDel,
+      'R5 前端文章删除失败（404）在页面内联展示错误文案、不崩溃且不产生未捕获 pageerror',
+      JSON.stringify({ uiIntercepted, uiDelErrText, pageErrorsDelta: pageErrors.length - pageErrorsBeforeUiDel }),
+    )
+
     const au1 = await mustApi('/admin/audit-logs?page=1&pageSize=20', { token: adminToken })
     const au2 = await mustApi('/admin/audit-logs?page=2&pageSize=20', { token: adminToken })
     assert(

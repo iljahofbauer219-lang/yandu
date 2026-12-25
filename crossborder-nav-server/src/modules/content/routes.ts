@@ -254,13 +254,16 @@ export async function registerContentRoutes(app: FastifyInstance) {
     return { article: updated }
   })
 
-  app.delete('/admin/content/articles/:id', { preHandler: requirePermissions('content:manage') }, async (req) => {
+  app.delete('/admin/content/articles/:id', { preHandler: requirePermissions('content:manage') }, async (req, reply) => {
     const { id } = req.params as { id: string }
-    const existing = await app.prisma.article.findUnique({ where: { id }, select: { title: true } })
-    await app.prisma.article.delete({ where: { id } }).catch(() => null)
-    if (existing) {
-      await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'article.delete', targetType: 'article', targetId: id, detail: { title: existing.title }, ip: req.ip })
+    let deleted
+    try {
+      deleted = await app.prisma.article.delete({ where: { id } })
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') return reply.code(404).send({ message: '文章不存在' })
+      throw err
     }
+    await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'article.delete', targetType: 'article', targetId: id, detail: { title: deleted.title }, ip: req.ip })
     return { ok: true }
   })
 
@@ -324,13 +327,16 @@ export async function registerContentRoutes(app: FastifyInstance) {
     return { course: updated }
   })
 
-  app.delete('/admin/content/courses/:id', { preHandler: requirePermissions('content:manage') }, async (req) => {
+  app.delete('/admin/content/courses/:id', { preHandler: requirePermissions('content:manage') }, async (req, reply) => {
     const { id } = req.params as { id: string }
-    const existing = await app.prisma.course.findUnique({ where: { id }, select: { title: true } })
-    await app.prisma.course.delete({ where: { id } }).catch(() => null)
-    if (existing) {
-      await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'course.delete', targetType: 'course', targetId: id, detail: { title: existing.title }, ip: req.ip })
+    let deleted
+    try {
+      deleted = await app.prisma.course.delete({ where: { id } })
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') return reply.code(404).send({ message: '课程不存在' })
+      throw err
     }
+    await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'course.delete', targetType: 'course', targetId: id, detail: { title: deleted.title }, ip: req.ip })
     return { ok: true }
   })
 }

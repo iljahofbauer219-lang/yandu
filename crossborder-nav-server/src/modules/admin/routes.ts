@@ -9,6 +9,7 @@ import { httpUrlSchema, isP2002, logoSchema, uniqueConflictTarget } from '../sit
 
 const ADMIN_SITE_NAME_CONFLICT_MESSAGE = '该分栏下已存在同名网址'
 const ADMIN_SITE_URL_CONFLICT_MESSAGE = '该网址在此分栏已有待审核或已收录记录'
+const SUPER_ADMIN_GUARD_LOCK_KEY = 732091827
 
 const idParams = z.object({ id: z.string().min(1) })
 const pagingQuery = z.object({
@@ -66,16 +67,29 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (id === req.currentUser!.id && status === 'DISABLED') {
       return reply.code(400).send({ message: '不能停用当前登录的管理员账号' })
     }
-    const target = await app.prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: { select: { code: true } } } } } })
-    if (!target) return reply.code(404).send({ message: '用户不存在' })
     const isActorSuper = req.currentUser!.roles.includes('SUPER_ADMIN')
-    if (!isActorSuper && target.roles.some((r) => r.role.code === 'SUPER_ADMIN')) {
-      return reply.code(403).send({ message: '仅超级管理员可修改超级管理员状态' })
-    }
-    const updated = await app.prisma.user.update({
-      where: { id },
-      data: { status, tokenVersion: { increment: 1 } },
+    const result = await app.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ locked: string | null }>>`SELECT pg_advisory_xact_lock(${SUPER_ADMIN_GUARD_LOCK_KEY}::bigint)::text AS "locked"`
+      const target = await tx.user.findUnique({ where: { id }, include: { roles: { include: { role: { select: { code: true } } } } } })
+      if (!target) return { ok: false as const, statusCode: 404 as const, message: '用户不存在' }
+      const targetIsSuper = target.roles.some((r) => r.role.code === 'SUPER_ADMIN')
+      if (!isActorSuper && targetIsSuper) {
+        return { ok: false as const, statusCode: 403 as const, message: '仅超级管理员可修改超级管理员状态' }
+      }
+      if (status === 'DISABLED' && target.status === 'ACTIVE' && targetIsSuper) {
+        const superCount = await tx.user.count({
+          where: { status: 'ACTIVE', roles: { some: { role: { code: 'SUPER_ADMIN' } } } },
+        })
+        if (superCount <= 1) return { ok: false as const, statusCode: 400 as const, message: '系统至少保留一名超级管理员' }
+      }
+      const updated = await tx.user.update({
+        where: { id },
+        data: { status, tokenVersion: { increment: 1 } },
+      })
+      return { ok: true as const, user: updated }
     })
+    if (!result.ok) return reply.code(result.statusCode).send({ message: result.message })
+    const updated = result.user
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id,
       action: status === 'DISABLED' ? 'user.disable' : 'user.enable',
@@ -94,38 +108,39 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const roles = await app.prisma.role.findMany({ where: { id: { in: uniqueRoleIds } } })
     if (roles.length !== uniqueRoleIds.length) return reply.code(400).send({ message: '包含不存在的角色' })
 
-    const target = await app.prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: true } } } })
-    if (!target) return reply.code(404).send({ message: '用户不存在' })
-    const hadSuper = target.roles.some((r) => r.role.code === 'SUPER_ADMIN')
-    const willHaveSuper = roles.some((r) => r.code === 'SUPER_ADMIN')
-    if (id === req.currentUser!.id && hadSuper && !willHaveSuper) {
-      return reply.code(400).send({ message: '不能移除自己的超级管理员角色' })
-    }
-    if (!req.currentUser!.roles.includes('SUPER_ADMIN') && (hadSuper || willHaveSuper)) {
-      return reply.code(403).send({ message: '仅超级管理员可授予或调整超级管理员角色' })
-    }
-
+    const isActorSuper = req.currentUser!.roles.includes('SUPER_ADMIN')
     const roleResult = await app.prisma.$transaction(async (tx) => {
-      if (hadSuper && !willHaveSuper) {
+      await tx.$queryRaw<Array<{ locked: string | null }>>`SELECT pg_advisory_xact_lock(${SUPER_ADMIN_GUARD_LOCK_KEY}::bigint)::text AS "locked"`
+      const target = await tx.user.findUnique({ where: { id }, include: { roles: { include: { role: { select: { code: true } } } } } })
+      if (!target) return { ok: false as const, statusCode: 404 as const, message: '用户不存在' }
+      const hadSuper = target.roles.some((r) => r.role.code === 'SUPER_ADMIN')
+      const willHaveSuper = roles.some((r) => r.code === 'SUPER_ADMIN')
+      if (id === req.currentUser!.id && hadSuper && !willHaveSuper) {
+        return { ok: false as const, statusCode: 400 as const, message: '不能移除自己的超级管理员角色' }
+      }
+      if (!isActorSuper && (hadSuper || willHaveSuper)) {
+        return { ok: false as const, statusCode: 403 as const, message: '仅超级管理员可授予或调整超级管理员角色' }
+      }
+      if (target.status === 'ACTIVE' && hadSuper && !willHaveSuper) {
         const superCount = await tx.user.count({
           where: { status: 'ACTIVE', roles: { some: { role: { code: 'SUPER_ADMIN' } } } },
         })
-        if (superCount <= 1) return { error: '系统至少保留一名超级管理员' as const }
+        if (superCount <= 1) return { ok: false as const, statusCode: 400 as const, message: '系统至少保留一名超级管理员' }
       }
       await tx.userRole.deleteMany({ where: { userId: id } })
       await tx.userRole.createMany({ data: uniqueRoleIds.map((roleId) => ({ userId: id, roleId })) })
       await tx.user.update({ where: { id }, data: { tokenVersion: { increment: 1 } } })
-      return { error: null }
+      return { ok: true as const, phone: target.phone, beforeRoleCodes: target.roles.map((r) => r.role.code) }
     })
-    if (roleResult.error) return reply.code(400).send({ message: roleResult.error })
+    if (!roleResult.ok) return reply.code(roleResult.statusCode).send({ message: roleResult.message })
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id,
       action: 'user.roles.update',
       targetType: 'user',
       targetId: id,
       detail: {
-        phone: target.phone,
-        beforeRoleCodes: target.roles.map((r) => r.role.code),
+        phone: roleResult.phone,
+        beforeRoleCodes: roleResult.beforeRoleCodes,
         roleCodes: roles.map((r) => r.code),
       },
       ip: req.ip,
@@ -303,7 +318,6 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         await tx.rolePermission.deleteMany({ where: { roleId: id } })
         await tx.rolePermission.createMany({ data: perms.map((p) => ({ roleId: id, permissionId: p.id })) })
       }
-      await tx.user.updateMany({ where: { roles: { some: { roleId: id } } }, data: { tokenVersion: { increment: 1 } } })
     })
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id,
@@ -392,9 +406,20 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { id } = idParams.parse(req.params)
     const count = await app.prisma.navSite.count({ where: { categoryId: id } })
     if (count > 0) return reply.code(400).send({ message: `分栏下还有 ${count} 个网址，请先移走或删除后再删分栏` })
-    await app.prisma.navCategory.delete({ where: { id } }).catch(() => null)
+    let deleted
+    try {
+      deleted = await app.prisma.navCategory.delete({ where: { id } })
+    } catch (err) {
+      const code = (err as { code?: string }).code
+      if (code === 'P2025') return reply.code(404).send({ message: '分栏不存在' })
+      if (code === 'P2003') {
+        const currentCount = await app.prisma.navSite.count({ where: { categoryId: id } })
+        return reply.code(400).send({ message: currentCount > 0 ? `分栏下还有 ${currentCount} 个网址，请先移走或删除后再删分栏` : '分栏下还有网址，请先移走或删除后再删分栏' })
+      }
+      throw err
+    }
     await writeAudit(app.prisma, {
-      actorId: req.currentUser!.id, action: 'category.delete', targetType: 'category', targetId: id, ip: req.ip,
+      actorId: req.currentUser!.id, action: 'category.delete', targetType: 'category', targetId: id, detail: { name: deleted.name, code: deleted.code }, ip: req.ip,
     })
     return { ok: true }
   })
@@ -517,9 +542,15 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   app.delete('/sites/:id', { preHandler: requirePermissions('site:manage') }, async (req, reply) => {
     const { id } = idParams.parse(req.params)
-    await app.prisma.navSite.delete({ where: { id } }).catch(() => null)
+    let deleted
+    try {
+      deleted = await app.prisma.navSite.delete({ where: { id } })
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') return reply.code(404).send({ message: '网址不存在' })
+      throw err
+    }
     await writeAudit(app.prisma, {
-      actorId: req.currentUser!.id, action: 'site.delete', targetType: 'site', targetId: id, ip: req.ip,
+      actorId: req.currentUser!.id, action: 'site.delete', targetType: 'site', targetId: id, detail: { name: deleted.name, url: deleted.url }, ip: req.ip,
     })
     return { ok: true }
   })

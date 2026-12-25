@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { hashPassword, verifyPassword } from '../../auth/password.js'
 import { authenticate } from '../../auth/guards.js'
@@ -28,7 +29,13 @@ function hashSmsCode(code: string, jwtSecret: string): string {
   return createHash('sha256').update(`${jwtSecret}:${code}`).digest('hex')
 }
 
-async function verifySmsCode(prisma: FastifyInstance['prisma'], jwtSecret: string, phone: string, scene: string, code: string) {
+async function checkSmsCodeForConsumption(
+  prisma: FastifyInstance['prisma'],
+  jwtSecret: string,
+  phone: string,
+  scene: string,
+  code: string,
+): Promise<string> {
   const record = await prisma.smsCode.findFirst({
     where: { phone, scene, consumedAt: null },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -50,15 +57,19 @@ async function verifySmsCode(prisma: FastifyInstance['prisma'], jwtSecret: strin
     }
     throw Object.assign(new Error('验证码不正确'), { statusCode: 400 })
   }
-  const consumed = await prisma.smsCode.updateMany({
-    where: { id: record.id, consumedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } },
+  return record.id
+}
+
+async function consumeSmsCode(tx: Prisma.TransactionClient, recordId: string, phone: string, scene: string) {
+  const consumed = await tx.smsCode.updateMany({
+    where: { id: recordId, consumedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } },
     data: { consumedAt: new Date() },
   })
   if (consumed.count !== 1) {
     throw Object.assign(new Error('验证码已被使用或已失效，请重新获取'), { statusCode: 400 })
   }
-  await prisma.smsCode.updateMany({
-    where: { phone, scene, consumedAt: null, id: { not: record.id } },
+  await tx.smsCode.updateMany({
+    where: { phone, scene, consumedAt: null, id: { not: recordId } },
     data: { consumedAt: new Date() },
   })
 }
@@ -147,38 +158,44 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
     if (await app.prisma.user.findUnique({ where: { phone } })) {
       return reply.code(409).send({ message: '该手机号已注册，请直接登录' })
     }
-    await verifySmsCode(app.prisma, opts.jwtSecret, phone, 'REGISTER', code)
+    const userRole = await app.prisma.role.findUnique({ where: { code: 'USER' } })
+    if (!userRole) throw Object.assign(new Error('默认角色未初始化'), { statusCode: 500 })
 
-    const userRole = await app.prisma.role.findUniqueOrThrow({ where: { code: 'USER' } })
+    const passwordHash = hashPassword(password)
+    const recordId = await checkSmsCodeForConsumption(app.prisma, opts.jwtSecret, phone, 'REGISTER', code)
+    let user
     try {
-      const user = await app.prisma.user.create({
-        data: {
-          phone,
-          passwordHash: hashPassword(password),
-          nickname: `用户${phone.slice(-4)}`,
-          roles: { create: [{ roleId: userRole.id }] },
-        },
+      user = await app.prisma.$transaction(async (tx) => {
+        await consumeSmsCode(tx, recordId, phone, 'REGISTER')
+        const created = await tx.user.create({
+          data: {
+            phone,
+            passwordHash,
+            nickname: `用户${phone.slice(-4)}`,
+            roles: { create: [{ roleId: userRole.id }] },
+          },
+        })
+        return tx.user.update({ where: { id: created.id }, data: { lastLoginAt: new Date() } })
       })
-      await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
-      await writeAudit(app.prisma, {
-        actorId: user.id,
-        action: 'user.register',
-        targetType: 'user',
-        targetId: user.id,
-        detail: { phone },
-        ip: req.ip,
-      })
-      const token = await reply.jwtSign(
-        { sub: user.id, phone: user.phone, tokenVersion: user.tokenVersion },
-        { expiresIn: opts.jwtExpiresIn },
-      )
-      return { token, user: await loadPublicUser(app.prisma, user.id) }
     } catch (err) {
       if ((err as { code?: string }).code === 'P2002') {
         return reply.code(409).send({ message: '该手机号已注册，请直接登录' })
       }
       throw err
     }
+    await writeAudit(app.prisma, {
+      actorId: user.id,
+      action: 'user.register',
+      targetType: 'user',
+      targetId: user.id,
+      detail: { phone },
+      ip: req.ip,
+    })
+    const token = await reply.jwtSign(
+      { sub: user.id, phone: user.phone, tokenVersion: user.tokenVersion },
+      { expiresIn: opts.jwtExpiresIn },
+    )
+    return { token, user: await loadPublicUser(app.prisma, user.id) }
   })
 
   app.post('/auth/login', async (req, reply) => {
@@ -214,10 +231,20 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
     const { phone, code, password } = resetBody.parse(req.body)
     const user = await app.prisma.user.findUnique({ where: { phone } })
     if (!user) return reply.code(400).send({ message: '该手机号尚未注册' })
-    await verifySmsCode(app.prisma, opts.jwtSecret, phone, 'RESET_PASSWORD', code)
-    await app.prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash: hashPassword(password), tokenVersion: { increment: 1 } },
+    if (user.status !== 'ACTIVE') {
+      return reply.code(403).send({ message: '账号已被停用，请联系管理员' })
+    }
+    const passwordHash = hashPassword(password)
+    const recordId = await checkSmsCodeForConsumption(app.prisma, opts.jwtSecret, phone, 'RESET_PASSWORD', code)
+    await app.prisma.$transaction(async (tx) => {
+      await consumeSmsCode(tx, recordId, phone, 'RESET_PASSWORD')
+      const updated = await tx.user.updateMany({
+        where: { id: user.id, status: 'ACTIVE' },
+        data: { passwordHash, tokenVersion: { increment: 1 } },
+      })
+      if (updated.count !== 1) {
+        throw Object.assign(new Error('账号已被停用，请联系管理员'), { statusCode: 403 })
+      }
     })
     await writeAudit(app.prisma, {
       actorId: user.id,
