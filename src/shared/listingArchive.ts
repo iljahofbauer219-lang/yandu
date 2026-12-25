@@ -60,6 +60,38 @@ export function upsertBatchDetailed(archive: ListingBatchRecord[], batch: Listin
   return { batches, truncated: dropped.length }
 }
 
+const LISTING_TASK_STATUSES = new Set<ListingTaskStatus>(['pending', 'running', 'done', 'failed', 'interrupted'])
+
+function isListingTaskRecord(value: unknown): value is ListingTaskRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const task = value as Record<string, unknown>
+  return typeof task.id === 'string'
+    && typeof task.siteId === 'string'
+    && typeof task.siteLabel === 'string'
+    && typeof task.languageCode === 'string'
+    && typeof task.status === 'string'
+    && LISTING_TASK_STATUSES.has(task.status as ListingTaskStatus)
+    && typeof task.content === 'string'
+    && (task.error === undefined || task.error === null || typeof task.error === 'string')
+}
+
+/** 结构守卫：合法 JSON 但字段残缺的历史/外部写入归档会在恢复与渲染时抛错打穿根 ErrorBoundary，读取时过滤 */
+export function isListingBatchRecord(value: unknown): value is ListingBatchRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const batch = value as Record<string, unknown>
+  return typeof batch.id === 'string'
+    && batch.id.length > 0
+    && typeof batch.createdAt === 'number'
+    && Number.isFinite(batch.createdAt)
+    && typeof batch.material === 'string'
+    && Array.isArray(batch.siteIds)
+    && batch.siteIds.every(item => typeof item === 'string')
+    && Array.isArray(batch.langCodes)
+    && batch.langCodes.every(item => typeof item === 'string')
+    && Array.isArray(batch.tasks)
+    && batch.tasks.every(isListingTaskRecord)
+}
+
 /** 恢复载入：未完成的在途状态一律转「已中断」，可单包重试 */
 export function normalizeBatchForRestore(batch: ListingBatchRecord): ListingBatchRecord {
   return {

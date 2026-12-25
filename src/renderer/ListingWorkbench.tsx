@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import AIMessageContent from './AIMessageContent'
 import { baseLanguageCode, buildListingQuery, findListingLanguage, LISTING_LANGUAGES, LISTING_MATERIAL_TERMS, LISTING_SITES } from '../shared/listingLocales'
-import { LISTING_ARCHIVE_KEY, normalizeBatchForRestore, summarizeBatch, upsertBatch } from '../shared/listingArchive'
+import { LISTING_ARCHIVE_KEY, isListingBatchRecord, normalizeBatchForRestore, summarizeBatch, upsertBatch } from '../shared/listingArchive'
 import type { ListingBatchRecord, ListingTaskRecord, ListingTaskStatus } from '../shared/listingArchive'
 import { defaultLanguagesForSites, formatDraftAsMaterial, formatExtractedAsMaterial, siteIdsForMarketplace } from '../shared/listingBridge'
 import type { ListingDraftEntry } from '../shared/listingBridge'
@@ -61,7 +61,7 @@ function loadArchive(): ListingBatchRecord[] {
   try {
     const raw = localStorage.getItem(LISTING_ARCHIVE_KEY)
     const items: unknown = raw ? JSON.parse(raw) : []
-    return Array.isArray(items) ? (items as ListingBatchRecord[]) : []
+    return Array.isArray(items) ? items.filter(isListingBatchRecord) : []
   } catch {
     return []
   }
