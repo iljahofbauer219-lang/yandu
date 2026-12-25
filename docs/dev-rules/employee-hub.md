@@ -40,19 +40,21 @@ pageKey：`employee-hub`　对应文件：`docs/dev-rules/employee-hub.md`
     - 若卡片配置了 `targetPage`（仅视觉传媒部 3 张卡有）→ 调 `onOpenPage?.(agent.targetPage)`（可选链调用） → App 直接 `setPage(targetPage)`（`onOpenPage` 里**不先调 `pageAllowed`**，而是靠目标页渲染处自己的 `pageAllowed` 兜底：`image-studio` 与 `realshift` 在 App.tsx L2879–2880 渲染处查 `pageAllowed` = `menu.art.studio`/`menu.art.realshift`；`ai-video` 落到 L2738 的 `page==='ai-video'` 入口页，要求 `canMenu('menu.video')`，进去后还要再点卡才进 `ai-video-watch`（Watch Skill 解析）或 `ai-video-resource`（Resource2Skill 蒸馏）——**不是**跳 `'ai-art'`（`ai-art` 是另一张视觉传媒汇总页），也**不是**直达 `ai-video-watch`）。
     - 若没有 `targetPage`（营运部、Listing精造师等智能体卡）→ 调 `onEnterAgent(agent.name)`（单参调用，第二个 `prefillQuery` 参数为 `undefined`）。
 
-- `navigateEmployeePosition` 路由映射（App.tsx L1535–1542、挂载 L2742–2744，核心硬编码规则）：
+- `navigateEmployeePosition` 路由映射（App.tsx L1550–1557、保活挂载 L2757–2759，核心硬编码规则）：
   ```
   const navigateEmployeePosition = (name: string, prefillQuery?: string) => {
-    if (prefillQuery) sessionStorage.setItem('aiEmployee.hubPrefill', prefillQuery)
+    publishEmployeeHubPrefill(prefillQuery, sessionStorage, () => {
+      try { window.dispatchEvent(new Event(EMPLOYEE_HUB_PREFILL_EVENT)) } catch { /* ignore */ }
+    })
     if (name === '知识库守卫') setPage('ai-employee-guardian')
     else if (name === 'Listing精造师') setPage('ai-employee-listing')
     else setPage('ai-employee-workspace')
   }
   ```
-  - 落地页与 `position` prop 对应关系：
-    - `page='ai-employee-guardian'`（L2744）→ `<AIEmployee position="知识库守卫" onBackToHub={() => setPage('ai-employee')} onNavigatePosition={navigateEmployeePosition}/>`（`PAGE_PERM` = `'menu.employee'`，保活）。
-    - `page='ai-employee-listing'`（L2743）→ `<AIEmployee position="Listing精造师" initialTab="workbench" .../>`（`PAGE_PERM` = `'menu.employee'`，保活，默认落 `workbench` tab）。
-    - `page='ai-employee-workspace'`（L2742）→ `<AIEmployee position="选品调研员" .../>`（`PAGE_PERM` = `'menu.employee'`，保活）。**这里 `position` 是硬编码字符串 `"选品调研员"`，根本不读传入的 `name`**！
+  - 落地页与 `position` prop 对应关系（三处 `<AIEmployee>` 均包在 `<PageFrame show={page==='...'}>` 内保活，组件内通过 `PageVisibilityContext` 读取可见性）：
+    - `page='ai-employee-guardian'`（L2759）→ `<AIEmployee position="知识库守卫" onBackToHub={() => setPage('ai-employee')} .../>`（`PAGE_PERM` = `'menu.employee'`，保活）。
+    - `page='ai-employee-listing'`（L2758）→ `<AIEmployee position="Listing精造师" initialTab="workbench" .../>`（`PAGE_PERM` = `'menu.employee'`，保活，默认落 `workbench` tab）。
+    - `page='ai-employee-workspace'`（L2757）→ `<AIEmployee position="选品调研员" .../>`（`PAGE_PERM` = `'menu.employee'`，保活）。**这里 `position` 是硬编码字符串 `"选品调研员"`，根本不读传入的 `name`**！
 
 - 顶部输入框发送与空提交提示（`handleSubmit`，L46–55）：
   - `text = query.trim()` 为空时弹原生 `alert('请输入任务描述，或从下方场景入口 / 最佳实践 / 商品库中选择一项开始')` 并 return（按钮本身 `disabled` 拦了鼠标，但 Cmd/Ctrl+Enter 键盘路径或程序调用会走到这里）。
@@ -65,17 +67,21 @@ pageKey：`employee-hub`　对应文件：`docs/dev-rules/employee-hub.md`
   - 最佳实践 4 项映射：`宠物美容刷选品分析` → `researcher`；`Listing 六段长文样例` → `listing`；`知识库增量更新` → `guardian`（→ `知识库守卫` → `ai-employee-guardian`）；`竞品差异化分析` → `competitor`（→ `竞品分析员` → 落 `ai-employee-workspace` 选品调研员！）。
   - 总结规律：凡 `agentNameBySlug(...)` 解析结果**不是**精确的 `'知识库守卫'` 或 `'Listing精造师'`（例如 `图片设计师`、`产品定价员`、`物流精算师`、`竞品分析员`）的全部落入 `else` 分支进 `ai-employee-workspace` 并显示「选品调研员」。
 
-- 预填键 `aiEmployee.hubPrefill` 的生产与消费（**重要保活陷阱，已核实源码**）：
-  - 生产端 `navigateEmployeePosition`（App.tsx L1536–1537）：只在 `prefillQuery` truthy（非空字符串）时写 `sessionStorage.setItem('aiEmployee.hubPrefill', prefillQuery)`；**当 `prefillQuery` 为 `undefined`/空时不清除旧值**！
-  - 消费端 `src/renderer/AIEmployee.tsx:464-476` 的 `useEffect`（**依赖数组是 `[]`，只在组件首次 mount 时执行一次**）：读 `sessionStorage.getItem('aiEmployee.hubPrefill')` → 若 `pending && pending.trim()` 则 `setDraft(pending.trim())` 并 `setActiveTab('home')`（切回首页 tab，**不自动发送**，让用户确认后再发）→ 只要 `pending` 非空串（哪怕 trim 后为空）就 `sessionStorage.removeItem('aiEmployee.hubPrefill')`。
-  - 两个叠加后果（改这块前必须理解）：
-    1. 顶部输入框和选商品弹窗传的 prefill **首次进入未挂载的工作台**时会正常填进 `draft`；但因为三个 `AIEmployee` 工作台都是 `PageFrame` **保活挂载**的（去过一次后切回 Hub 再进来，组件不重新 mount，`useEffect([])` 不再跑），**第二次及以后从 Hub 发送任务/选商品跳回已挂载的工作台时，预填文本不会出现在输入框里，而是残留在 `sessionStorage['aiEmployee.hubPrefill']` 里**——直到下次整窗刷新/应用重启或工作台被卸载重挂时才突然被消费填进 `draft`（延迟串话！）。而且期间如果点了一个不带 prefill 的部门卡，由于生产端不清旧键，那条陈旧 prefill 还会继续留着等下次重挂时冒出来。
-    2. 目标页三岗位已各有专属 `position`（`选品调研员`/`Listing精造师`/`知识库守卫`），把 `Listing精造师` 的 prefill 送到正确页没问题；但点「最佳实践 → 知识库增量更新」时 `prefillQuery` 是 `undefined` 所以只跳 `ai-employee-guardian` 不预填，行为自洽。
+- 预填键 `aiEmployee.hubPrefill` 的生产与消费（**双端可见性门禁机制，已根治旧版保活预填缺陷**）：
+  - 共享纯模块 `src/renderer/employeePrefill.ts`（浏览器安全、无 Node 依赖）导出 `EMPLOYEE_HUB_PREFILL_KEY = 'aiEmployee.hubPrefill'`、`EMPLOYEE_HUB_PREFILL_EVENT = 'yd:employee-hub-prefill'`，以及 `publishEmployeeHubPrefill` / `consumeEmployeeHubPrefill` / `useEmployeeHubPrefill`；守卫测试 `src/renderer/__tests__/employeePrefill.test.tsx` 覆盖纯函数、保活多实例与源码接线。
+  - 生产端 `publishEmployeeHubPrefill(prefillQuery, sessionStorage, dispatch)`：当 `prefillQuery` 非空且 `trim()` 非空时 `setItem` 写入原文；当 `prefillQuery` 为 `undefined`、空串或纯空白时一律 `removeItem` 清掉旧键（点部门卡/场景/最佳实践不留脏键）；随后无论写或清都执行 `dispatch`（App.tsx 中即 `window.dispatchEvent(new Event(EMPLOYEE_HUB_PREFILL_EVENT))`）。storage 抛错被 `try/catch` 静默吞掉，不阻断跳转。
+  - 消费端 `src/renderer/AIEmployee.tsx` 调用 `useEmployeeHubPrefill(text => { setDraft(text); setActiveTab('home') })`：hook 内部 `useContext(PageVisibilityContext)` 取当前工作台可见性 `pageVisible`（值即外层 `<PageFrame show>` 的 `show`），`useEffect` 依赖数组为 `[pageVisible]`：
+    1. 只有 `pageVisible === true`（首次挂载可见、或保活中 `PageFrame show` 从 `false` 变 `true` 重新切入）才立即执行一次 `consume()` 并注册 `window.addEventListener(EMPLOYEE_HUB_PREFILL_EVENT, consume)`；`pageVisible` 变 `false`（切回 Hub 或切去其它岗位）时 cleanup 移除该监听。
+    2. `consumeEmployeeHubPrefill` 只要读到非空串 `pending`（哪怕纯空白）就**立即 `removeItem`**，返回 `pending.trim()`（空白返回 `null`）；只有返回非空文本时才回调 `setDraft(text)` 并 `setActiveTab('home')`（切回首页 tab 让用户确认后再发，**绝不自动调用 `send()`**）；返回 `null` 时不动 `draft` 也不动 `activeTab`。
+  - 多岗位隔离与保活行为保证：
+    1. 从 Hub 发送任务（含首次、以及工作台已挂载后切回 Hub 的第二次及以后）时，隐藏保活实例均未挂载监听、不会抢键；目标 `PageFrame` 切为 `show=true` 后由目标工作台在 `[pageVisible]` effect 中立即消费并清键，无需整窗刷新或卸载重挂。
+    2. 若目标工作台当前已处于可见态，生产端派发的 `EMPLOYEE_HUB_PREFILL_EVENT` 会被其已注册的监听器同步消费；隐藏岗位监听已移除，不会串收其它岗位 prefill。
+    3. 点不带 prefill 的部门卡/场景/最佳实践时，生产端先把旧键 `removeItem`，目标激活消费得到 `null`，因此既不会冒出陈旧 prefill，也不会清空用户在该工作台内存里已有的草稿或打断其当前 `activeTab`（例如 Listing 默认/停留的 `workbench` 不被无 prefill 跳转覆盖）。目标页三岗位已各有专属 `position`（`选品调研员`/`Listing精造师`/`知识库守卫`），`Listing精造师` 的 prefill 只进 `ai-employee-listing`；点「最佳实践 → 知识库增量更新」时 `prefillQuery` 是 `undefined`，只跳 `ai-employee-guardian` 不预填。
 
 - 两个弹窗的构成与关闭行为：
   - 技能选择器弹窗（L167–172）：`{showSkillModal && <SkillSelector employeeName="选品调研员" onClose={() => setShowSkillModal(false)} />}`。**只传两个 props**：`employeeName` 硬编码为 `'选品调研员'` 和 `onClose`。它**不传 `onSelectSkill` 之类的回填回调给 Hub**——技能选择/查看逻辑完全封装在 `SkillSelector` 组件内部，选中技能不会写回 Hub 的 `query` 输入框，也不会触发 Hub 的 `onEnterAgent` 跳转（Skills 列表与详情由 `SkillSelector.tsx` 自己管理）。
   - 商品库弹窗（L175–193）：外层 `<div className="ai-employee-modal-backdrop" role="dialog" aria-modal="true" aria-label="商品库" onClick={() => setShowProductModal(false)}>`，内层 `<div className="ai-employee-modal ai-employee-modal-wide" onClick={e => e.stopPropagation()}>`（点内容区阻止冒泡，点遮罩或关闭按钮关闭）。内嵌 `<ProductLibrary onSelect={handleProductSelect} onClose={() => setShowProductModal(false)} />`。
-  - 选中商品 `handleProductSelect(item)`（L68–71）：先 `setShowProductModal(false)` 关弹窗，再调 `` onEnterAgent(agentNameBySlug('researcher'), `请基于已选商品「${item.title}」分析跨境市场机会…`) ``——固定发给「选品调研员」，prefill 文案为 `` `请基于已选商品「${item.title}」分析跨境市场机会…` ``（结尾带省略号字符 `…`），同样受上述 `aiEmployee.hubPrefill` 保活消费限制。
+  - 选中商品 `handleProductSelect(item)`（L68–71）：先 `setShowProductModal(false)` 关弹窗，再调 `` onEnterAgent(agentNameBySlug('researcher'), `请基于已选商品「${item.title}」分析跨境市场机会…`) ``——固定发给「选品调研员」，prefill 文案为 `` `请基于已选商品「${item.title}」分析跨境市场机会…` ``（结尾带省略号字符 `…`），同样走上述 `publishEmployeeHubPrefill` 写入 + 可见态 `PageVisibilityContext` 消费并立即清键的机制（工作台已保活时再次选商品也能即时覆盖填入 `draft`）。
   - 弹窗与原生浏览器视图的兼容性：商品库弹窗带了 `role="dialog"`、`aria-modal="true"` 和 `-backdrop` class，能被全局 `modalSuppression.ts` 正确识别并抑制底层原生 `WebContentsView`；`SkillSelector` 内部若也用了同类 backdrop/dialog 标记同理。
 
 ## 3. 硬门禁与禁止事项
@@ -87,7 +93,7 @@ pageKey：`employee-hub`　对应文件：`docs/dev-rules/employee-hub.md`
 - 未上线岗位的展示诚实性：`竞品分析员`、`产品定价员`、`类目优选员` 当前 `readiness: 'coming-soon'`，部门卡置灰不可点是产品刻意设计——不得为了让它们「能点」而在 Hub 里放开 `live` 限制跳 `ai-employee-workspace`（那样会把用户送进「选品调研员」岗位冒充竞品/定价/类目分析，严重误导）。同样，场景入口与最佳实践里指向这些岗位或 `图片设计师`/`物流精算师` 的条目当前会落到选品调研员，若要修「点了成本核算却进选品调研员」问题，正确方案是为目标岗位建独立 `AppPage`/路由（或带 `position` 参数导航）并配置对应权限与规则文件，**不能**在 `navigateEmployeePosition` 里简单把 slug 当 `position` 塞进 `AIEmployee`（`AIEmployee` 只支持白名单内已适配的岗位工作台，且权限 `PAGE_PERM` 与规则映射需同步）。
 - `prefillQuery` 与 `sessionStorage` 使用纪律：
   - `aiEmployee.hubPrefill` 是跨页一次性传参通道，值不进入 URL、不持久到 localStorage。
-  - 修改预填传递逻辑时**必须同时改生产端（`navigateEmployeePosition` 无 prefill 时清理旧键）和消费端（把 `[]` mount-only 改为能在保活重新激活时消费的机制，例如监听 `active`/`page` 或自定义事件，消费后立刻 `removeItem`）**，只改一端会造成「跳过去没填，下次刷新突然填出来」的延迟串话 bug。修改涉及 `AIEmployee.tsx` 前，必须先完整阅读对应目标岗位的规则文件（`employee-researcher.md` / `employee-listing.md` / `employee-guardian.md`）。
+  - 修改预填传递逻辑时**必须同时改生产端（`navigateEmployeePosition` 经 `publishEmployeeHubPrefill` 在无 prefill/纯空白时 `removeItem` 清旧键并派发 `EMPLOYEE_HUB_PREFILL_EVENT`）和消费端（`useEmployeeHubPrefill` 以 `PageVisibilityContext` 的 `pageVisible` 为门禁，在保活重新激活与可见事件两条路径消费，消费后立刻 `removeItem`）**，两端必须同步演进，不得只改一端造成「跳过去没填、刷新才冒出」的跨次污染，也不得绕过 `pageVisible` 让隐藏保活实例抢读 `sessionStorage` 键；预填只准 `setDraft` + `setActiveTab('home')`，禁止在消费回调里自动 `send()`。修改涉及 `AIEmployee.tsx` 前，必须先完整阅读对应目标岗位的规则文件（`employee-researcher.md` / `employee-listing.md` / `employee-guardian.md`）。
 - 弹窗 props 契约不可乱接：`SkillSelector` 目前契约就是 `{ employeeName, onClose }`，不要给它传一个它根本不读的 `onSelectSkill` 就以为「在 Hub 选技能能填进输入框」——若要实现「选技能回填任务输入框」，需先改 `SkillSelector` 接口并同步 preload/类型/测试。商品库弹窗必须保留 `role="dialog"` 与 `ai-employee-modal-backdrop` class，否则原生浏览器视图遮挡弹窗；点遮罩关闭与内层 `stopPropagation` 都要保留。
 - `onOpenPage` 直接 `setPage` 的边界：Hub 的 `onOpenPage` 是 App 内联 `target => setPage(target as AppPage)`，不经过 `pageAllowed`；因此 `CrossborderAgentGrid` / `agentCategories` 里给卡片配 `targetPage` 时只能填真实存在的 `AppPage`（如 `'image-studio'`、`'realshift'`、`'ai-video'`），禁止填未挂载的路由字符串导致主内容区空白。
 - 规则粒度边界：本 Hub 内部没有子路由 tab（部门分组只是静态标题，不是 tab），统一对应 `employee-hub` 一篇规则；三个岗位工作台各有独立 `page` 与专属规则文件，不要把 Hub 规则与岗位工作台规则合并。
@@ -107,5 +113,5 @@ pageKey：`employee-hub`　对应文件：`docs/dev-rules/employee-hub.md`
 - 错误与空态表现：Hub 自身不发业务 IPC/HTTP 请求（商品数据请求由子组件 `ProductLibrary` 内部发起并自行展示其加载/错误态；技能列表由 `SkillSelector` 内部加载并自行展示），Hub 本身没有 `[role="alert"]` 错误横幅、没有 loading spinner、没有全局空态组件——当某组卡片数组为空时只是少渲染几行卡片，不会显示「暂无数据」。除空提交 `window.alert` 外，页面操作失败（如 `sessionStorage` quota 满）被 `try { ... } catch { /* ignore quota */ }` 静默吞掉，不弹错。
 - 持久化与存储键清单：
   - Hub 组件自身 state（`query`、`showSkillModal`、`showProductModal`）**只存在内存**：因 Hub 不在 `PageFrame` 内、不保活，切去任何其它 `page`（哪怕打开商品库选了商品跳转）再返回 Hub，输入框 `query` 必清空、弹窗必关闭。
-  - Hub 唯一**间接**写入的 sessionStorage 键（通过 App 的 `navigateEmployeePosition`）：`sessionStorage['aiEmployee.hubPrefill']`（字符串，存非空 prefill 文本）。写入后由目标 `AIEmployee` 组件 mount 时消费并 `removeItem`；受保活 `useEffect([])` 影响，可能短暂残留直到下次工作台挂载（见第 2 节陷阱说明，禁止其它模块乱用这个键当长期存储）。
+  - Hub 唯一**间接**写入的 sessionStorage 键（通过 App 的 `navigateEmployeePosition`）：`sessionStorage['aiEmployee.hubPrefill']`（字符串，存非空 prefill 文本）。写入后由当前可见的目标 `AIEmployee`（`PageVisibilityContext` 为 true）在激活 effect 或预填事件回调中立即消费并 `removeItem`；无 prefill 导航时生产端也会先 `removeItem` 清旧键，正常消费完成后键必为 `null`、不残留到刷新或重启（禁止其它模块乱用这个键当长期存储）。
   - Hub 不读写 localStorage。跨页相关的 App 级 sessionStorage 键 `yd:last-page` 会记录 `'ai-employee'`（重启恢复时若 `pageReachable` 通过则回 Hub，否则回退首个可访问栏目）；侧栏栏目记忆 `sectionMemory` 记录 AI员工栏目上次所在的成员页（`ai-employee` 或三岗位 `page` 之一），决定下次点侧栏「AI员工」落点。

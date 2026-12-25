@@ -5,6 +5,7 @@ import ListingWorkbench from './ListingWorkbench'
 import WorkbenchSkillConfig from './WorkbenchSkillConfig'
 import ProductLibraryDrawer from './ProductLibraryDrawer'
 import ExecutionPanel from './ExecutionPanel'
+import { useEmployeeHubPrefill } from './employeePrefill'
 import { addProductItem, type ProductLibraryItem } from '../shared/productLibrary'
 import type { AiEmployeeAttachment, AiEmployeeChatModelProfile } from '../shared/aiEmployee'
 import { SELECTION_ANALYSIS_REQUEST, applyAmazonFinancialPreset, applyCnyPurchasePriceUsd, applyPlatformToRequest, assessExtractionEvidence, buildAmazonFinancialPreset, buildProductBasicsBlock, buildProductIdentityLock, buildSelectionInfoText, extractSupplyFacts, normalizeSelectionReport, reportPlatform, sanitizeSelectionReportEvidence, selectionGenerationGate, userEditedProfitFieldMeta, validateSelectionReportEvidence, validateSelectionReportIdentity, validateSelectionReportPlatform, type ExtractedProductInfo, type ProfitFieldKey } from '../shared/selectionExtract'
@@ -459,21 +460,11 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
     historyIdRef.current = historyId
   }, [historyId])
 
-  // P0 阶段:Hub 主页跳转过来时可携带 prefillQuery,通过 sessionStorage 暂存
-  // 消费规则：进入时填入 draft,保持 home tab,并清空暂存(避免下次刷新时重复填充)
-  useEffect(() => {
-    try {
-      const pending = sessionStorage.getItem('aiEmployee.hubPrefill')
-      if (pending && pending.trim()) {
-        setDraft(pending.trim())
-        // 始终切到首页,让用户确认后再发送(避免误触发)
-        setActiveTab('home')
-      }
-      if (pending) sessionStorage.removeItem('aiEmployee.hubPrefill')
-    } catch { /* ignore quota / private mode */ }
-    // 仅在 mount 时消费一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // Hub 预填：仅当前工作台可见（PageVisibilityContext 为 true）时消费并监听预填事件；填入 draft 并回 home 页，不自动发送
+  useEmployeeHubPrefill(text => {
+    setDraft(text)
+    setActiveTab('home')
+  })
 
   // 兼容此前已经保存的“完整 Markdown 报告已输出至 /tmp/...”回复：
   // 恢复正文后重新保存历史条目，因此当前页面和「工作档案」同步可见完整报告。

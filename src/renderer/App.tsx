@@ -11,6 +11,7 @@ import { SECTION_HOME_PAGES } from './sectionMemory'
 import { RENDERABLE_EXTRA_PAGES, resolveProfileLandingTarget } from './pageLanding'
 import { addressAfterPush } from './addressDraft'
 import { PageFrame, PagePortal } from './PageFrame'
+import { EMPLOYEE_HUB_PREFILL_EVENT, publishEmployeeHubPrefill } from './employeePrefill'
 import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from './ui/primitives'
 import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
 import DevRuleModal from './DevRuleModal'
@@ -1545,11 +1546,11 @@ export function App() {
     }
   }, [refreshBusy])
   // AI员工独立工作台：角色 chips 行跨工作台导航（占位员工在组件层灰态，不会触达）
-  // 支持可选的预填 query：通过 sessionStorage 暂存，AIEmployee mount 时消费并清空
+  // 支持可选的预填 query：非空暂存、空值清旧键并派发事件；AIEmployee 仅在可见态消费并立即 removeItem
   const navigateEmployeePosition = (name: string, prefillQuery?: string) => {
-    if (prefillQuery) {
-      try { sessionStorage.setItem('aiEmployee.hubPrefill', prefillQuery) } catch { /* ignore quota */ }
-    }
+    publishEmployeeHubPrefill(prefillQuery, sessionStorage, () => {
+      try { window.dispatchEvent(new Event(EMPLOYEE_HUB_PREFILL_EVENT)) } catch { /* ignore */ }
+    })
     if (name === '知识库守卫') setPage('ai-employee-guardian')
     else if (name === 'Listing精造师') setPage('ai-employee-listing')
     else setPage('ai-employee-workspace')
