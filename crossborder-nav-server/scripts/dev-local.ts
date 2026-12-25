@@ -43,7 +43,7 @@ await execFileAsync(path.join(rootDir, 'node_modules/.bin/prisma'), ['migrate', 
   env: { ...process.env, DATABASE_URL: databaseUrl },
 })
 
-const prismaUrl = `${databaseUrl}?connection_limit=1`
+const prismaUrl = `${databaseUrl}?connection_limit=1&pgbouncer=true`
 const prisma = new PrismaClient({ datasources: { db: { url: prismaUrl } } })
 const data = JSON.parse(readFileSync(path.join(rootDir, 'prisma/seed-data.json'), 'utf8')) as SeedData
 const adminPhone = process.env.ADMIN_INITIAL_PHONE || '13800000001'
