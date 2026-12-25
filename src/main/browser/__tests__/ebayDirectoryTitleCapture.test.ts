@@ -24,7 +24,7 @@ describe('readEbayDirectoryProducts · 网格卡标题只取原文', () => {
   })
 
   it('主进程侧用共享纯函数定标题，标题不可信即跳过该商品', () => {
-    expect(ws).toContain("import { isPlausibleEbayTitle, pickEbayGridOriginalTitle, pickEbayOriginalTitle } from '../../shared/ebayOriginalTitle'")
+    expect(ws).toContain("import { isPlausibleEbayTitle, pickEbayGridOriginalTitle, pickEbayOriginalTitle, resolveEbayPluginItemTitle } from '../../shared/ebayOriginalTitle'")
     expect(body).toContain('const title=pickEbayGridOriginalTitle(titleCandidates)')
     expect(body).toContain('if(!title)continue')
     expect(body).toContain("originalTitle:title,translatedTitle:'',originalTitleVerified:true,titleSource:'EBAY_STORE_LINK'")

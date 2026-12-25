@@ -70,3 +70,35 @@ export function pickEbayGridOriginalTitle(candidates: EbayGridTitleCandidates): 
   }
   return ''
 }
+
+/**
+ * 采集插件物品页分支：页内脚本只回传候选与机翻标记，定标题在这里离线可复算。
+ * 机翻态（zh 会话 / 存在 [data-codex-translated]）下 JSON-LD 与 DOM 都是译文，只信原文浮层与 document.title；
+ * 两者皆缺时宁可判未验证（main.ts 闸口中文拦下），不得把译文标 originalTitleVerified。
+ */
+export interface EbayPluginItemTitleOptions {
+  machineTranslated?: boolean
+  translatedTitle?: string | null
+}
+
+export interface EbayPluginItemTitleResolution {
+  title: string
+  originalTitle: string
+  translatedTitle: string
+  originalTitleVerified: boolean
+  titleSource: 'EBAY_STRUCTURED_DATA' | 'UNVERIFIED_PAGE_TEXT'
+}
+
+export function resolveEbayPluginItemTitle(candidates: EbayTitleCandidates, options: EbayPluginItemTitleOptions = {}): EbayPluginItemTitleResolution {
+  const trusted = options.machineTranslated ? { ...candidates, structuredName: null, domText: null } : candidates
+  const title = pickEbayOriginalTitle(trusted)
+  const plausible = isPlausibleEbayTitle(title)
+  const translated = clean(options.translatedTitle)
+  return {
+    title: plausible ? title : '',
+    originalTitle: plausible ? title : '',
+    translatedTitle: translated && translated !== title ? translated : '',
+    originalTitleVerified: plausible,
+    titleSource: plausible ? 'EBAY_STRUCTURED_DATA' : 'UNVERIFIED_PAGE_TEXT',
+  }
+}

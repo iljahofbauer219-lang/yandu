@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EBAY_TITLE_MAX_LENGTH, isPlausibleEbayTitle, pickEbayGridOriginalTitle, pickEbayOriginalTitle } from '../ebayOriginalTitle'
+import { EBAY_TITLE_MAX_LENGTH, isPlausibleEbayTitle, pickEbayGridOriginalTitle, pickEbayOriginalTitle, resolveEbayPluginItemTitle } from '../ebayOriginalTitle'
 
 /**
  * 用户口径（2026-12-17）：「线上产品」显示的标题必须与 eBay 实际刊登的标题一致。
@@ -97,5 +97,54 @@ describe('pickEbayGridOriginalTitle', () => {
   it('归一空白，并按 anchor 文本、title 属性依次回落', () => {
     expect(pickEbayGridOriginalTitle({ cardTitleText: null, imageAlt: null, anchorText: '  Running   Boards \n Side Step ' })).toBe('Running Boards Side Step')
     expect(pickEbayGridOriginalTitle({ anchorTitleAttribute: 'Fixed Running Boards' })).toBe('Fixed Running Boards')
+  })
+})
+
+describe('resolveEbayPluginItemTitle（采集插件物品页分支）', () => {
+  const ORIGINAL = 'Running Boards For 2018-2025 Jeep Wrangler JL 20-26 Gladiator JT 4 Doors'
+  const TRANSLATED = '适用于 2018-2025 Jeep Wrangler JL 的跑板侧踏板'
+
+  it('中文机翻态只认原文浮层与 document.title，JSON-LD 译文不得标已验证', () => {
+    const resolved = resolveEbayPluginItemTitle(
+      { titleNodePresent: true, documentTitle: `${ORIGINAL} | eBay`, originalOverlayText: ORIGINAL, structuredName: TRANSLATED, domText: TRANSLATED },
+      { machineTranslated: true, translatedTitle: TRANSLATED }
+    )
+    expect(resolved.title).toBe(ORIGINAL)
+    expect(resolved.originalTitleVerified).toBe(true)
+    expect(resolved.titleSource).toBe('EBAY_STRUCTURED_DATA')
+    expect(resolved.translatedTitle).toBe(TRANSLATED)
+  })
+
+  it('中文机翻态缺浮层与 document.title 时宁可判未验证，也不把 JSON-LD 译文当原文', () => {
+    const resolved = resolveEbayPluginItemTitle(
+      { titleNodePresent: true, documentTitle: '', originalOverlayText: '', structuredName: TRANSLATED, domText: TRANSLATED },
+      { machineTranslated: true, translatedTitle: TRANSLATED }
+    )
+    expect(resolved.title).toBe('')
+    expect(resolved.originalTitleVerified).toBe(false)
+    expect(resolved.titleSource).toBe('UNVERIFIED_PAGE_TEXT')
+  })
+
+  it('非机翻态按原文优先级全链回落，JSON-LD 原文可标已验证', () => {
+    const resolved = resolveEbayPluginItemTitle({ titleNodePresent: true, documentTitle: '', originalOverlayText: '', structuredName: ORIGINAL, domText: '' })
+    expect(resolved.title).toBe(ORIGINAL)
+    expect(resolved.originalTitleVerified).toBe(true)
+  })
+
+  it('超 80 字符上限一律判不可信：标题清空、未验证、来源降级', () => {
+    const polluted = `${ORIGINAL} 显示原刊登标题原文 ${ORIGINAL}`
+    expect(polluted.length).toBeGreaterThan(EBAY_TITLE_MAX_LENGTH)
+    const resolved = resolveEbayPluginItemTitle({ titleNodePresent: true, originalOverlayText: polluted, documentTitle: polluted })
+    expect(resolved.title).toBe('')
+    expect(resolved.originalTitleVerified).toBe(false)
+    expect(resolved.titleSource).toBe('UNVERIFIED_PAGE_TEXT')
+  })
+
+  it('无标题节点（错误/验证页）不认标题；译文与原文相同不重复挂译文', () => {
+    const resolved = resolveEbayPluginItemTitle({ titleNodePresent: false, documentTitle: 'Error Page | eBay', structuredName: 'Error Page' })
+    expect(resolved.title).toBe('')
+    expect(resolved.originalTitleVerified).toBe(false)
+    const same = resolveEbayPluginItemTitle({ titleNodePresent: true, originalOverlayText: ORIGINAL }, { translatedTitle: ORIGINAL })
+    expect(same.translatedTitle).toBe('')
   })
 })
