@@ -41,8 +41,8 @@ pageKey：`ai-support`　对应文件：`docs/dev-rules/ai-support.md`
   - `src/renderer/sectionMemory.ts` `SECTION_MEMBER_PAGES['ai-hq']` 含 `'ai-support'` → `sectionOfPage('ai-support') === 'ai-hq'` → 侧栏「AI总部」按钮（若 `canMenu('menu.hq')` 通过而渲染）带 `nav-active`。
   - 访问本页在内存 `sectionMemory` 写入 `'ai-hq' → 'ai-support'`。从本页点击侧栏「AI总部」时，只要 `pageAllowed('ai-support')`（`menu.hq.support`）仍为 true，就会因 `resolveSectionTarget` 采用记忆页而**留在 `ai-support` 本页**，回不到 `ai-hq` 卡片首页。`sectionMemory` 仅存内存 Map，刷新即清空。
 - 刷新恢复与权限收回：
-  - App L1508–1510 写 `sessionStorage['yd:last-page'] = 'ai-support'`。刷新首帧 `page='ie-browser'`（L1423）→ `[profile]` effect（L1491–1506，deps 仅 `[profile]`）先验证当前页 `pageReachable`，再 `if (saved && pageAllowed(saved)) setPage(saved)` → 有 `menu.hq.support` 即恢复到本页。
-  - 停留期间 `menu.hq.support` 被收回（`SessionGate.tsx` 60s 轮询 / 15s 节流 focus/visibilitychange 且 `profile` JSON 变化更新 ref）：`pageReachable('ai-support')` 变 false → L1493–1496 跳往 `aiModuleNav.find(item => canMenu(item.perm))`（**不过滤 `item.hidden`**）或 `'dashboard'`（已知空白 `<main>` 陷阱，且会写 `yd:last-page='dashboard'`）。
+  - App 的 `[page]` effect 写 `sessionStorage['yd:last-page'] = 'ai-support'`。刷新后 `[profile]` effect（deps 仅 `[profile]`）调 `src/renderer/pageLanding.ts` 的 `resolveProfileLandingTarget`，按 `canRenderPageContent` 校验 `saved` 真实可渲染 → 有 `menu.hq.support` 即恢复到本页（不再先要求首帧 `ie-browser` 可达才恢复）。
+  - 停留期间 `menu.hq.support` 被收回（`SessionGate.tsx` 60s 轮询 / 15s 节流 focus/visibilitychange 且 `profile` JSON 变化更新 ref）：`canRenderPageContent('ai-support')` 变 false → 自动纠偏到 `resolveLandingFallback`：首个非 `hidden` 且 `canMenu` 通过的栏目首页（取 `SECTION_HOME_PAGES[item.page] ?? item.page` 且可渲染者优先）→ 无可见栏目但有 `dashboard.view` 则落 `'dashboard'`（IIFE 前置分支真实渲染 `<Dashboard/>`）→ 否则落全员可达的 `'system-admin'` 个人自助页。
   - 若 `profile` 引用未变而 `pageAllowed` 变成 false（非标准途径）：触发第三层内层卸载 → `PageFrame` 空白（保留外层 `PageFrame` DOM，不显示「无权限」提示文字，也不自动跳走）。
 - 全局顶栏面板折叠联动（`ai-support` 特有）：
   - App 顶栏在 `App.tsx` L2669 渲染 `<TitlebarPanelToggle />`。

@@ -8,8 +8,8 @@ pageKey：`cb-news`　对应文件：`docs/dev-rules/cb-news.md`
 
 - 页面定位与路由：「AI星球 → CB资讯」，`location.page === 'cb-news'`。当前**没有专属组件、没有具名 `if(page==='cb-news')` 分支**，而是由通用栏目 IIFE 的最终兜底分支渲染建设占位卡。
 - 渲染锚点（`src/renderer/App.tsx` L2732 IIFE 末尾，源码位于 `if(page==='ai-collect')` 等具名分支之后）：
-  1. IIFE 开头：`const current=aiModuleNav.find(item=>item.page===page);if(!current)return null;if(!canMenu(current.perm))return null;`
-  2. 随后 4 个早退 `return null`（`ai-crossborder`、`ai-hub-warehouse`、`ai-hub-my-pallet`、`ie-browser`）与具名分支（`'dashboard'`、`'ai-employee'`、`'ai-art'`、`'ai-hq'`、`'ai-planet'`、`'ai-search-collect'`、`'ai-collect'`）均不匹配 `cb-news`。
+  1. IIFE 最前是独立 `if(page==='dashboard')return hasPermission(profile,'dashboard.view')?<Dashboard/>:null;`（不匹配 `cb-news`），随后执行 `const current=aiModuleNav.find(item=>item.page===page);if(!current)return null;if(!canMenu(current.perm))return null;`
+  2. 随后 4 个早退 `return null`（`ai-crossborder`、`ai-hub-warehouse`、`ai-hub-my-pallet`、`ie-browser`）与具名分支（`'ai-employee'`、`'ai-art'`、`'ai-hq'`、`'ai-planet'`、`'ai-search-collect'`、`'ai-collect'` 等）均不匹配 `cb-news`。
   3. 落入最终兜底 JSX（逐字）：
      `return <section className="ai-crossborder-page"><div className="ai-crossborder-header"><h2>{current.label}</h2><p>功能建设中…</p></div></section>`
      - `current.label` 取 `aiModuleNav` 中该项的 `label` = `'CB资讯'`。
@@ -26,7 +26,7 @@ pageKey：`cb-news`　对应文件：`docs/dev-rules/cb-news.md`
   - `pageReachable('cb-news')`（L1417–1422）：先过 `pageAllowed`（true）→ 非 `system-admin` → `aiModuleNav.find(item=>item.page==='cb-news')` 找到 `nav`（perm `'menu.cb-news'`）→ `!MENU_PERMISSION_TREE.some(node => node.code === nav.perm)` 为 true（`menu.cb-news` 不是顶级节点）→ **短路返回 `true`**。即 `pageReachable('cb-news')` 也**恒为 `true`**！
   - 结论汇总：
     - 落地占位卡可见条件 = L2732 IIFE 的 `canMenu('menu.cb-news')` = `hasPermission(profile, 'menu.cb-news')`。
-    - 当 `page='cb-news'` 但成员没有 `menu.cb-news` 时：L2732 IIFE 在 `if(!canMenu(current.perm)) return null` 返回 `null`，且 `<main>` 下**没有任何其它分支渲染 `cb-news`**（`cb-news` 不在 `selectionModulePages`、无独立条件 section），最终 `<main>` 只剩全局固定元素而**无任何业务区块、无「无权限」提示、无自动跳转**（空白主内容区）。
+    - 当 `page='cb-news'` 但成员没有 `menu.cb-news` 时：L2732 IIFE 在 `if(!canMenu(current.perm)) return null` 返回 `null`，且 `<main>` 下**没有任何其它分支渲染 `cb-news`**（`cb-news` 不在 `selectionModulePages`、无独立条件 section），最终 `<main>` 只剩全局固定元素而**无任何业务区块、无「无权限」提示**（空白主内容区；若 `profile` 随后变化触发 `[profile]` effect，会因 `canRenderPageContent('cb-news')` 为 false 被纠偏跳走）。
 - 开发规则键映射：
   - `src/shared/devRules.ts` 的 `DIRECT_PAGE_RULE_PAGES` 含 `'cb-news': 'cb-news'`，`DEV_RULE_REGISTRY['cb-news']` 指向 `docs/dev-rules/cb-news.md`（label `AI星球 → CB资讯`）。
   - `resolveDevRuleKey` 在 `subTab`/`ebayTab`/`optimizeMode` 分支之前先查 `DIRECT_PAGE_RULE_PAGES[location.page]`，所以即使外部传入 `{page:'cb-news', subTab:'home', ebayTab:'optimize', optimizeMode:'title'}` 也固定解析为 `'cb-news'`。顶栏「开发规则」按钮仅 `profile?.isOwner` 可见（`App.tsx` L2687），主进程 `DevRulesService.ts` 强制 `isOwner === true`。
@@ -49,17 +49,11 @@ pageKey：`cb-news`　对应文件：`docs/dev-rules/cb-news.md`
   - 之后点击侧栏「AI星球」执行 `setPage(resolveSectionTarget('ai-planet', sectionMemoryRef.current, candidate => pageAllowed(candidate as AppPage)))`（L2697）：
     - `remembered = 'cb-news'`；`isAllowed = pageAllowed`，而 `pageAllowed('cb-news')` **恒为 true** → `resolveSectionTarget` 返回 `'cb-news'` → **点击侧栏「AI星球」仍留在 `cb-news`，无法借此回到 `ai-planet` 卡片首页**！
     - 唯一能靠 `ai-planet` 内其它页（如先进入 `ops-knowledge` 再点侧栏「AI星球」——但那也会回 `ops-knowledge`）或刷新清空内存记忆（刷新后若无 `yd:last-page` 覆盖则落 `'ai-planet'`）等方式离开；在 `cb-news` 页面上本身**没有「返回 AI星球」按钮**。
-- 刷新恢复与权限丢失的「静默变空白」行为（与 `ops-knowledge`、`ai-tasks` 对比的关键差异）：
-  - App 在 `[page]` effect（L1508–1510）写 `sessionStorage['yd:last-page'] = 'cb-news'`。
-  - 刷新后 `[profile]` effect（L1491–1506，deps **仅 `[profile]`**）顺序：
-    1. `if (!pageReachable(page))`：检查的是当前 state `page`（刷新首帧默认 `'ie-browser'`，L1423），不是 `saved`；
-    2. 读 `sessionStorage.getItem('yd:last-page')` 得 `saved='cb-news'`，执行 `if (saved && pageAllowed(saved)) { setPage('cb-news'); return }`。
-    - 因为 `pageAllowed('cb-news')` **恒 true**，**即使没有 `menu.cb-news` 权限的成员，只要首帧 `'ie-browser'` 通过 `pageReachable`（或经下方纠偏逻辑），刷新也会被 `setPage('cb-news')` 放到 `cb-news` 上**，随后 L2732 `canMenu` 失败 → 主内容区空白，且 `[page]` effect 继续把 `'cb-news'` 写回 `yd:last-page`（**每次刷新都重新掉进空白页**）。
-  - 停留在 `cb-news` 时权限被收回（例如管理员移除了该成员的 `menu.cb-news`，`SessionGate.tsx` 60s 轮询或 focus/visibilitychange 检测到 `profile` JSON 变化并更新 `profile` 引用）：
-    - `[profile]` effect 重跑，`!pageReachable('cb-news')` 求值为 `!true = false` → **不触发 L1493 的跳走纠偏**；
-    - 接着读 `saved`（此时 `sessionStorage` 里就是 `'cb-news'`），`pageAllowed('cb-news')` 仍为 true → 再次 `setPage('cb-news')`（无变化）；
-    - 结果：页面上原本渲染的「CB资讯 功能建设中…」卡片**静默消失**，变成无提示的空白 `<main>`，侧栏「AI星球」若仍满足 `canMenu('menu.planet')`（例如还持有 `menu.planet` 一级码）**还保持 `nav-active` 高亮**。
-    - 对比：`ops-knowledge`、`ai-tasks` 的 `pageAllowed`/`pageReachable` 与权限码绑定，权限被收回时 `pageReachable` 变 false，会触发 L1493–1496 跳转（跳到 `aiModuleNav.find(item => canMenu(item.perm))`——注意不过滤 `hidden`——或兜底 `'dashboard'` 空白陷阱）；`cb-news` 因 `PAGE_PERM` 缺项而不会触发这次纠偏。
+- 刷新恢复与权限丢失的外壳纠偏行为（由 App `[profile]` effect + `src/renderer/pageLanding.ts` 的 `resolveProfileLandingTarget` 统一处理，deps **仅 `[profile]`**）：
+  - App 在 `[page]` effect 写 `sessionStorage['yd:last-page'] = 'cb-news'`。
+  - 刷新恢复：App `canRenderPageContent('cb-news')` 除 `pageReachable`（仍恒 true）外还要求 `canMenu('menu.cb-news')`（`cb-news` 在 `aiModuleNav` 中，走 IIFE 栏目权限门禁）→ **没有 `menu.cb-news` 的成员不再恢复 `'cb-news'`**：首帧 `'ie-browser'` 可渲染则留在 `'ie-browser'`，不可渲染则落 `resolveLandingFallback`（非 `hidden` 可见栏目首页 → `dashboard`（持 `dashboard.view`）→ `system-admin`）；只有持 `menu.cb-news` 才恢复本页占位卡。
+  - 停留在 `cb-news` 时 `menu.cb-news` 被收回（`SessionGate.tsx` 60s 轮询或 focus/visibilitychange 检测到 `profile` JSON 变化并更新 `profile` 引用）：`[profile]` effect 重跑，尽管 `pageAllowed`/`pageReachable` 仍恒 true，`canRenderPageContent('cb-news')` 已变 false → **自动纠偏跳离到 `resolveLandingFallback` 落点**，不再静默变成空白 `<main>`。
+  - 未触发 `[profile]` 的边界：若 `profile` 未变化而通过直接 `setPage('cb-news')` 进入无权限状态，L2732 IIFE 仍在 `if(!canMenu(current.perm)) return null` 返回空白 `<main>`；点侧栏「AI星球」的 `resolveSectionTarget` 的 `isAllowed` 仍用 `pageAllowed`（恒 true），不受本次 `canRenderPageContent` 影响（与 `ops-knowledge`/`ai-tasks` 的 `pageAllowed` 权限绑定口径仍不同）。
 - 页内流程、IPC 与外部副作用：
   - 落地页是纯静态 JSX（`<section className="ai-crossborder-page">` + 标题与一句 `功能建设中…`）：没有 `useState`/`useEffect`、没有 tab、没有搜索/筛选、没有分页、没有表格或 `EmptyState`、没有弹窗、没有定时器、没有事件订阅。
   - 页面自身**发送 0 次 `window.desktop.*` IPC**（不拉资讯、不请求 RSS、不调 `apiFetch`），不读也不写任何业务后端数据；当前并不存在「跨境行业资讯聚合」的数据流实现（入口卡副标 `跨境行业资讯聚合` 只是规划文案）。
@@ -93,7 +87,7 @@ pageKey：`cb-news`　对应文件：`docs/dev-rules/cb-news.md`
 - 错误与提示展示：
   - 本页落地 JSX **没有 `error` state、没有 loading 态、没有 `.error` 提示条、没有 `role="alert"`/`role="status"`、没有 `EmptyState`、没有 `try/catch`**。
   - `window.alert` / `window.confirm` / `window.prompt`：**0 处**。
-  - 当 `canMenu('menu.cb-news')` 为 false 时，L2732 直接 `return null`，**不显示任何「无权限」「权限不足」「功能未开放」文案**——这就是「无提示空 `<main>`」的来源，验收时不能把「页面有错误提示」当作缺权限的预期行为。
+  - 当 `canMenu('menu.cb-news')` 为 false 时，L2732 直接 `return null`，**不显示任何「无权限」「权限不足」「功能未开放」文案**——这是未触发 `[profile]` 纠偏时「无提示空 `<main>`」的来源（`profile` 变化触发 effect 后会纠偏跳走），验收时不能把「页面有错误提示」当作缺权限的预期行为。
   - App 级 `{error && <div className="error">…}`（L2845）在采集浏览器 `<section className="browser-panel…">` 内部，本页不可见；即使后台其它 effect 调用了 `setError(...)`，`cb-news` 页面也看不到这条错误。`MigrationBanner` 已于 2026-09-23 停用完结返回 `null`，也不会显示。
 - 持久化与存储读写清单（区分「本页写」与「App 外壳写」）：
   - `cb-news` JSX 自身：**0 处 `localStorage`、0 处 `sessionStorage`、0 处 SQLite、0 处服务端写入**。

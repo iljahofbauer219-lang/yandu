@@ -43,8 +43,8 @@ pageKey：`finance`　对应文件：`docs/dev-rules/finance.md`
   - `src/renderer/sectionMemory.ts` `SECTION_MEMBER_PAGES['ai-hq']` 含 `'finance'` → `sectionOfPage('finance') === 'ai-hq'` → 侧栏「AI总部」按钮（若 `canMenu('menu.hq')` 渲染）带 `nav-active`。
   - 访问本页记录内存栏目记忆 `ai-hq → finance`（`sectionMemory` 为内存 `Map`，不落盘）。从本页点侧栏「AI总部」：记忆页 `'finance'` 若仍满足 `pageAllowed`（仍有 `menu.hq.finance`）→ **留在本页**，回不到 `ai-hq` 首页；若无 `menu.hq.finance` 则回退到 `ai-hq` 自身记忆或 `SECTION_HOME_PAGES['ai-hq']='ai-hq'`（但 `ai-hq` 外层 L2732 要 `canMenu('menu.hq')`）。
 - 刷新恢复与权限收回：
-  - `sessionStorage['yd:last-page'] = 'finance'` 由 App L1508–1510 写入；刷新时 `[profile]` effect（L1491–1506，deps 仅 `[profile]`）先检查首帧 `page`（`'ie-browser'`）`pageReachable` 通过，再 `if (saved && pageAllowed(saved)) setPage(saved)` → 必须仍持 `menu.hq.finance` 才恢复本页（无权限则不恢复，落回默认/首个可用页）。
-  - 停留在本页时 `menu.hq.finance` 被收回（`profile` 引用变化，如 `SessionGate.tsx` 轮询/focus 刷新）：`pageReachable('finance')` 变 false → L1493–1496 自动跳往 `aiModuleNav.find(item => canMenu(item.perm))`（**不过滤 `item.hidden`**）或兜底 `'dashboard'`（`dashboard` 不在 `aiModuleNav` → L2732 返回 `null`、`<Dashboard/>` 位于其后不可达 → 空白主内容区，且把 `'dashboard'` 写入 `yd:last-page` 和 `sectionMemory['ai-hq']`）。
+  - `sessionStorage['yd:last-page'] = 'finance'` 由 App 的 `[page]` effect 写入；刷新时 `[profile]` effect（deps 仅 `[profile]`）调 `src/renderer/pageLanding.ts` 的 `resolveProfileLandingTarget`，以 App `canRenderPageContent` 校验 `saved` 真实可渲染（`finance` 须仍持 `menu.hq.finance`）：有 `menu.hq.finance` 才恢复本页；无权限则不恢复（首帧 `ie-browser` 可达则留在 `ie-browser`，不可达则落 `resolveLandingFallback` 兜底页）。
+  - 停留在本页时 `menu.hq.finance` 被收回（`profile` 引用变化，如 `SessionGate.tsx` 轮询/focus 刷新）：`canRenderPageContent('finance')` 变 false → 自动纠偏到 `resolveLandingFallback`：首个非 `hidden` 且 `canMenu` 通过的栏目首页（取 `SECTION_HOME_PAGES[item.page] ?? item.page` 且可渲染者优先）→ 无可见栏目但有 `dashboard.view` 则落 `'dashboard'`（IIFE 前置分支真实渲染 `<Dashboard/>`）→ 否则落全员可达的 `'system-admin'` 个人自助页，不再落入空白 `<main>`。
 - 相邻流程与浏览器视图：
   - 本页不在 `selectionModulePages`（L2623）中 → 不显示货盘采集流程导航条。
   - 进入本页时 App 全局浏览器 effect（L1897–1909）：`finance` 不在 L1900 白名单（`ebay`/`ie-browser`/`ebay-search-collect`/`article-crawler`），且 `page !== 'tasks'` → 执行 `void window.desktop.browser.hide()`，隐藏原生浏览器视图。

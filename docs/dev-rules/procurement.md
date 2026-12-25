@@ -29,7 +29,7 @@ pageKey：`procurement`　对应文件：`docs/dev-rules/procurement.md`
   - `finance` 页（`App.tsx` L2883）的 `EmptyState` 按钮 **`查看采购发货`**：`onAction={()=>setPage('procurement')}`。
   - 该按钮所在 `finance` 页本身要求 `pageAllowed('finance')`（`menu.hq.finance`），所以正常点击链路要求用户先有 `menu.hq.finance` 进入 `finance`。
   - **非 UI / 绕过上游权限的路径**：
-    - 刷新恢复：`sessionStorage['yd:last-page']` 等于 `'procurement'` 时，App `[profile]` effect（L1491–1506）检查 `if (saved && pageAllowed(saved)) setPage(saved)`——`pageAllowed('procurement')` 恒 true → **即使用户连 `menu.hq` / `menu.hq.finance` 都没有，只要首帧 `'ie-browser'` 的 `pageReachable` 通过，刷新后照样恢复到 `procurement` 页**。
+    - 刷新恢复：`sessionStorage['yd:last-page']` 等于 `'procurement'` 时，App `[profile]` effect 经 `src/renderer/pageLanding.ts` 的 `resolveProfileLandingTarget` 与 App `canRenderPageContent` 校验——`'procurement'` 在 `RENDERABLE_EXTRA_PAGES` 内且 `pageAllowed('procurement')` 恒 true → **即使用户连 `menu.hq` / `menu.hq.finance` 都没有，刷新后照样恢复到 `procurement` 页**（不再额外要求首帧 `'ie-browser'` 的 `pageReachable` 通过）。
     - 代码或调试直接 `setPage('procurement')`。
   - 仓库中**不存在** `onOpenProcurement` 之类 prop 或 `ai-hq` 直接跳 `procurement` 的卡片（`ai-hq` 只有 `finance`「AI财务」卡，没有「采购与履约」卡）。
 - 下游出口（本页唯一交互）：

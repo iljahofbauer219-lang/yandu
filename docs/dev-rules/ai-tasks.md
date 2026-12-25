@@ -11,7 +11,7 @@ pageKey：`ai-tasks`　对应文件：`docs/dev-rules/ai-tasks.md`
 - 挂载锚点（`src/renderer/App.tsx` L2737 逐字）：
   `{page==='ai-tasks'&&pageAllowed('ai-tasks')&&<section className="ai-crossborder-page"><div className="ai-crossborder-header"><h2>AI任务</h2><p>功能建设中…</p></div></section>}`
   - 实际 DOM：`<section class="ai-crossborder-page"><div class="ai-crossborder-header"><h2>AI任务</h2><p>功能建设中…</p></div></section>`（结尾省略号为中文单字符 `…` U+2026）。
-  - 该分支位于 L2732 通用栏目 IIFE **之后**（独立兄弟 JSX 条件块），不在 IIFE 内部。本页不在 `aiModuleNav`（`App.tsx` L122–136）中，所以 L2732 IIFE 首行 `const current=aiModuleNav.find(item=>item.page===page);if(!current)return null` 对本页返回 `null`，不会渲染 L2732 末尾的 `功能建设中…` 兜底卡，也不会与本分支产生双份 DOM。
+  - 该分支位于 L2732 通用栏目 IIFE **之后**（独立兄弟 JSX 条件块），不在 IIFE 内部。本页不在 `aiModuleNav`（`App.tsx` L122–136）中，所以 L2732 IIFE 在 `dashboard` 前置分支后的 `const current=aiModuleNav.find(item=>item.page===page);if(!current)return null` 对本页返回 `null`，不会渲染 L2732 末尾的 `功能建设中…` 兜底卡，也不会与本分支产生双份 DOM。
   - 落地页**没有 `.ai-crossborder-entries` 卡片列表**，没有任何子入口卡、按钮、链接或输入框。
 - 保活与组件结构：
   - `'ai-tasks'` **不在** `KEEP_ALIVE_PAGES`（`src/renderer/pageKeepAlive.ts`），L2737 也**不包** `alive(...)` / `<PageFrame>`。离开 `ai-tasks` 即条件卸载这段静态 JSX，回来重新挂载；因组件无内部 state，无状态可丢。
@@ -48,12 +48,14 @@ pageKey：`ai-tasks`　对应文件：`docs/dev-rules/ai-tasks.md`
   - 访问本页触发 `sectionMemoryRef.current.record('ai-tasks')`（L1426），把内存 Map 中 `'ai-hq'` 的记忆页设为 `'ai-tasks'`。
     - 之后点击侧栏「AI总部」（L2697 `resolveSectionTarget('ai-hq', sectionMemoryRef.current, candidate => pageAllowed(candidate))`）：记忆页 `'ai-tasks'` 通过 `pageAllowed`（`menu.tasks` 在）→ **返回 `'ai-tasks'`，点侧栏「AI总部」会留在本页而不是回 `ai-hq` 卡片首页**。
     - 本页落地自身**没有「返回 AI总部」按钮**，要离开只能点其它侧栏入口、顶栏入口或再次刷新（清内存 `sectionMemory`）。
-  - 刷新恢复链：App 挂载首帧 `useState<AppPage>('ie-browser')`（L1423）→ `[profile]` effect（L1491–1506，依赖数组**仅 `[profile]`**）：
-    1. 先判 `pageReachable('ie-browser')`（需 `pageAllowed` 且 `menu.ie-browser` 通过 `canMenu`；若不过则走 `aiModuleNav.find(item => canMenu(item.perm))` 首项或 `'dashboard'` 提前 return）；
-    2. `let saved = sessionStorage.getItem(LAST_PAGE_KEY)`（`'yd:last-page'`，常量 L1307），`if (saved && pageAllowed(saved)) { setPage(saved); return }` → 有 `menu.tasks` 时恢复 `ai-tasks`。
-  - 权限被收回（`profile` 引用变化，例如 `SessionGate.tsx` 60s 轮询/节流 focus 检测到 `JSON.stringify(profile)` 变化）：`pageReachable('ai-tasks')` 变 false → L1493–1496 `if (!pageReachable(page))` 触发纠偏：
-    `const first = aiModuleNav.find(item => canMenu(item.perm)); setPage(first ? first.page : 'dashboard')`
-    - 注意这个 `find` **不过滤 `item.hidden`**（`aiModuleNav` 中 `ai-art`、`cb-news`、`ai-video` 带 `hidden: true`；排在前面且 `canMenu` 通过者胜出，如 `menu.cb-news` 若排在 `ai-art` 后无影响，但 `ai-art` 在 L132 可能先于后面的可见项命中）。`ai-art` 虽在 `aiModuleNav` 但 `PAGE_PERM` 无它且 L2732 有 `'ai-art'` 分支；若 `aiModuleNav` 全 `canMenu` 不过则落 `'dashboard'`（`dashboard` 不在 `aiModuleNav`，L2732 `!current` 返回 `null` 且 `'dashboard'` 位于 IIFE `return null` 之后的死代码位置 → 主内容区空白，并写入 `yd:last-page='dashboard'`、`sectionMemory['ai-hq']='dashboard'`）。
+  - 刷新恢复链：App 挂载首帧 `useState<AppPage>('ie-browser')` → `[profile]` effect（依赖数组**仅 `[profile]`**）读取 `sessionStorage.getItem(LAST_PAGE_KEY)`（`'yd:last-page'`），调纯模块 `src/renderer/pageLanding.ts` 的 `resolveProfileLandingTarget(page, saved, ctx)`（`ctx.isPageRenderable` 由 App 的 `canRenderPageContent` 提供，核对 `pageReachable` + 各分支内层 `canMenu`/`pageAllowed` + `RENDERABLE_EXTRA_PAGES`）：
+    1. 首帧 `ie-browser` 可渲染且 `saved` 不等于当前页、可真实渲染（`canRenderPageContent(saved)`，含 `ai-tasks` 的 `menu.tasks` 校验）时恢复 `saved`；`saved` 不可渲染时留在可达的 `ie-browser` 不乱跳。
+    2. 首帧 `ie-browser` 不可渲染（如成员无 `menu.ie-browser`）时同样优先恢复可渲染的 `saved`（不再提前 return 跳过恢复），否则走 `resolveLandingFallback` 兜底。
+    3. 当前页可达且不满足恢复条件时返回 `null` 原地不动，不会把用户从正在浏览的页面拽走。
+  - 权限被收回（`profile` 引用变化，例如 `SessionGate.tsx` 60s 轮询/节流 focus 检测到 `JSON.stringify(profile)` 变化）：当前页 `canRenderPageContent` 变 false 时触发纠偏，调 `resolveLandingFallback`：
+    - 依次取 `aiModuleNav` 中**非 `hidden`**（排除 `ai-art`、`cb-news`、`ai-video`）且 `canMenu(item.perm)` 通过的项，优先落 `SECTION_HOME_PAGES[item.page] ?? item.page`（如 `ai-advisor` 落 `online-advisor`），该首页不可渲染但栏目原页可渲染则落原页，均不可渲染继续找下一可见项；
+    - 无可见栏目可落但有 `dashboard.view`（`canViewDashboard`）时落 `'dashboard'`（`dashboard` 已在 L2732 IIFE `current` 之前独立渲染 `<Dashboard/>`，是真实团队工作台而非空白页，并写入 `yd:last-page='dashboard'`、`sectionMemory['ai-hq']='dashboard'`）；
+    - 两者都无则落全员可达的 `'system-admin'`（个人自助改密页），绝不落到空白 `<main>`。
 - 上下游数据流与相邻页面：
   - 本页占位实现**不消费也不产生任何业务数据**，不从 `products`/`tasks`/`activeTask` 等 App state 读取任何内容，不向上下游页面传参，也没有跳往采集任务 `tasks` 或 `publishing` 的按钮。
   - `selectionModulePages`（`App.tsx` L2623 = `['warehouse-dashboard','tasks','ozon','sourcing','comparison','eliminated','review','catalog']`）**不含 `'ai-tasks'`** → 本页不渲染货盘采集流程子导航条（L2749）。
@@ -75,7 +77,7 @@ pageKey：`ai-tasks`　对应文件：`docs/dev-rules/ai-tasks.md`
   - 当前 `ai-tasks` 非保活（无 `alive`/`PageFrame`，不在 `KEEP_ALIVE_PAGES`）。若未来本页有表单、筛选或分页 state 需要保活，必须**三处同时改**：`KEEP_ALIVE_PAGES` 增加 `'ai-tasks'`、L2737 包 `{alive('ai-tasks')&&<PageFrame show={page==='ai-tasks'}>...}`、内层继续保留 `pageAllowed('ai-tasks')`（`pageKeepAlive.test.ts` 对 `App.tsx` 字面串 `{alive('<key>')` 与 `show={page==='<key>'}` 有硬断言）。
 - 内容与跳转真实性：
   - 当前页面是纯静态占位，禁止在占位卡里写死伪造的任务列表、进度条或「运行中」状态冒充真实任务数据。
-  - 禁止让「AI任务」卡跳到 `dashboard`（`dashboard` 是已知空白陷阱：`aiModuleNav` 无此项 → L2732 返回 null、`<Dashboard/>` 在 L2732 `if(!current)return null` 之后不可达）。`dashboard` 在 `resolveDevRuleKey` 中必须保持返回 `null`（不单独建 `dashboard` 规则文件）。
+  - 禁止让「AI任务」卡跳到 `dashboard`（`dashboard` 团队工作台不属 AI任务上下游，保持本占位页入口语义不变）。`dashboard` 在 `resolveDevRuleKey` 中必须保持返回 `null`（不单独建 `dashboard` 规则文件、不注册进 `DEV_RULE_REGISTRY`/`AGENTS.md` 规则表；`dashboard` 页面本身已在 IIFE 前置分支可渲染，与此规则键映射无关）。
 
 ## 4. 错误文案与持久化边界
 

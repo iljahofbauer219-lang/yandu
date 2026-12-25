@@ -37,8 +37,8 @@ pageKey：`compliance-knowledge`　对应文件：`docs/dev-rules/compliance-kno
     - 点击侧栏「AI星球」（若可见）：`resolveSectionTarget` 用 `pageAllowed` 判定记忆页，`pageAllowed('compliance-knowledge')` 为 true（有 `menu.planet.compliance`）→ **留在本页，回不到 `ai-planet` 首页**。
     - 点击侧栏「AI总部」（若可见）：`'ai-hq'` 栏目记忆未被本页污染，按 `ai-hq` 自身记忆或 `SECTION_HOME_PAGES['ai-hq']='ai-hq'` 跳转（目标要求 `pageAllowed`，`ai-hq` 在 `PAGE_PERM` 吗？不在 `aiModuleNav` 之外——`ai-hq` 在 `aiModuleNav`，`PAGE_PERM` 无 `'ai-hq'` → `pageAllowed('ai-hq')` 恒 true，能落到 `ai-hq`，但 `ai-hq` 外层 L2732 要求 `canMenu('menu.hq')`，仅持有 `menu.planet.compliance` 时 `canMenu('menu.hq')` 为 true 故可见）。
 - 刷新恢复与权限收回：
-  - `sessionStorage['yd:last-page']` 由 App 在 L1508–1510 写为 `'compliance-knowledge'`；刷新时 `[profile]` effect（L1491–1506）先要求首帧 `page`（`'ie-browser'`）`pageReachable` 通过，再按 `pageAllowed(saved)` 恢复（有 `menu.planet.compliance` 即恢复成功，不要求 `menu.hq`）。
-  - `profile` 引用变化导致 `menu.planet.compliance` 被收回 → `pageReachable` false → L1493–1496 跳到首个 `canMenu` 的 `aiModuleNav` 项（**不过滤 `hidden`**）或兜底 `'dashboard'`（`dashboard` 不在 `aiModuleNav`，主内容区空白的已知陷阱）。
+  - `sessionStorage['yd:last-page']` 由 App 在 `[page]` effect 写为 `'compliance-knowledge'`；刷新时 `[profile]` effect 调 `src/renderer/pageLanding.ts` 的 `resolveProfileLandingTarget` 并经 `canRenderPageContent` 校验真实渲染门禁（有 `menu.planet.compliance` 即可恢复本页，不要求 `menu.hq`；不要求首帧 `ie-browser` `pageReachable` 通过）。
+  - `profile` 引用变化导致 `menu.planet.compliance` 被收回 → `canRenderPageContent('compliance-knowledge')` 为 false → 自动纠偏到 `resolveLandingFallback`：首个非 `hidden` 且 `canMenu` 通过的栏目首页（取 `SECTION_HOME_PAGES[item.page] ?? item.page` 且可渲染者优先）→ 无可见栏目但有 `dashboard.view` 则落 `'dashboard'`（IIFE 前置分支真实渲染 `<Dashboard/>`）→ 否则落全员可达的 `'system-admin'` 个人自助页。
   - 若 `profile` 引用未变但 `pageAllowed` 变 false（如直接改 state），`PageFrame` 内只剩 `false`，不渲染「无权限」提示也不自动跳走。
 - 全局联动：本页不在 `App.tsx` L1900 白名单内且 `page !== 'tasks'` → 进入本页 App 调 `window.desktop.browser.hide()` 隐藏原生浏览器视图。`selectionModulePages`（L2623）不含本页 → 不渲染货盘采集流程导航条。
 - 工作区加载与全局错误/成功条（L6401–6428）：

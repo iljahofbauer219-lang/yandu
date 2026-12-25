@@ -37,8 +37,8 @@ pageKey：`feishu`　对应文件：`docs/dev-rules/feishu.md`
   - 侧栏高亮与栏目记忆：`SECTION_MEMBER_PAGES['ai-hq']` 含 `'feishu'`（`src/renderer/sectionMemory.ts`）→ `sectionOfPage('feishu') === 'ai-hq'` → 侧栏「AI总部」按钮（若 `canMenu('menu.hq')` 渲染）带 `nav-active`（`App.tsx` L6487）。
     - 访问本页写入内存 `sectionMemory['ai-hq'] = 'feishu'`。从本页点侧栏「AI总部」时，只要 `pageAllowed('feishu')` 为 true，`resolveSectionTarget` 就会因记忆页解析回本页 → **留在 `feishu` 回不到 `ai-hq` 卡片首页**（除非先点其它侧栏栏目或刷新清掉内存记忆）。`sectionMemory` 不持久化。
 - 刷新恢复与权限收回：
-  - App L1508–1510 写 `sessionStorage['yd:last-page']='feishu'`。刷新首帧 `page` 默认 `'ie-browser'`（L1423），`[profile]` effect（L1491–1506，deps **仅 `[profile]`**）先查 `pageReachable(page)`（当前 state `'ie-browser'`），再按 `pageAllowed(saved)` 恢复 `'feishu'`。
-  - 停留时 `menu.hq.feishu` 被收回（`profile` 引用变化，如 `SessionGate.tsx` 60s 轮询或节流 focus/visibilitychange 且 JSON 变化）：`pageReachable('feishu')` 变 false → L1493–1496 跳往 `aiModuleNav.find(item => canMenu(item.perm))`（**不过滤 `item.hidden`**，可能选中 `hidden: true` 的 `ai-art`/`ai-video`）或 `'dashboard'`（`dashboard` 不在 `aiModuleNav` → L2732 返回 `null` 且 `<Dashboard/>` 在其后不可达 → 空白 `<main>` 陷阱，且写 `yd:last-page='dashboard'`）。
+  - App 的 `[page]` effect 写 `sessionStorage['yd:last-page']='feishu'`。`[profile]` effect（deps **仅 `[profile]`**）调 `src/renderer/pageLanding.ts` 的 `resolveProfileLandingTarget` 并按 `canRenderPageContent` 校验 `saved` 真实可渲染 → 有 `menu.hq.feishu` 即恢复本页（不再要求首帧 `'ie-browser'` 先过 `pageReachable`）。
+  - 停留时 `menu.hq.feishu` 被收回（`profile` 引用变化，如 `SessionGate.tsx` 60s 轮询或节流 focus/visibilitychange 且 JSON 变化）：`canRenderPageContent('feishu')` 变 false → 自动纠偏到 `resolveLandingFallback`：首个非 `hidden` 且 `canMenu` 通过的栏目首页（取 `SECTION_HOME_PAGES[item.page] ?? item.page` 且可渲染者优先）→ 无可见栏目但有 `dashboard.view` 则落 `'dashboard'`（IIFE 前置分支真实渲染 `<Dashboard/>`）→ 否则落全员可达的 `'system-admin'` 个人自助页。
 - `activeTask` 真值来源与滞后陷阱（本页仅有的 2 个动态字段的数据源）：
   - 传给 `<FeishuBotPage activeTask={activeTask} />` 的是 **App 根组件作用域 L1569 的 state**：`const [activeTask, setActiveTask] = useState<SelectionTask | null>(null)`（`activeTask` 初值 `null`）。
   - 切勿与 `App.tsx` L1317 `WatchSkillPage` 内部的局部 `activeTask`（`useState<Task | null>(null)`）混淆——两者毫无关系。
