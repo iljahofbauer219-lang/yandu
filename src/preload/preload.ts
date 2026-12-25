@@ -19,7 +19,7 @@ import type { AmazonDataSourceSearchResult, AmazonListingEvidence, AmazonMarketS
 import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowledge'
 import type { GuardianRetryRequest, GuardianRetryResult, GuardianRunEvent, GuardianRunLog, GuardianSkill, GuardianSkillInput, GuardianState } from '../shared/kbGuardian'
 import type { GigaPageExpiredNotice } from '../shared/gigaSession'
-import type { DevRuleDocument } from '../shared/devRules'
+import type { DevRuleAppendResult, DevRuleDocument, DevRuleOptimizeResult, DevRuleSectionSaveResult } from '../shared/devRules'
 
 contextBridge.exposeInMainWorld('desktop', {
   platform: ipcRenderer.sendSync('app:platform') as string,
@@ -63,7 +63,9 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   devRules: {
     read: (pageKey: string, accessToken: string): Promise<DevRuleDocument> => ipcRenderer.invoke('dev-rules:read', pageKey, accessToken),
-    save: (pageKey: string, content: string, accessToken: string): Promise<{ ok: boolean; content: string; relativePath: string; updatedAt: string }> => ipcRenderer.invoke('dev-rules:write', pageKey, content, accessToken)
+    saveSection: (pageKey: string, sectionIndex: number, heading: string, body: string, accessToken: string): Promise<DevRuleSectionSaveResult> => ipcRenderer.invoke('dev-rules:save-section', pageKey, sectionIndex, heading, body, accessToken),
+    append: (pageKey: string, title: string, body: string, accessToken: string): Promise<DevRuleAppendResult> => ipcRenderer.invoke('dev-rules:append', pageKey, title, body, accessToken),
+    optimize: (draft: string, accessToken: string): Promise<DevRuleOptimizeResult> => ipcRenderer.invoke('dev-rules:optimize', draft, accessToken)
   },
   appInfo: {
     buildStamp: (): Promise<{ version: string; builtAt: string } | null> => ipcRenderer.invoke('app:build-stamp'),

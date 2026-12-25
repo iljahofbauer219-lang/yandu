@@ -44,3 +44,25 @@ export interface DevRuleDocument {
   exists: boolean
   updatedAt: string | null
 }
+
+export interface DevRuleSectionSaveResult extends DevRuleDocument {
+  ok: boolean
+  sectionIndex: number
+}
+
+export interface DevRuleAppendResult extends DevRuleDocument {
+  ok: boolean
+  heading: string
+  sectionIndex: number
+}
+
+export interface DevRuleOptimizeResult {
+  ok: boolean
+  content: string
+}
+
+export function devRuleErrorMessage(reason: unknown): string {
+  const raw = reason instanceof Error ? reason.message : String(reason ?? '')
+  const stripped = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '').trim()
+  return stripped || '操作失败，请稍后重试'
+}

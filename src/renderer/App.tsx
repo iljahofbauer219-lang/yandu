@@ -1431,26 +1431,30 @@ export function App() {
   const [devRuleModalOpen,setDevRuleModalOpen]=useState(false)
   const [ebayRuleLocation,setEbayRuleLocation]=useState<{activeTab:string|null;optimizeMode:string|null}>({activeTab:null,optimizeMode:null})
   const [devRuleContent,setDevRuleContent]=useState('')
-  const [devRuleSavedContent,setDevRuleSavedContent]=useState('')
   const [devRuleLoading,setDevRuleLoading]=useState(false)
-  const [devRuleSaving,setDevRuleSaving]=useState(false)
   const [devRuleError,setDevRuleError]=useState('')
   const activeDevRuleKey=resolveDevRuleKey({page,ebayTab:ebayRuleLocation.activeTab,optimizeMode:ebayRuleLocation.optimizeMode})
   const loadDevRule=useCallback(async(pageKey:string)=>{
     setDevRuleLoading(true);setDevRuleError('')
     try{
       const doc=await window.desktop.devRules.read(pageKey,getTokens()?.accessToken??'')
-      setDevRuleContent(doc.content);setDevRuleSavedContent(doc.content)
+      setDevRuleContent(doc.content)
     }catch(reason){setDevRuleError(readableError(reason,'开发规则读取失败（仅主帐号可用）'))}finally{setDevRuleLoading(false)}
   },[])
   useEffect(()=>{if(devRuleModalOpen&&activeDevRuleKey)void loadDevRule(activeDevRuleKey)},[devRuleModalOpen,activeDevRuleKey,loadDevRule])
-  const saveDevRule=async()=>{
-    if(!activeDevRuleKey||devRuleSaving)return
-    setDevRuleSaving(true);setDevRuleError('')
-    try{
-      const saved=await window.desktop.devRules.save(activeDevRuleKey,devRuleContent,getTokens()?.accessToken??'')
-      setDevRuleSavedContent(saved.content);setDevRuleContent(saved.content)
-    }catch(reason){setDevRuleError(readableError(reason,'开发规则保存失败'))}finally{setDevRuleSaving(false)}
+  const saveDevRuleSection=async(index:number,heading:string,body:string)=>{
+    if(!activeDevRuleKey)throw new Error('本页暂未配置开发规则')
+    const saved=await window.desktop.devRules.saveSection(activeDevRuleKey,index,heading,body,getTokens()?.accessToken??'')
+    setDevRuleContent(saved.content)
+  }
+  const appendDevRule=async(title:string,body:string)=>{
+    if(!activeDevRuleKey)throw new Error('本页暂未配置开发规则')
+    const added=await window.desktop.devRules.append(activeDevRuleKey,title,body,getTokens()?.accessToken??'')
+    setDevRuleContent(added.content)
+  }
+  const optimizeDevRule=async(draft:string)=>{
+    const res=await window.desktop.devRules.optimize(draft,getTokens()?.accessToken??'')
+    return res.content
   }
   const [ebaySentPalletIds,setEbaySentPalletIds]=useState<ReadonlySet<string>>(()=>new Set())
   // 已送判定：跨店铺读本地产品+优品草稿的同源 listingId（PALLET-<货盘编号>）；产品在任一 eBay 环节即算已送，线上产品无同源字段不纳入。
@@ -2641,7 +2645,7 @@ export function App() {
 
   return <div className="app-shell">
     <UpdateStatusPill />
-    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} content={devRuleContent} savedContent={devRuleSavedContent} loading={devRuleLoading} saving={devRuleSaving} error={devRuleError} onChange={setDevRuleContent} onSave={()=>void saveDevRule()} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>setDevRuleModalOpen(false)} />
+    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>setDevRuleModalOpen(false)} />
     {updateHint && <div className="update-pill update-pill--info" role="status" aria-live="polite">
       <span>{updateHint}</span>
       <button type="button" className="update-pill-close" aria-label="关闭提示" onClick={() => setUpdateHint('')}>×</button>

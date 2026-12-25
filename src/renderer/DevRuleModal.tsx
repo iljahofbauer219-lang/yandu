@@ -1,25 +1,110 @@
-import { DEV_RULE_REGISTRY } from '../shared/devRules'
+import { useEffect, useMemo, useState } from 'react'
+import { DEV_RULE_REGISTRY, devRuleErrorMessage } from '../shared/devRules'
+import { parseDevRuleSections } from '../shared/devRuleSections'
 
 export interface DevRuleModalProps {
   open: boolean
   pageKey: string | null
   pageLabel: string
-  content: string
-  savedContent: string
+  markdown: string
   loading: boolean
-  saving: boolean
   error: string
-  onChange: (value: string) => void
-  onSave: () => void
+  onSaveSection: (sectionIndex: number, heading: string, body: string) => Promise<void>
+  onAppend: (title: string, body: string) => Promise<void>
+  onOptimize: (draft: string) => Promise<string>
   onReload: () => void
   onClose: () => void
 }
 
-export default function DevRuleModal({ open, pageKey, pageLabel, content, savedContent, loading, saving, error, onChange, onSave, onReload, onClose }: DevRuleModalProps) {
+interface CardDraft {
+  heading: string
+  body: string
+}
+
+const editorRows = (body: string): number => Math.min(10, Math.max(3, body.split('\n').length + 1))
+
+export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loading, error, onSaveSection, onAppend, onOptimize, onReload, onClose }: DevRuleModalProps) {
+  const [drafts, setDrafts] = useState<Record<number, CardDraft>>({})
+  const [savingIndex, setSavingIndex] = useState<number | null>(null)
+  const [optimizingKey, setOptimizingKey] = useState<string | null>(null)
+  const [newTitle, setNewTitle] = useState('')
+  const [newBody, setNewBody] = useState('')
+  const [addingNew, setAddingNew] = useState(false)
+  const [localError, setLocalError] = useState('')
+
+  useEffect(() => {
+    setDrafts({})
+    setNewTitle('')
+    setNewBody('')
+    setLocalError('')
+    setSavingIndex(null)
+    setOptimizingKey(null)
+    setAddingNew(false)
+  }, [open, pageKey])
+
+  const { sections } = useMemo(() => parseDevRuleSections(markdown), [markdown])
   if (!open) return null
   const entry = pageKey ? DEV_RULE_REGISTRY[pageKey] : undefined
   const relativePath = entry?.relativePath ?? (pageKey ? `docs/dev-rules/${pageKey}.md` : '')
-  const dirty = content !== savedContent
+
+  const patchDraft = (index: number, patch: Partial<CardDraft>) => {
+    setDrafts(prev => {
+      const base = prev[index] ?? { heading: sections[index]?.heading ?? '', body: sections[index]?.body ?? '' }
+      return { ...prev, [index]: { ...base, ...patch } }
+    })
+  }
+
+  const runOptimize = async (key: string, draftText: string, onDone: (optimized: string) => void) => {
+    if (!draftText.trim() || optimizingKey) return
+    setOptimizingKey(key)
+    setLocalError('')
+    try {
+      const optimized = await onOptimize(draftText)
+      if (!optimized.trim()) throw new Error('模型未返回有效的优化内容，请重试')
+      onDone(optimized)
+    } catch (reason) {
+      setLocalError(`输入优化失败：${devRuleErrorMessage(reason)}`)
+    } finally {
+      setOptimizingKey(null)
+    }
+  }
+
+  const saveCard = async (index: number, heading: string, body: string) => {
+    if (savingIndex !== null || !body.trim() || !heading.trim()) {
+      if (!heading.trim() || !body.trim()) setLocalError('保存规则时标题与正文均不能为空')
+      return
+    }
+    setSavingIndex(index)
+    setLocalError('')
+    try {
+      await onSaveSection(index, heading.trim(), body.trim())
+      setDrafts(prev => {
+        const next = { ...prev }
+        delete next[index]
+        return next
+      })
+    } catch (reason) {
+      setLocalError(`第 ${index + 1} 条规则保存失败：${devRuleErrorMessage(reason)}`)
+    } finally {
+      setSavingIndex(null)
+    }
+  }
+
+  const addNewRule = async () => {
+    if (!newBody.trim() || addingNew || optimizingKey) return
+    setAddingNew(true)
+    setLocalError('')
+    try {
+      await onAppend(newTitle.trim(), newBody.trim())
+      setNewTitle('')
+      setNewBody('')
+    } catch (reason) {
+      setLocalError(`新增规则保存失败：${devRuleErrorMessage(reason)}`)
+    } finally {
+      setAddingNew(false)
+    }
+  }
+
   return (
     <div className="dev-rule-modal-backdrop" role="presentation" onClick={onClose}>
       <section className="dev-rule-modal" role="dialog" aria-modal="true" aria-label="开发规则" onClick={event => event.stopPropagation()}>
@@ -37,23 +122,58 @@ export default function DevRuleModal({ open, pageKey, pageLabel, content, savedC
           </div>
         ) : (
           <>
-            <div className="dev-rule-modal-hint">AI 修改本页功能前必须先阅读并遵守本文件；保存即写入仓库文件（提交 git 由你另行下令）。</div>
-            {loading ? <p className="dev-rule-loading">正在读取规则内容…</p> : (
-              <textarea
-                className="dev-rule-editor"
-                value={content}
-                onChange={event => onChange(event.target.value)}
-                spellCheck={false}
-                rows={24}
-                placeholder="在此填写本页的流程框架、事实源、门禁与禁止事项规则…"
-              />
-            )}
+            <div className="dev-rule-modal-hint">每个「##」章节是一张独立规则卡；「保存本卡」只更新该章节，「输入优化」只回填编辑框、确认后再保存。</div>
             {error ? <p className="dev-rule-error" role="alert">{error}</p> : null}
+            {localError ? <p className="dev-rule-error" role="alert">{localError}</p> : null}
+            <div className="dev-rule-modal-body">
+              {loading ? <p className="dev-rule-loading">正在读取规则内容…</p> : (
+                <>
+                  {sections.length === 0 ? <p className="dev-rule-empty">当前文件还没有规则章节，可在下方「新增规则」添加第一条。</p> : null}
+                  {sections.map(sec => {
+                    const edited = drafts[sec.index]
+                    const curHeading = edited ? edited.heading : sec.heading
+                    const curBody = edited ? edited.body : sec.body
+                    const dirty = curHeading !== sec.heading || curBody !== sec.body
+                    const isSaving = savingIndex === sec.index
+                    const isOptimizing = optimizingKey === String(sec.index)
+                    return (
+                      <article key={sec.index} className="dev-rule-card">
+                        <header className="dev-rule-card-header">
+                          <span className="dev-rule-card-badge">规则 {sec.index + 1}</span>
+                          <input className="dev-rule-card-title" aria-label={`规则${sec.index + 1}标题`} value={curHeading} onChange={event => patchDraft(sec.index, { heading: event.target.value })} />
+                        </header>
+                        <textarea className="dev-rule-card-editor" aria-label={`规则${sec.index + 1}内容`} rows={editorRows(curBody)} value={curBody} spellCheck={false} onChange={event => patchDraft(sec.index, { body: event.target.value })} />
+                        <footer className="dev-rule-card-footer">
+                          <span className="dev-rule-card-status">{isSaving ? '正在保存…' : isOptimizing ? '正在输入优化…' : dirty ? '有未保存修改' : '已保存'}</span>
+                          <div className="dev-rule-card-actions">
+                            <button type="button" onClick={() => void runOptimize(String(sec.index), curBody, text => patchDraft(sec.index, { heading: curHeading, body: text }))} disabled={Boolean(optimizingKey) || isSaving || !curBody.trim()}>输入优化</button>
+                            <button type="button" className="primary" onClick={() => void saveCard(sec.index, curHeading, curBody)} disabled={!dirty || isSaving || savingIndex !== null || Boolean(optimizingKey)}>保存本卡</button>
+                          </div>
+                        </footer>
+                      </article>
+                    )
+                  })}
+                  <section className="dev-rule-new-card" aria-label="新增规则">
+                    <header className="dev-rule-card-header">
+                      <span className="dev-rule-card-badge new">新增规则</span>
+                      <input className="dev-rule-card-title" aria-label="新规则标题" placeholder="规则标题（可留空，添加时自动生成）" value={newTitle} onChange={event => setNewTitle(event.target.value)} />
+                    </header>
+                    <textarea className="dev-rule-card-editor" aria-label="新规则内容" rows={4} placeholder="输入新的规则草稿；可先点「输入优化」整理成开发模型易懂的条款，再点「添加规则」。" value={newBody} spellCheck={false} onChange={event => setNewBody(event.target.value)} />
+                    <footer className="dev-rule-card-footer">
+                      <span className="dev-rule-card-status">{optimizingKey === 'new' ? '正在输入优化…' : addingNew ? '正在添加…' : '添加后追加到文件末尾并立即成卡'}</span>
+                      <div className="dev-rule-card-actions">
+                        <button type="button" onClick={() => void runOptimize('new', newBody, text => setNewBody(text))} disabled={Boolean(optimizingKey) || addingNew || !newBody.trim()}>输入优化</button>
+                        <button type="button" className="primary" onClick={() => void addNewRule()} disabled={!newBody.trim() || addingNew || Boolean(optimizingKey)}>添加规则</button>
+                      </div>
+                    </footer>
+                  </section>
+                </>
+              )}
+            </div>
             <footer className="dev-rule-modal-footer">
-              <span className="dev-rule-dirty-state">{saving ? '正在保存…' : dirty ? '有未保存修改' : '已是最新保存内容'}</span>
+              <span className="dev-rule-dirty-state">共 {sections.length} 条规则卡 · 文件头说明固定保留</span>
               <div className="dev-rule-footer-actions">
-                <button type="button" onClick={onReload} disabled={loading || saving}>重新读取</button>
-                <button type="button" className="primary" onClick={onSave} disabled={loading || saving || !dirty}>{saving ? '保存中…' : '保存规则'}</button>
+                <button type="button" onClick={() => { setDrafts({}); setLocalError(''); onReload() }} disabled={loading || savingIndex !== null}>重新读取</button>
                 <button type="button" onClick={onClose}>关闭</button>
               </div>
             </footer>

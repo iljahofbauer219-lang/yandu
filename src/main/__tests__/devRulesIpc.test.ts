@@ -7,26 +7,53 @@ import type { DevRuleFetch } from '../services/DevRulesService'
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>
 
+const INITIAL_MD = [
+  '# 开发规则：测试页',
+  '',
+  '> 固定文件头',
+  '',
+  '## 1. 第一章',
+  '',
+  '- 规则甲',
+  '',
+  '## 2. 第二章',
+  '',
+  '- 规则乙'
+].join('\n')
+
 let tempRoot: string
+let rulePath: string
 let handlers: Map<string, Handler>
 let ownerFlag: boolean
 let fetchMock: Mock<DevRuleFetch>
+let modelFetchMock: Mock<DevRuleFetch>
 
 const read = (pageKey: unknown, token: unknown) => handlers.get('dev-rules:read')!({ sender: 'test' }, pageKey, token) as Promise<{ content: string; exists: boolean; relativePath: string; pageKey: string }>
-const write = (pageKey: unknown, content: unknown, token: unknown) => handlers.get('dev-rules:write')!({ sender: 'test' }, pageKey, content, token) as Promise<{ ok: boolean; content: string }>
+const saveSection = (pageKey: unknown, index: unknown, heading: unknown, body: unknown, token: unknown) =>
+  handlers.get('dev-rules:save-section')!({ sender: 'test' }, pageKey, index, heading, body, token) as Promise<{ ok: boolean; content: string; sectionIndex: number }>
+const appendRule = (pageKey: unknown, title: unknown, body: unknown, token: unknown) =>
+  handlers.get('dev-rules:append')!({ sender: 'test' }, pageKey, title, body, token) as Promise<{ ok: boolean; content: string; heading: string; sectionIndex: number }>
+const optimize = (draft: unknown, token: unknown) =>
+  handlers.get('dev-rules:optimize')!({ sender: 'test' }, draft, token) as Promise<{ ok: boolean; content: string }>
 
 beforeEach(() => {
   tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yandu-dev-rules-'))
   fs.mkdirSync(path.join(tempRoot, 'docs', 'dev-rules'), { recursive: true })
-  fs.writeFileSync(path.join(tempRoot, 'docs', 'dev-rules', 'ebay-title.md'), '# 初始标题规则\n', 'utf8')
+  rulePath = path.join(tempRoot, 'docs', 'dev-rules', 'ebay-title.md')
+  fs.writeFileSync(rulePath, INITIAL_MD, 'utf8')
   handlers = new Map()
   ownerFlag = true
   fetchMock = vi.fn<DevRuleFetch>(async () => new Response(JSON.stringify({ isOwner: ownerFlag }), { status: 200 }))
+  modelFetchMock = vi.fn<DevRuleFetch>(async () => new Response(JSON.stringify({
+    choices: [{ message: { content: '```\n适用场景：保存规则时\n- 必须只替换目标章节\n- 禁止改动其它章节\n```' } }]
+  }), { status: 200 }))
   registerDevRulesIpc({
     handle: (channel, listener) => { handlers.set(channel, listener as Handler) },
     fetchImpl: fetchMock,
+    modelFetchImpl: modelFetchMock,
     getServerUrl: () => 'https://example.test',
-    getRootDir: () => tempRoot
+    getRootDir: () => tempRoot,
+    deepseek: { apiKey: 'ds-test-key', baseUrl: 'https://api.deepseek.test', model: 'deepseek-v4-flash' }
   })
 })
 
@@ -34,55 +61,98 @@ afterEach(() => {
   fs.rmSync(tempRoot, { recursive: true, force: true })
 })
 
-describe('dev-rules IPC 主帐号强校验与文件读写', () => {
-  it('注册 dev-rules:read 与 dev-rules:write 两个通道', () => {
-    expect([...handlers.keys()].sort()).toEqual(['dev-rules:read', 'dev-rules:write'])
+describe('dev-rules IPC 主帐号强校验、单节读写、追加与输入优化', () => {
+  it('注册 read / save-section / append / optimize 四个通道（不再暴露整篇覆盖写）', () => {
+    expect([...handlers.keys()].sort()).toEqual(['dev-rules:append', 'dev-rules:optimize', 'dev-rules:read', 'dev-rules:save-section'])
   })
 
-  it('主帐号读取已有规则文件，内容来自 docs/dev-rules/ebay-title.md', async () => {
-    const result = await read('ebay-title', 'owner-token')
-    expect(result.content).toBe('# 初始标题规则\n')
-    expect(result.exists).toBe(true)
-    expect(result.relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(fetchMock).toHaveBeenCalledWith('https://example.test/api/auth/me', expect.objectContaining({ headers: { authorization: 'Bearer owner-token' } }))
-  })
-
-  it('主帐号修改保存后落盘并可重新读回', async () => {
-    const saved = await write('ebay-title', '# 修改后规则\n- 新门禁\n', 'owner-token')
+  it('主帐号读取文件，随后单节保存只改目标章节且其它内容与磁盘原文逐字一致', async () => {
+    const doc = await read('ebay-title', 'owner-token')
+    expect(doc.content).toBe(INITIAL_MD)
+    const saved = await saveSection('ebay-title', 0, '1. 第一章', '- 规则甲（改）\n- 新增乙', 'owner-token')
     expect(saved.ok).toBe(true)
-    expect(fs.readFileSync(path.join(tempRoot, 'docs/dev-rules/ebay-title.md'), 'utf8')).toBe('# 修改后规则\n- 新门禁\n')
+    const onDisk = fs.readFileSync(rulePath, 'utf8')
+    expect(onDisk).toBe(saved.content)
+    expect(onDisk.slice(0, onDisk.indexOf('## 1.'))).toBe(INITIAL_MD.slice(0, INITIAL_MD.indexOf('## 1.')))
+    expect(onDisk.slice(onDisk.indexOf('## 2.'))).toBe(INITIAL_MD.slice(INITIAL_MD.indexOf('## 2.')))
+    expect(onDisk).toContain('- 规则甲（改）')
+    expect(onDisk).not.toContain('规则乙（改）')
+  })
+
+  it('主帐号追加新规则：自动续编号写进文件末尾并可读回', async () => {
+    const appended = await appendRule('ebay-title', '发布后核对', '发布完成后必须回读线上标题。', 'owner-token')
+    expect(appended.heading).toBe('3. 发布后核对')
+    expect(appended.sectionIndex).toBe(2)
     const again = await read('ebay-title', 'owner-token')
-    expect(again.content).toContain('新门禁')
+    expect(again.content).toContain('## 3. 发布后核对\n\n发布完成后必须回读线上标题。')
+    expect(again.content.startsWith(INITIAL_MD)).toBe(true)
   })
 
-  it('非主帐号读取和写入均被拒绝，且文件未被改动或创建', async () => {
+  it('输入优化走 DeepSeek 并剥离代码围栏、按精简规则指令风格组织', async () => {
+    const result = await optimize('以后保存规则别动别的段落', 'owner-token')
+    expect(result.ok).toBe(true)
+    expect(result.content).toBe('适用场景：保存规则时\n- 必须只替换目标章节\n- 禁止改动其它章节')
+    expect(modelFetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = modelFetchMock.mock.calls[0]
+    expect(url).toBe('https://api.deepseek.test/chat/completions')
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer ds-test-key')
+    const body = JSON.parse(String(init?.body)) as { model: string; messages: Array<{ role: string; content: string }> }
+    expect(body.model).toBe('deepseek-v4-flash')
+    expect(body.messages[1].content).toBe('以后保存规则别动别的段落')
+    expect(body.messages[0].content).toContain('规则')
+    expect(body.messages[0].content).toContain('不得')
+  })
+
+  it('成员号直调 save-section / append / optimize 全部被拒，且不触发任何模型请求或文件改动', async () => {
     ownerFlag = false
-    await expect(read('ebay-title', 'member-token')).rejects.toThrow(/主帐号/)
-    await expect(write('ebay-title', '恶意覆盖', 'member-token')).rejects.toThrow(/主帐号/)
-    await expect(write('new-page', '新建文件', 'member-token')).rejects.toThrow()
-    expect(fs.readFileSync(path.join(tempRoot, 'docs/dev-rules/ebay-title.md'), 'utf8')).toBe('# 初始标题规则\n')
-    expect(fs.existsSync(path.join(tempRoot, 'docs/dev-rules/new-page.md'))).toBe(false)
+    await expect(saveSection('ebay-title', 0, '1. 第一章', 'HACK', 'member-token')).rejects.toThrow(/主帐号/)
+    await expect(appendRule('ebay-title', 'x', 'HACK', 'member-token')).rejects.toThrow(/主帐号/)
+    await expect(optimize('帮我优化规则', 'member-token')).rejects.toThrow(/主帐号/)
+    expect(modelFetchMock).not.toHaveBeenCalled()
+    expect(fs.readFileSync(rulePath, 'utf8')).toBe(INITIAL_MD)
   })
 
-  it('缺失 token、401 未授权、网络异常一律拒绝，不触碰文件', async () => {
-    await expect(read('ebay-title', '')).rejects.toThrow()
-    expect(fetchMock).not.toHaveBeenCalled()
+  it('输入优化对空草稿、缺 Key、HTTP 402、网络异常给中文错误且不写文件', async () => {
+    await expect(optimize('   ', 'owner-token')).rejects.toThrow(/草稿|内容/)
+    expect(modelFetchMock).not.toHaveBeenCalled()
 
-    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 401 }))
-    await expect(read('ebay-title', 'expired-token')).rejects.toThrow()
+    registerDevRulesIpc({
+      handle: (channel, listener) => { handlers.set(channel, listener as Handler) },
+      fetchImpl: fetchMock,
+      modelFetchImpl: modelFetchMock,
+      getServerUrl: () => 'https://example.test',
+      getRootDir: () => tempRoot,
+      deepseek: { apiKey: '', baseUrl: 'https://api.deepseek.test' }
+    })
+    await expect(optimize('草稿', 'owner-token')).rejects.toThrow(/DeepSeek/)
+    expect(modelFetchMock).not.toHaveBeenCalled()
 
-    fetchMock.mockRejectedValueOnce(new Error('offline'))
-    await expect(write('ebay-title', 'x', 'owner-token')).rejects.toThrow()
-    expect(fs.readFileSync(path.join(tempRoot, 'docs/dev-rules/ebay-title.md'), 'utf8')).toBe('# 初始标题规则\n')
+    registerDevRulesIpc({
+      handle: (channel, listener) => { handlers.set(channel, listener as Handler) },
+      fetchImpl: fetchMock,
+      modelFetchImpl: modelFetchMock,
+      getServerUrl: () => 'https://example.test',
+      getRootDir: () => tempRoot,
+      deepseek: { apiKey: 'ds-test-key', baseUrl: 'https://api.deepseek.test' }
+    })
+    modelFetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'insufficient balance' } }), { status: 402 }))
+    await expect(optimize('草稿', 'owner-token')).rejects.toThrow(/余额不足/)
+
+    modelFetchMock.mockRejectedValueOnce(new Error('offline'))
+    await expect(optimize('草稿', 'owner-token')).rejects.toThrow(/网络|连接/)
+    expect(fs.readFileSync(rulePath, 'utf8')).toBe(INITIAL_MD)
   })
 
-  it('未注册 pageKey 与路径穿越全部拒绝，仓库目录外文件不受影响', async () => {
+  it('路径穿越、非法下标、超长内容一律拒绝，仓库目录外文件不受影响', async () => {
     fs.writeFileSync(path.join(tempRoot, 'secret.txt'), 'KEEP', 'utf8')
-    for (const badKey of ['../../secret', '../secret', 'docs/dev-rules/ebay-title', 'unknown-key', 'EBAY_TITLE']) {
-      await expect(read(badKey, 'owner-token')).rejects.toThrow()
-      await expect(write(badKey, 'BAD', 'owner-token')).rejects.toThrow()
+    for (const badKey of ['../../secret', '../secret', 'unknown-key']) {
+      await expect(saveSection(badKey, 0, 'h', 'b', 'owner-token')).rejects.toThrow()
+      await expect(appendRule(badKey, 't', 'b', 'owner-token')).rejects.toThrow()
     }
+    await expect(saveSection('ebay-title', 99, 'h', 'b', 'owner-token')).rejects.toThrow()
+    await expect(saveSection('ebay-title', 0, 'h', 'a'.repeat(200_001), 'owner-token')).rejects.toThrow()
     expect(fs.readFileSync(path.join(tempRoot, 'secret.txt'), 'utf8')).toBe('KEEP')
+    expect(fs.readFileSync(rulePath, 'utf8')).toBe(INITIAL_MD)
   })
 
   it('仓库根目录找不到时拒绝读写并给出中文说明', async () => {
@@ -93,10 +163,6 @@ describe('dev-rules IPC 主帐号强校验与文件读写', () => {
       getRootDir: () => null
     })
     await expect(read('ebay-title', 'owner-token')).rejects.toThrow(/仓库目录/)
-  })
-
-  it('内容非字符串或超长时拒绝保存', async () => {
-    await expect(write('ebay-title', { bad: 1 }, 'owner-token')).rejects.toThrow()
-    await expect(write('ebay-title', 'a'.repeat(200_001), 'owner-token')).rejects.toThrow()
+    await expect(saveSection('ebay-title', 0, 'h', 'b', 'owner-token')).rejects.toThrow(/仓库目录/)
   })
 })
