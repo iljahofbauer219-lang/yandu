@@ -41,7 +41,7 @@ async function buildFeatureCatalog(prisma: FastifyInstance['prisma']) {
   const courses = await prisma.course.findMany({
     where: { status: 'PUBLISHED' },
     select: { id: true, title: true },
-    orderBy: [{ sort: 'asc' }, { createdAt: 'desc' }],
+    orderBy: [{ sort: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
     take: 200,
   })
   return [
@@ -74,7 +74,7 @@ export async function registerBillingRoutes(app: FastifyInstance, provider: Paym
 
   app.get('/public/plans', async () => {
     const [plans, featureCatalog] = await Promise.all([
-      app.prisma.plan.findMany({ where: { active: true }, orderBy: [{ sort: 'asc' }, { priceCents: 'asc' }] }),
+      app.prisma.plan.findMany({ where: { active: true }, orderBy: [{ sort: 'asc' }, { priceCents: 'asc' }, { id: 'asc' }] }),
       buildFeatureCatalog(app.prisma),
     ])
     return { plans, featureCatalog }
@@ -141,15 +141,33 @@ export async function registerBillingRoutes(app: FastifyInstance, provider: Paym
 
   app.post('/orders/:id/cancel', { preHandler: authenticate }, async (req, reply) => {
     const { id } = req.params as { id: string }
+    const userId = req.currentUser!.id
     const updated = await app.prisma.order.updateMany({
-      where: { id, userId: req.currentUser!.id, status: 'PENDING' },
+      where: { id, userId, status: 'PENDING' },
       data: { status: 'CANCELLED' },
     })
     if (updated.count !== 1) {
-      const existing = await app.prisma.order.findFirst({ where: { id, userId: req.currentUser!.id }, select: { id: true } })
+      const existing = await app.prisma.order.findFirst({ where: { id, userId }, select: { id: true } })
       if (!existing) return reply.code(404).send({ message: '订单不存在' })
       return reply.code(400).send({ message: '只有待支付订单可取消' })
     }
+    const cancelled = await app.prisma.order.findUnique({
+      where: { id },
+      select: { orderNo: true, amountCents: true, plan: { select: { name: true } } },
+    })
+    await writeAudit(app.prisma, {
+      actorId: userId,
+      action: 'order.cancel',
+      targetType: 'order',
+      targetId: id,
+      detail: {
+        orderNo: cancelled?.orderNo ?? '',
+        planName: cancelled?.plan.name ?? '',
+        amountCents: cancelled?.amountCents ?? 0,
+        via: 'user',
+      },
+      ip: req.ip,
+    })
     return { ok: true }
   })
 
@@ -170,7 +188,7 @@ export async function registerBillingRoutes(app: FastifyInstance, provider: Paym
   // ---------- 后台套餐与订单管理 ----------
   app.get('/admin/billing/plans', { preHandler: requirePermissions('plan:manage') }, async () => {
     const [plans, featureCatalog] = await Promise.all([
-      app.prisma.plan.findMany({ orderBy: [{ sort: 'asc' }, { createdAt: 'asc' }] }),
+      app.prisma.plan.findMany({ orderBy: [{ sort: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] }),
       buildFeatureCatalog(app.prisma),
     ])
     return { plans, featureCatalog }

@@ -77,6 +77,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       action: status === 'DISABLED' ? 'user.disable' : 'user.enable',
       targetType: 'user',
       targetId: id,
+      detail: { phone: updated.phone, status },
       ip: req.ip,
     })
     return { user: { id: updated.id, phone: updated.phone, status: updated.status } }
@@ -117,7 +118,11 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       action: 'user.roles.update',
       targetType: 'user',
       targetId: id,
-      detail: { roleCodes: roles.map((r) => r.code) },
+      detail: {
+        phone: target.phone,
+        beforeRoleCodes: target.roles.map((r) => r.role.code),
+        roleCodes: roles.map((r) => r.code),
+      },
       ip: req.ip,
     })
     return { ok: true }
@@ -195,6 +200,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       action: 'user.password.reset',
       targetType: 'user',
       targetId: id,
+      detail: { via: 'admin', phone: target.phone },
       ip: req.ip,
     })
     return { ok: true }
@@ -208,7 +214,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   app.get('/roles', { preHandler: requirePermissions('role:manage') }, async () => {
     const roles = await app.prisma.role.findMany({
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: { permissions: { include: { permission: true } }, _count: { select: { users: true } } },
     })
     return {
@@ -315,7 +321,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   // ---------- 分栏管理 ----------
   app.get('/categories', { preHandler: requirePermissions('category:manage') }, async () => {
     const categories = await app.prisma.navCategory.findMany({
-      orderBy: [{ kind: 'asc' }, { sort: 'asc' }],
+      orderBy: [{ kind: 'asc' }, { sort: 'asc' }, { id: 'asc' }],
       include: { _count: { select: { sites: true } } },
     })
     return {

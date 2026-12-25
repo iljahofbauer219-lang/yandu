@@ -237,4 +237,101 @@ describe('premium article entitlement (learn:premium) and deterministic public o
     expect(new Set(seenCourses).size).toBe(5)
     expect(seenCourses).toEqual([...courseIds].sort())
   })
+
+  it('treats tokenVersion-revoked tokens as guest for premium articles and paid course lessons', async () => {
+    const ARTICLE_SECRET = 'REVOKED_TOKEN_SECRET_9911'
+    const LESSON_SECRET = 'REVOKED_LESSON_NOTE_9911'
+    const PAID_VIDEO = 'https://cdn.example.com/paid-revoke-9911.mp4'
+
+    const artRes = await adminPost('/api/v1/admin/content/articles', {
+      category: 'LEARN', title: '令牌吊销测试精品专栏', contentHtml: `<p>${ARTICLE_SECRET}</p>`,
+      isPremium: true, status: 'PUBLISHED',
+    })
+    expect(artRes.statusCode).toBe(201)
+    const premId = artRes.json().article.id as string
+
+    const courseRes = await adminPost('/api/v1/admin/content/courses', {
+      title: '令牌吊销测试付费课', isFree: false, priceCents: 19900, status: 'PUBLISHED',
+      lessons: [
+        { title: '试看公开课', videoUrl: 'https://cdn.example.com/free-preview-9911.mp4', content: '<p>公开试看</p>', isFree: true, sort: 0 },
+        { title: '付费正课', videoUrl: PAID_VIDEO, content: `<p>${LESSON_SECRET}</p>`, isFree: false, sort: 1 },
+      ],
+    })
+    expect(courseRes.statusCode).toBe(201)
+    const courseId = courseRes.json().course.id as string
+
+    const planRes = await adminPost('/api/v1/admin/billing/plans', {
+      code: 'revoke_plan_9911', name: '吊销测试套餐', priceCents: 19900, durationDays: 30,
+      features: ['learn:premium', `course:${courseId}`],
+    })
+    expect(planRes.statusCode).toBe(201)
+    const planId = planRes.json().plan.id as string
+
+    const { userId, token: token1 } = await createUserWithToken('13922220091')
+    await buyAndPay(token1, planId, 'txn-revoke-9911')
+
+    const auth1 = { authorization: `Bearer ${token1}` }
+    const beforeArt = await app.inject({ method: 'GET', url: `/api/v1/public/articles/${premId}`, headers: auth1 })
+    expect(beforeArt.json().article.unlocked).toBe(true)
+    expect(beforeArt.json().article.contentHtml).toContain(ARTICLE_SECRET)
+    const beforeCourse = await app.inject({ method: 'GET', url: `/api/v1/public/courses/${courseId}`, headers: auth1 })
+    expect(beforeCourse.json().course.unlocked).toBe(true)
+    const beforePaidLesson = beforeCourse.json().course.lessons.find((l: { isFree: boolean }) => !l.isFree)
+    expect(beforePaidLesson.unlocked).toBe(true)
+    expect(beforePaidLesson.videoUrl).toBe(PAID_VIDEO)
+    expect(beforePaidLesson.content).toContain(LESSON_SECRET)
+
+    // 课程子表按 sort 排序返回
+    expect(beforeCourse.json().course.lessons.map((l: { sort: number }) => l.sort)).toEqual([0, 1])
+
+    // 改密使 tokenVersion 递增、token1 在受保护接口已 401
+    const changePw = await app.inject({
+      method: 'POST', url: '/api/v1/auth/change-password', headers: auth1,
+      payload: { oldPassword: 'UserPass123!', newPassword: 'UserPass456!' },
+    })
+    expect(changePw.statusCode).toBe(200)
+    const token2 = changePw.json().token as string
+    expect(token2).toBeTruthy()
+    const oldProtected = await app.inject({ method: 'GET', url: '/api/v1/orders/mine', headers: auth1 })
+    expect(oldProtected.statusCode).toBe(401)
+
+    // 新 token 仍解锁
+    const auth2 = { authorization: `Bearer ${token2}` }
+    const newArt = await app.inject({ method: 'GET', url: `/api/v1/public/articles/${premId}`, headers: auth2 })
+    expect(newArt.json().article.unlocked).toBe(true)
+    expect(newArt.json().article.contentHtml).toContain(ARTICLE_SECRET)
+    const newCourse = await app.inject({ method: 'GET', url: `/api/v1/public/courses/${courseId}`, headers: auth2 })
+    expect(newCourse.json().course.unlocked).toBe(true)
+
+    // 已吊销旧 token1 在公开详情按游客处理：HTTP 200 但锁定且正文/付费课时零泄漏
+    const revokedArt = await app.inject({ method: 'GET', url: `/api/v1/public/articles/${premId}`, headers: auth1 })
+    expect(revokedArt.statusCode).toBe(200)
+    expect(revokedArt.json().article.unlocked).toBe(false)
+    expect(revokedArt.json().article.contentHtml).toBe('')
+    expect(JSON.stringify(revokedArt.json())).not.toContain(ARTICLE_SECRET)
+
+    const revokedCourse = await app.inject({ method: 'GET', url: `/api/v1/public/courses/${courseId}`, headers: auth1 })
+    expect(revokedCourse.statusCode).toBe(200)
+    expect(revokedCourse.json().course.unlocked).toBe(false)
+    const revokedPaidLesson = revokedCourse.json().course.lessons.find((l: { isFree: boolean }) => !l.isFree)
+    expect(revokedPaidLesson.unlocked).toBe(false)
+    expect(revokedPaidLesson.videoUrl).toBe('')
+    expect(revokedPaidLesson.content).toBe('')
+    expect(JSON.stringify(revokedCourse.json())).not.toContain(LESSON_SECRET)
+    expect(JSON.stringify(revokedCourse.json())).not.toContain(PAID_VIDEO)
+
+    // 后台重置密码再次吊销 token2，token2 同样不得继续解锁
+    const resetRes = await adminPost(`/api/v1/admin/users/${userId}/reset-password`, { newPassword: 'AdminReset789!' })
+    expect(resetRes.statusCode).toBe(200)
+    const revokedArt2 = await app.inject({ method: 'GET', url: `/api/v1/public/articles/${premId}`, headers: auth2 })
+    expect(revokedArt2.statusCode).toBe(200)
+    expect(revokedArt2.json().article.unlocked).toBe(false)
+    expect(JSON.stringify(revokedArt2.json())).not.toContain(ARTICLE_SECRET)
+
+    // 公开课程分页响应补齐 page/pageSize 增量字段
+    const courseList = await app.inject({ method: 'GET', url: '/api/v1/public/courses?page=2&pageSize=5' })
+    expect(courseList.statusCode).toBe(200)
+    expect(courseList.json().page).toBe(2)
+    expect(courseList.json().pageSize).toBe(5)
+  })
 })

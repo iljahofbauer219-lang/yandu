@@ -46,11 +46,11 @@ const courseWriteSchema = z.object({
 
 async function optionalUserId(req: FastifyRequest): Promise<string | undefined> {
   try {
-    await req.jwtVerify<{ sub: string }>()
+    await req.jwtVerify<{ sub: string; tokenVersion?: number }>()
     const payload = req.user as unknown as { sub: string; tokenVersion?: number } | null
-    if (!payload?.sub) return undefined
-    const u = await req.server.prisma.user.findUnique({ where: { id: payload.sub }, select: { status: true } })
-    return u?.status === 'ACTIVE' ? payload.sub : undefined
+    if (!payload?.sub || typeof payload.tokenVersion !== 'number') return undefined
+    const u = await req.server.prisma.user.findUnique({ where: { id: payload.sub }, select: { status: true, tokenVersion: true } })
+    return u?.status === 'ACTIVE' && u.tokenVersion === payload.tokenVersion ? payload.sub : undefined
   } catch {
     return undefined
   }
@@ -116,14 +116,14 @@ export async function registerContentRoutes(app: FastifyInstance) {
         },
       }),
     ])
-    return { total, items: items.map((c) => ({ ...c, lessonCount: c._count.lessons, _count: undefined })) }
+    return { total, page: q.page, pageSize: q.pageSize, items: items.map((c) => ({ ...c, lessonCount: c._count.lessons, _count: undefined })) }
   })
 
   app.get('/public/courses/:id', async (req, reply) => {
     const { id } = req.params as { id: string }
     const course = await app.prisma.course.findFirst({
       where: { id, status: 'PUBLISHED' },
-      include: { lessons: { orderBy: { sort: 'asc' } } },
+      include: { lessons: { orderBy: [{ sort: 'asc' }, { id: 'asc' }] } },
     })
     if (!course) return reply.code(404).send({ message: '课程不存在或未发布' })
     const userId = await optionalUserId(req)
@@ -180,7 +180,14 @@ export async function registerContentRoutes(app: FastifyInstance) {
         authorId: req.currentUser!.id,
       },
     })
-    await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'article.create', targetType: 'article', targetId: created.id, ip: req.ip })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'article.create',
+      targetType: 'article',
+      targetId: created.id,
+      detail: { title: created.title, category: created.category, status: created.status, isPremium: created.isPremium },
+      ip: req.ip,
+    })
     return reply.code(201).send({ article: created })
   })
 
@@ -213,7 +220,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
       action: 'article.update',
       targetType: 'article',
       targetId: id,
-      detail: { fields: Object.keys(body), isPremium: updated.isPremium, status: updated.status },
+      detail: { title: updated.title, fields: Object.keys(body), isPremium: updated.isPremium, status: updated.status },
       ip: req.ip,
     })
     return { article: updated }
@@ -230,7 +237,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
   })
 
   app.get('/admin/content/courses', { preHandler: requirePermissions('content:manage') }, async () => {
-    const items = await app.prisma.course.findMany({ orderBy: [{ sort: 'asc' }, { updatedAt: 'desc' }], include: { lessons: { orderBy: { sort: 'asc' } } } })
+    const items = await app.prisma.course.findMany({ orderBy: [{ sort: 'asc' }, { updatedAt: 'desc' }, { id: 'asc' }], include: { lessons: { orderBy: [{ sort: 'asc' }, { id: 'asc' }] } } })
     return { items }
   })
 
@@ -243,9 +250,16 @@ export async function registerContentRoutes(app: FastifyInstance) {
         coverUrl: body.coverUrl || null,
         lessons: { create: lessons.map((l, idx) => ({ ...l, durationSec: l.durationSec ?? null, content: cleanContentHtml(l.content || ''), sort: l.sort || idx })) },
       },
-      include: { lessons: { orderBy: { sort: 'asc' } } },
+      include: { lessons: { orderBy: [{ sort: 'asc' }, { id: 'asc' }] } },
     })
-    await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'course.create', targetType: 'course', targetId: created.id, ip: req.ip })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'course.create',
+      targetType: 'course',
+      targetId: created.id,
+      detail: { title: created.title, isFree: created.isFree, priceCents: created.priceCents, status: created.status },
+      ip: req.ip,
+    })
     return reply.code(201).send({ course: created })
   })
 
@@ -266,7 +280,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
             ? { lessons: { create: lessons.map((l, idx) => ({ ...l, durationSec: l.durationSec ?? null, content: cleanContentHtml(l.content || ''), sort: l.sort || idx })) } }
             : {}),
         },
-        include: { lessons: { orderBy: { sort: 'asc' } } },
+        include: { lessons: { orderBy: [{ sort: 'asc' }, { id: 'asc' }] } },
       })
     })
     await writeAudit(app.prisma, {

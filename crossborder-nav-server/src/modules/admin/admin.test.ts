@@ -542,4 +542,173 @@ describe('admin CMS, permissions and submission review', () => {
     expect(delAudit).toBeTruthy()
     expect(JSON.stringify(delAudit!.detail)).not.toContain('passwordHash')
   })
+
+  it('records identifiable detail (phone/before-after roles/via/title) for admin and content audits', async () => {
+    const phone = '13877770091'
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users', headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone, password: 'UserPass123!', nickname: '审计定位用户' },
+    })
+    expect(created.statusCode).toBe(201)
+    const uid = created.json().user.id as string
+
+    const disable = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/users/${uid}/status`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { status: 'DISABLED' },
+    })
+    expect(disable.statusCode).toBe(200)
+    const disableAudit = await db.prisma.auditLog.findFirst({ where: { action: 'user.disable', targetId: uid } })
+    expect(disableAudit).toBeTruthy()
+    expect(disableAudit!.detail).toMatchObject({ phone, status: 'DISABLED' })
+    expect(JSON.stringify(disableAudit!.detail)).not.toContain('passwordHash')
+
+    const enable = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/users/${uid}/status`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { status: 'ACTIVE' },
+    })
+    expect(enable.statusCode).toBe(200)
+    const enableAudit = await db.prisma.auditLog.findFirst({ where: { action: 'user.enable', targetId: uid } })
+    expect(enableAudit!.detail).toMatchObject({ phone, status: 'ACTIVE' })
+
+    const roles = await db.prisma.role.findMany({ where: { code: { in: ['USER', 'ADMIN'] } } })
+    const userRole = roles.find((r) => r.code === 'USER')!
+    const adminRole = roles.find((r) => r.code === 'ADMIN')!
+    const putUserRole = await app.inject({
+      method: 'PUT', url: `/api/v1/admin/users/${uid}/roles`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { roleIds: [userRole.id] },
+    })
+    expect(putUserRole.statusCode).toBe(200)
+    const putAdminRole = await app.inject({
+      method: 'PUT', url: `/api/v1/admin/users/${uid}/roles`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { roleIds: [adminRole.id] },
+    })
+    expect(putAdminRole.statusCode).toBe(200)
+    const roleAudits = await db.prisma.auditLog.findMany({ where: { action: 'user.roles.update', targetId: uid }, orderBy: { createdAt: 'asc' } })
+    expect(roleAudits.length).toBe(2)
+    expect(roleAudits[1].detail).toMatchObject({ phone, beforeRoleCodes: ['USER'], roleCodes: ['ADMIN'] })
+
+    const resetPw = await app.inject({
+      method: 'POST', url: `/api/v1/admin/users/${uid}/reset-password`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { newPassword: 'AdminNewPass999!' },
+    })
+    expect(resetPw.statusCode).toBe(200)
+    const resetAudit = await db.prisma.auditLog.findFirst({ where: { action: 'user.password.reset', targetId: uid } })
+    expect(resetAudit).toBeTruthy()
+    expect(resetAudit!.detail).toMatchObject({ via: 'admin', phone })
+    expect(JSON.stringify(resetAudit!.detail)).not.toContain('AdminNewPass999!')
+
+    const artTitle = '审计定位文章原标题'
+    const artTitle2 = '审计定位文章新标题'
+    const art = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/articles', headers: { authorization: `Bearer ${adminToken}` },
+      payload: { category: 'LEARN', title: artTitle, contentHtml: '<p>审计定位正文</p>', status: 'DRAFT' },
+    })
+    expect(art.statusCode).toBe(201)
+    const artId = art.json().article.id as string
+    const artCreateAudit = await db.prisma.auditLog.findFirst({ where: { action: 'article.create', targetId: artId } })
+    expect(artCreateAudit?.detail).toMatchObject({ title: artTitle, status: 'DRAFT' })
+
+    const artPatch = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/content/articles/${artId}`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { title: artTitle2 },
+    })
+    expect(artPatch.statusCode).toBe(200)
+    const artUpdAudit = await db.prisma.auditLog.findFirst({ where: { action: 'article.update', targetId: artId } })
+    expect(artUpdAudit?.detail).toMatchObject({ title: artTitle2 })
+
+    const courseTitle = '审计定位课程标题'
+    const course = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/courses', headers: { authorization: `Bearer ${adminToken}` },
+      payload: { title: courseTitle, isFree: true, priceCents: 0, status: 'DRAFT', lessons: [] },
+    })
+    expect(course.statusCode).toBe(201)
+    const cid = course.json().course.id as string
+    const courseCreateAudit = await db.prisma.auditLog.findFirst({ where: { action: 'course.create', targetId: cid } })
+    expect(courseCreateAudit?.detail).toMatchObject({ title: courseTitle })
+  })
+
+  it('orders public nav categories and sites by (sort, id) when sort ties, plus admin categories/roles id fallback', async () => {
+    const catIdsDesc = ['zz_tie_cat_05', 'zz_tie_cat_04', 'zz_tie_cat_03', 'zz_tie_cat_02', 'zz_tie_cat_01']
+    for (const id of catIdsDesc) {
+      await db.prisma.navCategory.create({
+        data: { id, code: `tie-cat-${id.slice(-2)}`, name: `同分测试分栏 ${id}`, kind: 'TOOL', sort: 54322, enabled: true },
+      })
+    }
+    const siteIdsDesc = ['zz_tie_site_05', 'zz_tie_site_04', 'zz_tie_site_03', 'zz_tie_site_02', 'zz_tie_site_01']
+    // name 字典序故意与 id 升序相反，确保走 (categoryId, name) 索引扫描或堆扫描时自然顺序都不是 id 升序
+    const siteNames: Record<string, string> = {
+      zz_tie_site_01: '同分站点-zz-01', zz_tie_site_02: '同分站点-yy-02', zz_tie_site_03: '同分站点-xx-03',
+      zz_tie_site_04: '同分站点-ww-04', zz_tie_site_05: '同分站点-vv-05',
+    }
+    for (const id of siteIdsDesc) {
+      await db.prisma.navSite.create({
+        data: {
+          id, categoryId: 'zz_tie_cat_05', name: siteNames[id], url: `https://tie-nav.example.com/${id.slice(-2)}`,
+          href: `https://tie-nav.example.com/${id.slice(-2)}`, status: 'APPROVED', origin: 'ADMIN', sort: 77,
+        },
+      })
+    }
+
+    // 前置准备：通过逆序 update 把元组新版本写到堆尾，使无 orderBy 的自然返回顺序与 id 升序不同
+    const expectedCatIds = [...catIdsDesc].sort()
+    let physCatIds: string[] = []
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const order = attempt % 2 === 0 ? catIdsDesc : [...catIdsDesc].reverse()
+      for (const id of order) {
+        await db.prisma.navCategory.update({ where: { id }, data: { name: `同分测试分栏 ${id} #${attempt}` } })
+      }
+      const physCats = await db.prisma.navCategory.findMany({ where: { sort: 54322 }, select: { id: true } })
+      physCatIds = physCats.map((c) => c.id)
+      if (physCatIds.join(',') !== expectedCatIds.join(',')) break
+    }
+    expect(physCatIds).toHaveLength(5)
+    expect([...physCatIds].sort()).toEqual(expectedCatIds)
+    expect(physCatIds).not.toEqual(expectedCatIds)
+
+    const expectedSiteIds = [...siteIdsDesc].sort()
+    let physSiteIds: string[] = []
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const order = attempt % 2 === 0 ? siteIdsDesc : [...siteIdsDesc].reverse()
+      for (const id of order) {
+        await db.prisma.navSite.update({ where: { id }, data: { desc: `同分测试说明 #${attempt}` } })
+      }
+      const physSites = await db.prisma.navSite.findMany({ where: { categoryId: 'zz_tie_cat_05', status: 'APPROVED', sort: 77 }, select: { id: true } })
+      physSiteIds = physSites.map((s) => s.id)
+      if (physSiteIds.join(',') !== expectedSiteIds.join(',')) break
+    }
+    expect(physSiteIds).toHaveLength(5)
+    expect([...physSiteIds].sort()).toEqual(expectedSiteIds)
+    expect(physSiteIds).not.toEqual(expectedSiteIds)
+
+    const pub = await app.inject({ method: 'GET', url: '/api/v1/public/nav' })
+    expect(pub.statusCode).toBe(200)
+    const cats = pub.json().categories as Array<{ id: string; sort: number; sites: Array<{ id: string; sort: number }> }>
+
+    // 全局严格 (sort, id) 单调不减（同键唯一）
+    for (let i = 1; i < cats.length; i++) {
+      const prev = cats[i - 1]
+      const cur = cats[i]
+      expect(prev.sort < cur.sort || (prev.sort === cur.sort && prev.id < cur.id)).toBe(true)
+      for (let j = 1; j < cur.sites.length; j++) {
+        const sp = cur.sites[j - 1]
+        const sc = cur.sites[j]
+        expect(sp.sort < sc.sort || (sp.sort === sc.sort && sp.id < sc.id)).toBe(true)
+      }
+    }
+
+    const filteredCatIds = cats.filter((c) => c.id.startsWith('zz_tie_cat_')).map((c) => c.id)
+    expect(filteredCatIds).toEqual([...catIdsDesc].sort())
+    const targetCat = cats.find((c) => c.id === 'zz_tie_cat_05')!
+    const filteredSiteIds = targetCat.sites.filter((s) => s.id.startsWith('zz_tie_site_')).map((s) => s.id)
+    expect(filteredSiteIds).toEqual([...siteIdsDesc].sort())
+
+    // 后台分栏列表在 (kind, sort) 相同时按 id 升序
+    const adminCats = await app.inject({
+      method: 'GET', url: '/api/v1/admin/categories', headers: { authorization: `Bearer ${adminToken}` },
+    })
+    expect(adminCats.statusCode).toBe(200)
+    const adminCatList = (adminCats.json().categories || adminCats.json().items || []) as Array<{ id: string; kind: string; sort: number }>
+    const tieAdminCats = adminCatList.filter((c) => c.id.startsWith('zz_tie_cat_')).map((c) => c.id)
+    expect(tieAdminCats).toEqual([...catIdsDesc].sort())
+  })
 })

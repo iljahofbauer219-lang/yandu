@@ -1446,6 +1446,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'plan.update': '修改套餐',
   'order.mark_paid': '确认订单收款',
   'order.refund': '订单退款',
+  'order.cancel': '买家取消订单',
   'user.register': '短信注册账号',
   'user.password.change': '本人修改密码',
   'submission.create': '用户提交投稿',

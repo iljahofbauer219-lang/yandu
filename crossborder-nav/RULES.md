@@ -117,3 +117,42 @@
 - E2E 中新增写审计断言（如 `course.update`）只能操作**本轮 E2E 自己创建的测试实体**（例如本轮测试课程 `courseId`），严禁修改种子课程、线上真实课程或超管账号。
 - 本地 `vite preview` 跑 E2E 门禁：preview 的 `/nav-api` 代理 rewrite `^/nav-api` → `/api` 会把 `/nav-api/health` 改写成 `/api/health`（后端健康路由在根路径 `/health`，导致 404），因此本地 preview 跑 `npm run test:e2e` **必须显式传 `E2E_HEALTH_URL=http://127.0.0.1:8790/health`**。
 - `UsersPanel` 请求依赖 `queryKey = page|keyword|status`：E2E 用 `page.waitForResponse` 配合点击「查询」按钮时，若输入框当前值等于已提交 `keyword` 且页码未变，点击「查询」不会发请求导致超时；必须先 `fill` 成不同关键词再点击。
+
+## 9. 吊销令牌公开详情封堵、列表排序 id 兜底与审计可追溯（含对第 7、8 节 E2E 断言数的更新）
+
+### 9.1 公开详情 `optionalUserId` 必须校验 `tokenVersion`（`src/modules/content/routes.ts`）
+- `optionalUserId` 只有在同时满足以下条件时才返回 `userId`：JWT 验签通过、`payload.sub` 非空、`typeof payload.tokenVersion === 'number'`、DB 用户存在且 `status === 'ACTIVE'`、`user.tokenVersion === payload.tokenVersion`；任一条件不满足（含缺 `tokenVersion` 的旧格式 token、改密/自助或后台重置密码/停启/调角色导致的 `tokenVersion` 不一致）一律返回 `undefined` 按游客处理。
+- 公开文章详情 `GET /public/articles/:id` 与公开课程详情 `GET /public/courses/:id` 遇已吊销旧 token 必须返回 **200** 且 `unlocked: false`、正文 `contentHtml: ''`、未解锁付费课时 `content: ''` 且 `videoUrl: ''`（机密串零泄漏）；**严禁在公开详情因旧 token 抛 401**（避免公开阅读页报错，前端失效会话清理由 `AuthProvider` 挂载调 `/auth/me` 收到 401 后按第 8.2 节契约统一处理）。
+- 受保护接口（如 `GET /orders/mine`）遇吊销旧 token 仍必须返回 **401**；改密或后台重置密码后签发的含新 `tokenVersion` 的新 token 正常解锁权益。
+
+### 9.2 非唯一 `orderBy` 唯一键 `id` 兜底清单
+- 所有非唯一排序必须显式带 `{ id: 'asc' }` 兜底（不得依赖 PG 堆插入序或索引扫描序；`NavSite` 存在 `@@unique([categoryId, name])` 索引，无 `orderBy` 时 PG 可能按 `name` 顺序返回）：
+  - `/public/nav`：`categories` 为 `[{ sort: 'asc' }, { id: 'asc' }]`，栏内 `sites` 为 `[{ sort: 'asc' }, { id: 'asc' }]`。
+  - 课程 `lessons` 子表（公开课程详情、后台课程列表、课程 POST/PATCH 返回）统一 `[{ sort: 'asc' }, { id: 'asc' }]`（即使有 `@@unique([courseId, sort])` 也保持写全防退化）。
+  - 后台 `/admin/content/courses`：`[{ sort: 'asc' }, { updatedAt: 'desc' }, { id: 'asc' }]`。
+  - `buildFeatureCatalog` 课程目录（`billing/routes.ts`）：`[{ sort: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }]`。
+  - `/public/plans`：`[{ sort: 'asc' }, { priceCents: 'asc' }, { id: 'asc' }]`；`/admin/billing/plans`：`[{ sort: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }]`。
+  - 后台 `GET /roles`：`[{ createdAt: 'asc' }, { id: 'asc' }]`；`GET /categories`：`[{ kind: 'asc' }, { sort: 'asc' }, { id: 'asc' }]`。
+- `GET /public/courses` 响应在原有 `{ total, items }` 基础上纯增量补齐 `page`、`pageSize`（不得删改既有字段名）。
+
+### 9.3 `order.cancel` 与审计 `detail` 可读定位字段
+- `POST /orders/:id/cancel` 必须用 `prisma.order.updateMany({ where: { id, userId, status: 'PENDING' }, data: { status: 'CANCELLED' } })` 原子认领：仅 `count === 1` 时写 **1 条** `order.cancel` 审计（`actorId = 买家 id`、`targetType: 'order'`、`targetId = 订单 id`，`detail` 含 `orderNo`、`planName`、`amountCents`、`via: 'user'`）；非待支付重复取消返回 **400**、他人或不存在订单返回 **404**，均**不写审计**。
+- 前端 `adminPanels.tsx` 的 `AUDIT_ACTION_LABELS` 必须包含 `'order.cancel': '买家取消订单'`；E2E 必须断言 `option[value="order.cancel"]` 文案与筛选后首行中文徽标、详情摘要均可见且摘要含 `orderNo`。
+- 审计 `detail` 必须携带可读定位字段且严禁含密码明文、`passwordHash`、短信验证码或新密码：
+  - `user.disable` / `user.enable`：`{ phone, status }`；`user.roles.update`：`{ phone, beforeRoleCodes, roleCodes }`；后台 `user.password.reset`：`{ via: 'admin', phone }`（与自助重置 `via: 'sms'` 区分）。
+  - `article.create`：`{ title, category, status, isPremium }`；`article.update`：`{ title, fields, isPremium, status }`；`course.create`：`{ title, isFree, priceCents, status }`。
+- **jsonb 键序事实（不得以 JS 字面量顺序推断前端摘要展示顺序）**：`audit_logs.detail` 在 PostgreSQL 中为 `jsonb`，存储与读取时按键长度再按字典序重排键（如 `via` 在 `orderNo` 前、`reason` 在 `orderNo` 前）。因此 72 字符摘要截断后要直接露出定位值，必须选用短键名（`title`/`phone`/`orderNo`）并控制无关长字段，最终以 E2E 实测首行文本包含定位值为准。
+- `/admin/audit-logs` 响应 `logs[]` 只 select `actor: { select: { id, phone, nickname } }`，**不返回顶层 `actorId` 标量**；脚本断言操作人必须用 `log.actor?.id` 或 `log.actor?.phone`。
+
+### 9.4 E2E 断言数、guard 清理白名单与生产部署 SOP（对第 7、8 节数字的更新）
+- 正式 `npm run test:e2e`（`scripts/e2e-portal.mjs`）现行标准升级为 **59 项运行时业务+UI 断言、14 项表计数**（静态 `assert(` 调用点 57 处，其中「后台开通测试账号」位于循环内执行 3 次：`57 - 1 + 3 = 59`）。第 7 节「43 项」与第 8.5 节「51 项」自本节起按 **59 项**执行（第 7、8 节原文保留不改）。新增截图文件为 `06-revoked-token-locked.png`（`01`–`05` 沿用）。
+- **guard 清理白名单硬边界**（越界会导致清理后计数或残留审计无法回基线）：
+  - 测试用户手机号必须以 `E2E_PHONE_PFX`（匹配 `/^1\d{7}$/`）开头；套餐 `code` 必须以 `E2E_CODE_PFX` 开头；课程标题必须以 `E2E_COURSE_PFX`（默认 `${TAG}课程`）开头；测试文章 `tags` 数组必须含 `E2E_TAG`；测试角色 `code` 以 `E2E_ROLE_PFX` 开头且 `isSystem: false`。
+  - **线上 E2E 严禁创建后台 `navCategory`（分栏）或 `origin: 'ADMIN'` 的 `navSite`**（guard 不清理此类记录）；排序验收一律用纯只读单调性断言，不在线上造分栏/后台网址。
+  - 所有写审计的 E2E 步骤必须放在 `const auditTotalBeforeReads = au1.total` **之前**；从该记录点到 `afterReads.total` 读取之间只允许纯只读接口与 UI 操作（确保「审计查询与翻页筛选本身不写入新审计」断言成立）。
+  - E2E 注入已吊销 token 的浏览器断言应检查「锁定卡可见 + DOM 不含机密正文 + 失效 token 被 `/auth/me` 401 同步清理（`localStorage.nav_auth_token === null`）」，不得假定旧 token 会一直留在 localStorage。
+  - `POST /admin/users` 传 `roleIds: []` 会自动赋 `USER` 角色（其角色调整审计 `beforeRoleCodes` 为 `['USER']`）；`Lesson` 有 `@@unique([courseId, sort])` 约束，单测/E2E 造课时禁止同课程 `sort` 重复。
+- **生产部署与取证 SOP 补充**：
+  - 后端编译产物在服务器 `dist/src/`（无 `dist/src/scripts`），`scripts/` 源码独立位于 `/opt/crossborder-nav-server/scripts/`。部署源码覆盖前先核对服务器 `src/` 与目标基线 commit 的 sha256 一致（防服务器 `npm run build` 混入未知 `src` 差异）；覆盖后依次 `prisma migrate deploy`、`prisma migrate status`、`prisma generate`、`npm run build` 并 grep 校验 `dist` 含新逻辑，全部通过后再 `systemctl restart crossborder-nav-server`（只重启该导航服务，不碰 `yandu-app`/`yandu-db` 或 root crontab）。
+  - macOS 打包必须加 `COPYFILE_DISABLE=1` 与 `tar --no-xattrs`（避免把 `._*` AppleDouble 文件带上服务器）；计算 sha256 一律用绝对路径并在写入变量后做非空断言。前端在 `dist/` 内打包 `index.html` 与本轮 hash 资产，用 `tar -xzf <pkg> -C /opt/www/crossborder-nav` 覆盖解包，**严禁 `rm -rf` `/opt/www/crossborder-nav`**（保留 `flags/`、`logos/`、`shots/` 等目录）。
+  - 线上 E2E 开跑前：实跑 `backup-db.sh`、备份 `dist`/`scripts`/前端 `index.html`+`assets` 及 `role_permissions` 全量行、`audit_logs` 全量 id 到 700 权限备份目录；超管密码从 `/root/.crossborder-nav-bootstrap-credentials` 内存解析（`password=` 行 `cut -d= -f2-`），预检公网登录 200 后仅经 env 传 E2E 子进程，不打印不落盘。收尾除 guard 自报外，必须另跑独立 SQL 核查：测试前缀残留全 0、当前 `audit_logs` id 集合与开跑前**逐 id 相等**、`role_permissions` 逐行 diff 0、超管原密码未变且公网重登 200、`healthcheck.sh` PASS，并再次实跑 `backup-db.sh` 生成干净基线备份。

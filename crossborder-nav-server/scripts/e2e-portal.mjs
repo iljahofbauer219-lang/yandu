@@ -682,6 +682,156 @@ async function main() {
     const cuAudits = await mustApi('/admin/audit-logs?action=course.update&page=1&pageSize=20', { token: adminToken })
     assert(cuAudits.logs.some((l) => l.targetId === courseId), '课程更新写入 course.update 审计并可按 action 检索')
 
+    // ---------- 令牌吊销封堵 / order.cancel 审计与可读 detail / 排序 id 兜底验收（全部写审计在本段完成，位于 auditTotalBeforeReads 之前） ----------
+    const coursePageRes = await mustApi('/public/courses?page=2&pageSize=5')
+    const courseDetailOrder = await mustApi(`/public/courses/${courseId}`)
+    assert(
+      coursePageRes.page === 2 && coursePageRes.pageSize === 5 && coursePageRes.total >= 1
+      && courseDetailOrder.course.lessons.every((l, idx, arr) => idx === 0 || arr[idx - 1].sort <= l.sort),
+      '/public/courses 返回 page/pageSize 增量字段，公开课程课时按 sort 升序返回',
+    )
+
+    const revokePhone = phoneAt(23)
+    const revokeBuyer = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: revokePhone, password: USER_PASSWORD, nickname: `${TAG}吊销令牌买家`, roleIds: [] },
+    }, 201)
+    const revokeBuyerId = revokeBuyer.user.id
+    const revokeToken1 = (await mustApi('/auth/login', { method: 'POST', body: { phone: revokePhone, password: USER_PASSWORD } })).token
+    const revokeOrder = await mustApi('/orders', { method: 'POST', token: revokeToken1, body: { planId: planVip.id } }, 201)
+    await mustApi(`/admin/billing/orders/${revokeOrder.order.id}/mark-paid`, {
+      method: 'POST', token: adminToken, body: { transactionRef: `TX-REVOKE-${Date.now()}-${randomBytes(3).toString('hex')}` },
+    })
+    const preRevokeArt = await mustApi(`/public/articles/${premiumId}`, { token: revokeToken1 })
+    const preRevokeCourse = await mustApi(`/public/courses/${courseId}`, { token: revokeToken1 })
+    if (preRevokeArt.article.unlocked !== true || preRevokeCourse.course.unlocked !== true) {
+      throw new Error('前置条件失败：改密前买家旧 token 未能正常解锁精品文章与付费课程')
+    }
+
+    const REVOKE_NEW_PASS = 'E2eRevokeNew!2026'
+    const changedPw = await mustApi('/auth/change-password', {
+      method: 'POST', token: revokeToken1, body: { oldPassword: USER_PASSWORD, newPassword: REVOKE_NEW_PASS },
+    })
+    const revokeToken2 = changedPw.token
+    const oldTokenProtected = await api('/orders/mine', { token: revokeToken1 })
+    const freshTokenArt = await mustApi(`/public/articles/${premiumId}`, { token: revokeToken2 })
+    const oldTokenArt = await api(`/public/articles/${premiumId}`, { token: revokeToken1 })
+    const oldTokenCourse = await api(`/public/courses/${courseId}`, { token: revokeToken1 })
+    const oldPaidLesson = oldTokenCourse.data?.course?.lessons?.find((l) => !l.isFree)
+    assert(
+      oldTokenProtected.status === 401 && revokeToken2 && revokeToken2 !== revokeToken1
+      && freshTokenArt.article.unlocked === true && freshTokenArt.article.contentHtml.includes(PREMIUM_SECRET)
+      && oldTokenArt.status === 200 && oldTokenArt.data.article.unlocked === false && oldTokenArt.data.article.contentHtml === ''
+      && !JSON.stringify(oldTokenArt.data).includes(PREMIUM_SECRET)
+      && oldTokenCourse.status === 200 && oldTokenCourse.data.course.unlocked === false
+      && oldPaidLesson && oldPaidLesson.unlocked === false && oldPaidLesson.videoUrl === '' && oldPaidLesson.content === ''
+      && !JSON.stringify(oldTokenCourse.data).includes(LESSON_SECRET) && !JSON.stringify(oldTokenCourse.data).includes('e2e-paid.mp4'),
+      '买家改密后旧 token 受保护接口 401，公开精品/付费课程详情按游客锁定（新 token 仍解锁，正文/视频/讲义零泄漏且不返 401）',
+      JSON.stringify({ protectedStatus: oldTokenProtected.status, artStatus: oldTokenArt.status, unlocked: oldTokenArt.data?.article?.unlocked }),
+    )
+
+    const revokedCtx = await makeAuthedContext(browser, revokeToken1)
+    const revokedPage = watchPage(await revokedCtx.newPage())
+    await revokedPage.goto(`${BASE_URL}article/${premiumId}`, { waitUntil: 'domcontentloaded' })
+    await revokedPage.locator('.yd-premium-lock').waitFor({ state: 'visible' })
+    await waitFor(async () => (await revokedPage.evaluate(() => localStorage.getItem('nav_auth_token'))) === null, 10000, '失效 token 被 401 会话同步清理')
+    const revokedDom = await revokedPage.content()
+    await snap(revokedPage, '06-revoked-token-locked.png')
+    assert(
+      (await revokedPage.locator('.yd-rich-text').count()) === 0 && !revokedDom.includes(PREMIUM_SECRET),
+      '浏览器携带已吊销旧 token 打开精品详情页仅显示锁定卡、正文零泄漏，失效会话被同步登出',
+    )
+    await revokedCtx.close()
+
+    const cbFreshToken = (await mustApi('/auth/login', { method: 'POST', body: { phone: phoneAt(1), password: USER_PASSWORD } })).token
+    const cancelOrderRes = await mustApi('/orders', { method: 'POST', token: cbFreshToken, body: { planId: planVip.id } }, 201)
+    const cancelOrderId = cancelOrderRes.order.id
+    const cancelOrderNo = cancelOrderRes.order.orderNo
+    const cancel1 = await api(`/orders/${cancelOrderId}/cancel`, { method: 'POST', token: cbFreshToken })
+    const cancel2 = await api(`/orders/${cancelOrderId}/cancel`, { method: 'POST', token: cbFreshToken })
+    const cancelByOther = await api(`/orders/${cancelOrderId}/cancel`, { method: 'POST', token: limitToken })
+    const cancelAuditsRes = await mustApi('/admin/audit-logs?action=order.cancel&page=1&pageSize=50', { token: adminToken })
+    const myCancelAudits = cancelAuditsRes.logs.filter((l) => l.targetId === cancelOrderId)
+    assert(
+      cancel1.status === 200 && cancel2.status === 400 && cancelByOther.status === 404
+      && myCancelAudits.length === 1 && myCancelAudits[0].actor?.id === userIds.courseBuyer
+      && myCancelAudits[0].detail?.orderNo === cancelOrderNo && myCancelAudits[0].detail?.planName === planVipName
+      && myCancelAudits[0].detail?.via === 'user' && !JSON.stringify(myCancelAudits[0].detail).includes('passwordHash'),
+      '买家取消订单仅原子成功写 1 条 order.cancel 审计（重复取消 400/他人取消 404 不写），detail 含 orderNo/planName',
+      JSON.stringify({ cancel1: cancel1.status, cancel2: cancel2.status, other: cancelByOther.status, auditCount: myCancelAudits.length, sample: myCancelAudits[0] }),
+    )
+
+    const auditDetailPhone = phoneAt(25)
+    const auditDetailUser = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: auditDetailPhone, password: USER_PASSWORD, nickname: `${TAG}审计详情样本`, roleIds: [] },
+    }, 201)
+    const auditDetailUid = auditDetailUser.user.id
+    await mustApi(`/admin/users/${auditDetailUid}/status`, { method: 'PATCH', token: adminToken, body: { status: 'DISABLED' } })
+    await mustApi(`/admin/users/${auditDetailUid}/status`, { method: 'PATCH', token: adminToken, body: { status: 'ACTIVE' } })
+    await mustApi(`/admin/users/${auditDetailUid}/roles`, { method: 'PUT', token: adminToken, body: { roleIds: [noAuditRoleId] } })
+    const ADMIN_RESET_PASS = 'AdminRevoke!2026'
+    await mustApi(`/admin/users/${revokeBuyerId}/reset-password`, {
+      method: 'POST', token: adminToken, body: { newPassword: ADMIN_RESET_PASS },
+    })
+    const afterAdminResetCourse = await mustApi(`/public/courses/${courseId}`, { token: revokeToken2 })
+    const disAudits = await mustApi('/admin/audit-logs?action=user.disable&page=1&pageSize=50', { token: adminToken })
+    const roleUpdAudits = await mustApi('/admin/audit-logs?action=user.roles.update&page=1&pageSize=50', { token: adminToken })
+    const resetAudits = await mustApi('/admin/audit-logs?action=user.password.reset&page=1&pageSize=50', { token: adminToken })
+    const disMatch = disAudits.logs.find((l) => l.targetId === auditDetailUid)
+    const roleMatch = roleUpdAudits.logs.find((l) => l.targetId === auditDetailUid && l.detail?.beforeRoleCodes)
+    const resetMatch = resetAudits.logs.find((l) => l.targetId === revokeBuyerId && l.detail?.via === 'admin')
+    assert(
+      afterAdminResetCourse.course.unlocked === false
+      && disMatch?.detail?.phone === auditDetailPhone && disMatch?.detail?.status === 'DISABLED'
+      && roleMatch?.detail?.phone === auditDetailPhone && roleMatch?.detail?.beforeRoleCodes?.includes('USER')
+      && roleMatch?.detail?.roleCodes?.includes(roleCode)
+      && resetMatch?.detail?.phone === revokePhone && !JSON.stringify(resetMatch.detail).includes(ADMIN_RESET_PASS),
+      '停启/调角色/后台重置密码审计 detail 含手机号、前后角色码与 via=admin，后台重置后新 token 同步失去课程解锁',
+      JSON.stringify({ dis: disMatch?.detail, role: roleMatch?.detail, reset: resetMatch?.detail, courseUnlocked: afterAdminResetCourse.course.unlocked }),
+    )
+
+    const traceArtTitle = `${TAG}审计溯源原标题`
+    const traceArtNewTitle = `${TAG}审计溯源新标题`
+    const traceArt = await mustApi('/admin/content/articles', {
+      method: 'POST', token: adminToken,
+      body: { category: 'LEARN', title: traceArtTitle, summary: '', contentHtml: '<p>溯源正文</p>', tags: [TAG], isFeatured: false, isPremium: false, status: 'DRAFT' },
+    }, 201)
+    await mustApi(`/admin/content/articles/${traceArt.article.id}`, {
+      method: 'PATCH', token: adminToken, body: { title: traceArtNewTitle },
+    })
+    const traceCourseTitle = `${COURSE_TITLE_PFX}审计溯源草稿`
+    const traceCourse = await mustApi('/admin/content/courses', {
+      method: 'POST', token: adminToken,
+      body: { title: traceCourseTitle, summary: '', isFree: true, priceCents: 0, status: 'DRAFT', lessons: [] },
+    }, 201)
+    const artCreateAudits = await mustApi('/admin/audit-logs?action=article.create&page=1&pageSize=50', { token: adminToken })
+    const artUpdateAudits = await mustApi('/admin/audit-logs?action=article.update&page=1&pageSize=50', { token: adminToken })
+    const courseCreateAudits = await mustApi('/admin/audit-logs?action=course.create&page=1&pageSize=50', { token: adminToken })
+    assert(
+      artCreateAudits.logs.some((l) => l.targetId === traceArt.article.id && l.detail?.title === traceArtTitle)
+      && artUpdateAudits.logs.some((l) => l.targetId === traceArt.article.id && l.detail?.title === traceArtNewTitle)
+      && courseCreateAudits.logs.some((l) => l.targetId === traceCourse.course.id && l.detail?.title === traceCourseTitle),
+      'article.create/update 与 course.create 审计 detail 携带 title 可按标题直接定位',
+    )
+
+    const navSortedCheck = await mustApi('/public/nav')
+    const pubPlansCheck = await mustApi('/public/plans')
+    const navCatsSorted = navSortedCheck.categories.every((c, i, arr) => {
+      const selfOk = i === 0 || arr[i - 1].sort < c.sort || (arr[i - 1].sort === c.sort && arr[i - 1].id < c.id)
+      const sitesOk = c.sites.every((s, j, sArr) => j === 0 || sArr[j - 1].sort < s.sort || (sArr[j - 1].sort === s.sort && sArr[j - 1].id < s.id))
+      return selfOk && sitesOk
+    })
+    const plansSorted = pubPlansCheck.plans.every((p, i, arr) => {
+      if (i === 0) return true
+      const prev = arr[i - 1]
+      return prev.sort < p.sort || (prev.sort === p.sort && (prev.priceCents < p.priceCents || (prev.priceCents === p.priceCents && prev.id < p.id)))
+    })
+    assert(
+      navCatsSorted && plansSorted,
+      '/public/nav 分栏与栏内网址按 (sort,id) 严格有序，/public/plans 按 (sort,priceCents,id) 严格有序（纯只读断言）',
+    )
+
     const au1 = await mustApi('/admin/audit-logs?page=1&pageSize=20', { token: adminToken })
     const au2 = await mustApi('/admin/audit-logs?page=2&pageSize=20', { token: adminToken })
     assert(
@@ -748,6 +898,23 @@ async function main() {
     const refundJsonText = await refundRow.locator('.yd-audit-json').innerText()
     assert(refundJsonText.includes('revokedFeatures') && refundJsonText.includes('learn:premium') && refundJsonText.includes(learnOrderNo), '退款审计行展开「完整 JSON」可见 revokedFeatures 与订单号')
     await snap(adminPage, '03-admin-audit-refund-json.png')
+
+    await actionSelect.selectOption('order.cancel')
+    await waitFor(async () => {
+      const rows = adminPage.locator('.yd-audit-table tbody tr')
+      const n = await rows.count()
+      for (let i = 0; i < n; i++) {
+        if ((await rows.nth(i).innerText()).includes(cancelOrderNo)) return true
+      }
+      return false
+    }, 15000, '筛选 order.cancel 出现本轮取消订单行')
+    const cancelOptionLabel = await actionSelect.locator('option[value="order.cancel"]').innerText()
+    const cancelFirstRowText = await adminPage.locator('.yd-audit-table tbody tr').first().innerText()
+    assert(
+      cancelOptionLabel.includes('买家取消订单') && cancelFirstRowText.includes('买家取消订单') && cancelFirstRowText.includes(cancelOrderNo),
+      '操作日志下拉含 order.cancel「买家取消订单」中文标签，筛选后首行徽标与详情摘要直接可见订单号',
+      JSON.stringify({ cancelOptionLabel, cancelFirstRowText: cancelFirstRowText.slice(0, 200) }),
+    )
 
     await adminPage.locator('.yd-audit-panel select[aria-label="按操作类型筛选"]').selectOption('')
     const auditKwInput = adminPage.locator('.yd-audit-panel input[placeholder*="搜索操作人"]')

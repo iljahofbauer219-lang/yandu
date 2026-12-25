@@ -379,4 +379,93 @@ describe('billing orders, entitlement ledger and paid content hardening', () => 
     const audit = await db.prisma.auditLog.findFirst({ where: { action: 'plan.update', targetId: p1.id } })
     expect(audit).not.toBeNull()
   })
+
+  it('writes order.cancel audit exactly once on atomic buyer cancel with readable detail', async () => {
+    const plan = await createPlan({ code: 'cancel_audit_9911', name: '取消审计测试套餐', priceCents: 8800 })
+    const user = await createUserWithToken('13933330091')
+
+    const created = await buy(user.token, plan.id)
+    expect(created.statusCode).toBe(201)
+    const orderId = created.json().order.id as string
+    const orderNo = created.json().order.orderNo as string
+    expect(orderNo).toBeTruthy()
+
+    const first = await cancelOrder(user.token, orderId)
+    expect(first.statusCode).toBe(200)
+    const second = await cancelOrder(user.token, orderId)
+    expect(second.statusCode).toBe(400)
+    const otherUser = await createUserWithToken('13933330092')
+    const third = await cancelOrder(otherUser.token, orderId)
+    expect(third.statusCode).toBe(404)
+
+    const audits = await db.prisma.auditLog.findMany({ where: { action: 'order.cancel', targetId: orderId } })
+    expect(audits.length).toBe(1)
+    expect(audits[0].actorId).toBe(user.userId)
+    const detail = audits[0].detail as Record<string, unknown> | null
+    expect(detail).not.toBeNull()
+    expect(detail!.orderNo).toBe(orderNo)
+    expect(detail!.planName).toBe('取消审计测试套餐')
+    expect(detail!.via).toBe('user')
+    expect(JSON.stringify(detail)).not.toContain('passwordHash')
+  })
+
+  it('orders public/admin plans and course featureCatalog by id tiebreaker when sort and price tie', async () => {
+    const fixedDate = new Date('2026-06-01T00:00:00.000Z')
+    const planIdsDesc = ['zz_tie_plan_05', 'zz_tie_plan_04', 'zz_tie_plan_03', 'zz_tie_plan_02', 'zz_tie_plan_01']
+    for (const id of planIdsDesc) {
+      await db.prisma.plan.create({
+        data: {
+          id, code: `tie_plan_${id.slice(-2)}`, name: `同分套餐 ${id}`, priceCents: 12345, currency: 'CNY',
+          durationDays: 30, features: ['all_access'], active: true, sort: 54321, createdAt: fixedDate,
+        },
+      })
+    }
+    const physPlans = await db.prisma.plan.findMany({ where: { sort: 54321 }, select: { id: true } })
+    expect(physPlans.map((p) => p.id)).toEqual(planIdsDesc)
+    const expectedPlanIds = [...planIdsDesc].sort()
+
+    const pubPlans = await app.inject({ method: 'GET', url: '/api/v1/public/plans' })
+    expect(pubPlans.statusCode).toBe(200)
+    const pubFiltered = pubPlans.json().plans.filter((p: { id: string }) => p.id.startsWith('zz_tie_plan_')).map((p: { id: string }) => p.id)
+    expect(pubFiltered).toEqual(expectedPlanIds)
+
+    const adminPlans = await app.inject({
+      method: 'GET', url: '/api/v1/admin/billing/plans', headers: { authorization: `Bearer ${adminToken}` },
+    })
+    expect(adminPlans.statusCode).toBe(200)
+    const adminFiltered = adminPlans.json().plans.filter((p: { id: string }) => p.id.startsWith('zz_tie_plan_')).map((p: { id: string }) => p.id)
+    expect(adminFiltered).toEqual(expectedPlanIds)
+
+    const courseIdsDesc = ['zz_tie_fcat_05', 'zz_tie_fcat_04', 'zz_tie_fcat_03', 'zz_tie_fcat_02', 'zz_tie_fcat_01']
+    const lateDate = new Date('2099-06-01T00:00:00.000Z')
+    for (const id of courseIdsDesc) {
+      await db.prisma.course.create({
+        data: { id, title: `同分目录课程 ${id}`, isFree: true, status: 'PUBLISHED', sort: 0, createdAt: lateDate },
+      })
+    }
+    const physCourses = await db.prisma.course.findMany({ where: { sort: 0, createdAt: lateDate }, select: { id: true } })
+    expect(physCourses.map((c) => c.id)).toEqual(courseIdsDesc)
+    const expectedCodes = [...courseIdsDesc].sort().map((id) => `course:${id}`)
+
+    const pubPlansWithCourses = await app.inject({ method: 'GET', url: '/api/v1/public/plans' })
+    expect(pubPlansWithCourses.statusCode).toBe(200)
+    const fcat = pubPlansWithCourses.json().featureCatalog as Array<{ code: string }>
+    const fcatFiltered = fcat.map((f) => f.code).filter((code) => code.startsWith('course:zz_tie_fcat_'))
+    expect(fcatFiltered).toEqual(expectedCodes)
+
+    // 后台课程列表子表 lessons 即使逆序创建也按 sort 升序返回（courseId+sort 有唯一约束）
+    const lessonCourse = await db.prisma.course.create({
+      data: { title: '课时排序测试课', isFree: true, status: 'PUBLISHED', sort: 999 },
+    })
+    for (const [id, sort] of [['zz_tie_les_03', 30], ['zz_tie_les_01', 10], ['zz_tie_les_02', 20]] as const) {
+      await db.prisma.lesson.create({
+        data: { id, courseId: lessonCourse.id, title: `课时 ${id}`, videoUrl: 'https://example.com/t.mp4', isFree: true, sort },
+      })
+    }
+    const adminCourses = await app.inject({
+      method: 'GET', url: '/api/v1/admin/content/courses', headers: { authorization: `Bearer ${adminToken}` },
+    })
+    const foundCourse = adminCourses.json().items.find((c: { id: string }) => c.id === lessonCourse.id)
+    expect(foundCourse.lessons.map((l: { id: string }) => l.id)).toEqual(['zz_tie_les_01', 'zz_tie_les_02', 'zz_tie_les_03'])
+  })
 })

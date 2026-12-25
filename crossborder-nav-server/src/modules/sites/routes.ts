@@ -28,11 +28,11 @@ export async function registerSiteRoutes(app: FastifyInstance) {
   app.get('/public/nav', async (_req, reply) => {
     const categories = await app.prisma.navCategory.findMany({
       where: { enabled: true },
-      orderBy: { sort: 'asc' },
+      orderBy: [{ sort: 'asc' }, { id: 'asc' }],
       include: {
         sites: {
           where: { status: 'APPROVED' },
-          orderBy: { sort: 'asc' },
+          orderBy: [{ sort: 'asc' }, { id: 'asc' }],
           select: { id: true, name: true, url: true, href: true, logo: true, desc: true, guide: true, slug: true, sort: true },
         },
       },
