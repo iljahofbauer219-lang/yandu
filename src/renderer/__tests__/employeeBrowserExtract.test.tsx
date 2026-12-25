@@ -39,7 +39,7 @@ domWindow.HTMLElement.prototype.getBoundingClientRect = function () {
   return HOST_RECT as unknown as DOMRect
 }
 
-const browserShow = vi.fn(async () => undefined)
+const browserShow = vi.fn(async (_bounds: { x: number; y: number; width: number; height: number }) => undefined)
 const browserHide = vi.fn(async () => undefined)
 const browserNavigate = vi.fn(async (_url: string) => ({ ok: true }) as { ok: boolean; message?: string })
 const extractCurrent = vi.fn(async () => ({ ok: false, message: '未打开详情页' }) as { ok: boolean; message?: string; info?: Record<string, unknown> })
@@ -183,6 +183,38 @@ describe('选品调研员 1688 地址栏导航与视图展开', () => {
 
     await submitAddress('detail.1688.com/offer/1.html')
     expect(browserNoticeText()).toBe('')
+  })
+
+  it('提示条出现撑开宿主时不依赖 ResizeObserver 也同步最新 browserShow 边界（锁屏/后台 RO 不派发兜底）', async () => {
+    const originalGetRect = domWindow.HTMLElement.prototype.getBoundingClientRect
+    const shiftedRect = { x: 68, y: 211, top: 211, left: 68, width: 1372, height: 653, right: 1440, bottom: 864 }
+    domWindow.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList.contains('ai-employee-browser-host') && this.parentElement?.querySelector('.ai-employee-browser-notice')) {
+        return shiftedRect as unknown as DOMRect
+      }
+      return HOST_RECT as unknown as DOMRect
+    }
+    try {
+      await mountResearcherOnBrowserTab()
+      await submitAddress('detail.1688.com/offer/ok.html')
+      expect(toggleText()).toBe('收起浏览器')
+      await advance(100)
+      browserShow.mockClear()
+
+      browserNavigate.mockResolvedValueOnce({ ok: false, message: '仅支持 http 或 https 网页地址' })
+      await submitAddress('javascript:alert(1)')
+      expect(browserNoticeText()).toBe('仅支持 http 或 https 网页地址')
+      await advance(100)
+
+      expect(browserShow.mock.calls.at(-1)?.[0]).toEqual({
+        x: shiftedRect.x,
+        y: shiftedRect.y,
+        width: shiftedRect.width,
+        height: shiftedRect.height
+      })
+    } finally {
+      domWindow.HTMLElement.prototype.getBoundingClientRect = originalGetRect
+    }
   })
 
   it('栏目隐藏（PageFrame show=false）时地址栏回车不绕过 nativeBrowserActive 门禁挂载原生视图', async () => {

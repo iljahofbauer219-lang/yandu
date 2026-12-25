@@ -594,6 +594,15 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
     return () => clearTimeout(timer)
   }, [nativeBrowserActive])
 
+  // 提示条插拔会下移并压缩占位区；锁屏/后台隐藏态 ResizeObserver 不派发，需在提交后按新矩形兜底同步
+  useEffect(() => {
+    const el = browserHostRef.current
+    if (!el || !visibleRef.current) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    void window.desktop.aiEmployee.browserShow({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+  }, [browserNotice])
+
   useEffect(() => {
     if (activeTab === 'process' || activeTab === 'home') {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
