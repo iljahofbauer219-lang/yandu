@@ -7,6 +7,7 @@ interface AuthState {
   login: (phone: string, password: string) => Promise<PublicUser>
   register: (phone: string, code: string, password: string) => Promise<PublicUser>
   logout: () => void
+  changePassword: (oldPassword: string, newPassword: string) => Promise<void>
   refresh: () => Promise<void>
   hasPermission: (code: string) => boolean
   canAccessAdmin: boolean
@@ -68,6 +69,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }, [])
 
+  const changePassword = useCallback(async (oldPassword: string, newPassword: string) => {
+    try {
+      const data = await apiRequest<{ token: string; user: PublicUser }>('/v1/auth/change-password', {
+        method: 'POST',
+        body: { oldPassword, newPassword },
+      })
+      setToken(data.token)
+      setUser(data.user)
+    } catch (err) {
+      if (!getToken()) setUser(null)
+      throw err
+    }
+  }, [])
+
   const hasPermission = useCallback(
     (code: string) => !!user && (user.roles.includes('SUPER_ADMIN') || user.permissions.includes(code)),
     [user],
@@ -76,7 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const canAccessAdmin = !!user && (user.roles.includes('SUPER_ADMIN') || user.permissions.length > 0)
 
   return (
-    <Ctx.Provider value={{ user, loading, login, register, logout, refresh, hasPermission, canAccessAdmin }}>
+    <Ctx.Provider value={{ user, loading, login, register, logout, changePassword, refresh, hasPermission, canAccessAdmin }}>
       {children}
     </Ctx.Provider>
   )

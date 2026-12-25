@@ -207,4 +207,58 @@ describe('admin CMS, permissions and submission review', () => {
     })
     expect((await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${opToken}` } })).statusCode).toBe(401)
   })
+  it('paginates deterministically when sort and createdAt tie (sites and users)', async () => {
+    const stamp = new Date('2026-01-02T03:04:05.000Z')
+    const catRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/categories',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { kind: 'TOOL', code: 'tie-sort-cat', name: '同分排序测试栏', sort: 77 },
+    })
+    expect(catRes.statusCode).toBe(201)
+    const categoryId = catRes.json().category.id as string
+    await db.prisma.navSite.createMany({
+      data: Array.from({ length: 12 }, (_, i) => ({
+        categoryId, name: `同分站点${i}`, url: `https://tie-${i}.example.com`, sort: 0, createdAt: stamp,
+      })),
+    })
+    const createdSites = await db.prisma.navSite.findMany({ where: { categoryId } })
+    const expectedIds = createdSites.map((s) => s.id).sort()
+
+    const gotIds: string[] = []
+    for (let page = 1; page <= 3; page++) {
+      const r = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/sites?categoryId=${categoryId}&page=${page}&pageSize=4`,
+        headers: { authorization: `Bearer ${adminToken}` },
+      })
+      expect(r.statusCode).toBe(200)
+      gotIds.push(...r.json().sites.map((s: { id: string }) => s.id))
+    }
+    expect(gotIds).toEqual(expectedIds)
+    expect(new Set(gotIds).size).toBe(12)
+
+    const uStamp = new Date('2026-01-03T03:04:05.000Z')
+    await db.prisma.user.createMany({
+      data: Array.from({ length: 8 }, (_, i) => ({
+        phone: `13977${String(100000 + i).slice(1)}`,
+        passwordHash: 'x',
+        nickname: '同时间用户',
+        createdAt: uStamp,
+      })),
+    })
+    const createdUsers = await db.prisma.user.findMany({ where: { nickname: '同时间用户' } })
+    const expectedUserIds = createdUsers.map((u) => u.id).sort()
+    const gotUserIds: string[] = []
+    for (let page = 1; page <= 2; page++) {
+      const r = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/users?keyword=13977&page=${page}&pageSize=5`,
+        headers: { authorization: `Bearer ${adminToken}` },
+      })
+      expect(r.statusCode).toBe(200)
+      gotUserIds.push(...r.json().users.map((u: { id: string }) => u.id))
+    }
+    expect(gotUserIds).toEqual(expectedUserIds)
+  })
 })

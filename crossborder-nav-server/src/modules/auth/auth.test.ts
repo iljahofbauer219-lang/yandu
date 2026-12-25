@@ -131,6 +131,59 @@ describe('auth API (SMS register / phone+password login / RBAC / reset)', () => 
     expect(adminOk.statusCode).toBe(200)
   })
 
+  it('changes password when logged in: validates input/old password, revokes other tokens, returns fresh token', async () => {
+    const cpPhone = '13900139001'
+    const origPass = 'OrigPass123!'
+    const nextPass = 'BrandNew789!'
+
+    await app.inject({ method: 'POST', url: '/api/v1/auth/sms-code', payload: { phone: cpPhone, scene: 'REGISTER' } })
+    const code = sms.lastSent.at(-1)!.code
+    const reg = await app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { phone: cpPhone, code, password: origPass } })
+    expect(reg.statusCode).toBe(200)
+
+    const loginA = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: cpPhone, password: origPass } })
+    const tokenA = loginA.json().token as string
+    const loginB = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: cpPhone, password: origPass } })
+    const tokenB = loginB.json().token as string
+
+    const unauth = await app.inject({ method: 'POST', url: '/api/v1/auth/change-password', payload: { oldPassword: origPass, newPassword: nextPass } })
+    expect(unauth.statusCode).toBe(401)
+
+    const shortNew = await app.inject({
+      method: 'POST', url: '/api/v1/auth/change-password',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { oldPassword: origPass, newPassword: '123' },
+    })
+    expect(shortNew.statusCode).toBe(400)
+
+    const wrongOld = await app.inject({
+      method: 'POST', url: '/api/v1/auth/change-password',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { oldPassword: 'WrongOld999!', newPassword: nextPass },
+    })
+    expect(wrongOld.statusCode).toBe(400)
+    expect(wrongOld.json().message).toContain('当前密码')
+    const meAfterWrong = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${tokenA}` } })
+    expect(meAfterWrong.statusCode).toBe(200)
+
+    const changed = await app.inject({
+      method: 'POST', url: '/api/v1/auth/change-password',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { oldPassword: origPass, newPassword: nextPass },
+    })
+    expect(changed.statusCode).toBe(200)
+    const newToken = changed.json().token as string
+    expect(newToken).toBeTruthy()
+    expect(changed.json().user.phone).toBe(cpPhone)
+
+    expect((await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${tokenA}` } })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${tokenB}` } })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${newToken}` } })).statusCode).toBe(200)
+
+    expect((await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: cpPhone, password: origPass } })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: cpPhone, password: nextPass } })).statusCode).toBe(200)
+  })
+
   it('resets password via SMS, revokes old token and enforces account disable', async () => {
     const oldLogin = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone, password } })
     const oldToken = oldLogin.json().token as string

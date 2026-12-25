@@ -26,8 +26,36 @@
 
 .yd-user-box { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px; }
 .yd-user-name { color: var(--brand); font-weight: 600; font-size: 14px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.yd-logout { font-size: 12px; color: var(--ink-3); padding: 4px 6px; border-radius: 6px; }
+.yd-logout { font-size: 12px; color: var(--ink-3); padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
 .yd-logout:hover { color: var(--brand); background: var(--brand-50); }
+
+/* 修改密码弹窗 / 分页 / 轻提示 */
+.yd-modal-mask {
+  position: fixed; inset: 0; z-index: 100; background: rgba(15, 23, 42, .45);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.yd-modal-card {
+  width: 100%; max-width: 420px; background: #fff; border-radius: 14px;
+  padding: 24px 26px; box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .28);
+}
+.yd-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.yd-modal-title { margin: 0; font-size: 18px; font-weight: 700; color: var(--ink); }
+.yd-modal-close { font-size: 22px; line-height: 1; color: var(--ink-3); width: 32px; height: 32px; border-radius: 8px; }
+.yd-modal-close:hover { background: var(--brand-50); color: var(--brand); }
+.yd-modal-tip { margin: 0 0 16px; font-size: 12.5px; color: var(--ink-3); line-height: 1.6; }
+
+.yd-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.yd-pager-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.yd-pager .yd-btn { height: 32px; padding: 0 12px; font-size: 13px; border-radius: 8px; }
+.yd-pager-page { min-width: 32px; padding: 0 6px !important; }
+.yd-pager .is-current-page { background: var(--brand); color: #fff; border-color: var(--brand); }
+.yd-pager .is-current-page:disabled { opacity: 1; cursor: default; }
+
+.yd-toast {
+  position: fixed; top: 120px; left: 50%; transform: translateX(-50%); z-index: 110;
+  background: #067647; color: #fff; padding: 10px 20px; border-radius: 999px;
+  font-size: 14px; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .25); white-space: nowrap;
+}
 
 /* 通用面板 / 表单 */
 .yd-panel {
@@ -193,11 +221,17 @@
 
 @media (max-width: 768px) {
   .yd-btn--ai { display: none; }
-  .yd-top-inner { gap: 10px; }
-  .yd-actions { margin-left: auto; gap: 6px; }
+  .yd-top-inner { padding: 0 12px; gap: 8px; }
+  .yd-brand { gap: 6px; }
+  .yd-brand-mark { font-size: 20px; }
+  .yd-brand b { font-size: 16px; letter-spacing: 0; }
+  .yd-home { font-size: 13px; white-space: nowrap; flex-shrink: 0; }
+  .yd-actions { margin-left: auto; gap: 4px; }
+  .yd-actions .yd-btn { height: 34px; padding: 0 8px; font-size: 13px; gap: 4px; }
+  .yd-actions .yd-btn svg { width: 14px; height: 14px; }
   .yd-subnav-inner { padding: 0 16px; gap: 18px; }
-  .yd-user-box { gap: 2px; }
-  .yd-user-name { max-width: 74px; }
+  .yd-user-box { gap: 2px; padding: 0; flex-shrink: 0; }
+  .yd-user-name { display: none; }
   .yd-form-grid { grid-template-columns: 1fr; }
   .yd-span-2 { grid-column: span 1; }
   .yd-article-grid { grid-template-columns: 1fr; }

@@ -25,7 +25,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       app.prisma.user.count({ where }),
       app.prisma.user.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: { roles: { include: { role: { select: { id: true, code: true, name: true } } } } },
@@ -300,7 +300,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       app.prisma.navSite.count({ where }),
       app.prisma.navSite.findMany({
         where,
-        orderBy: [{ category: { sort: 'asc' } }, { sort: 'asc' }, { createdAt: 'desc' }],
+        orderBy: [{ category: { sort: 'asc' } }, { sort: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: { category: { select: { id: true, name: true } } },

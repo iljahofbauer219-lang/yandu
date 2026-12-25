@@ -174,6 +174,25 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
     return { ok: true }
   })
 
+  const changePasswordBody = z.object({ oldPassword: z.string().min(1, '请输入当前密码').max(72), newPassword: passwordSchema })
+  app.post('/auth/change-password', { preHandler: authenticate }, async (req, reply) => {
+    const { oldPassword, newPassword } = changePasswordBody.parse(req.body)
+    const userId = req.currentUser!.id
+    const user = await app.prisma.user.findUniqueOrThrow({ where: { id: userId } })
+    if (!verifyPassword(oldPassword, user.passwordHash)) {
+      return reply.code(400).send({ message: '当前密码不正确' })
+    }
+    const updated = await app.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: hashPassword(newPassword), tokenVersion: { increment: 1 } },
+    })
+    const token = await reply.jwtSign(
+      { sub: updated.id, phone: updated.phone, tokenVersion: updated.tokenVersion },
+      { expiresIn: opts.jwtExpiresIn },
+    )
+    return { token, user: await loadPublicUser(app.prisma, updated.id) }
+  })
+
   app.get('/auth/me', { preHandler: authenticate }, async (req) => {
     return { user: await loadPublicUser(app.prisma, req.currentUser!.id) }
   })

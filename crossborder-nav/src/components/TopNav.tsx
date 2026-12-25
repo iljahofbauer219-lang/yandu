@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { NavItem } from '../data/_topNav'
 import { useAuth } from '../auth/AuthContext'
 
@@ -47,7 +48,68 @@ function SparkleIcon() {
 
 export function TopNav({ items, base, active, activeKey, onOpenTools, onHome, onNavigate }: Props) {
   const onTools = active === 'tools' || activeKey === 'tools'
-  const { user, logout, canAccessAdmin } = useAuth()
+  const { user, logout, changePassword, canAccessAdmin } = useAuth()
+  const [cpOpen, setCpOpen] = useState(false)
+  const [oldPassword, setOldPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [cpBusy, setCpBusy] = useState(false)
+  const [cpError, setCpError] = useState('')
+  const [toast, setToast] = useState('')
+
+  const closeCp = () => {
+    if (cpBusy) return
+    setCpOpen(false)
+    setOldPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setCpError('')
+  }
+
+  useEffect(() => {
+    if (!cpOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeCp() }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKey)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cpOpen, cpBusy])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = window.setTimeout(() => setToast(''), 3200)
+    return () => window.clearTimeout(t)
+  }, [toast])
+
+  const submitChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setCpError('')
+    if (newPassword.length < 8 || newPassword.length > 72) {
+      setCpError('新密码长度须为 8–72 位')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setCpError('两次输入的新密码不一致')
+      return
+    }
+    setCpBusy(true)
+    try {
+      await changePassword(oldPassword, newPassword)
+      setCpOpen(false)
+      setOldPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setToast('密码已修改，本机保持登录，其他设备已退出')
+    } catch (err) {
+      setCpError(err instanceof Error ? err.message : '修改密码失败，请稍后重试')
+    } finally {
+      setCpBusy(false)
+    }
+  }
 
   const go = (e: React.MouseEvent, key: string) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
@@ -95,6 +157,7 @@ export function TopNav({ items, base, active, activeKey, onOpenTools, onHome, on
                 >
                   {user.nickname || user.phone}
                 </a>
+                <button type="button" className="yd-logout" onClick={() => { setCpError(''); setCpOpen(true) }}>修改密码</button>
                 <button type="button" className="yd-logout" onClick={() => { logout(); onHome() }}>
                   退出
                 </button>
@@ -136,6 +199,37 @@ export function TopNav({ items, base, active, activeKey, onOpenTools, onHome, on
           )}
         </div>
       </nav>
+      {cpOpen && (
+        <div className="yd-modal-mask" onClick={closeCp}>
+          <div className="yd-modal-card" role="dialog" aria-modal="true" aria-labelledby="yd-cp-title" onClick={(e) => e.stopPropagation()}>
+            <div className="yd-modal-head">
+              <h3 className="yd-modal-title" id="yd-cp-title">修改密码</h3>
+              <button type="button" className="yd-modal-close" aria-label="关闭" onClick={closeCp}>×</button>
+            </div>
+            <p className="yd-modal-tip">修改成功后本机自动保持登录，其他设备上的旧登录状态将全部失效。</p>
+            {cpError && <div className="yd-alert yd-alert--error" role="alert">{cpError}</div>}
+            <form className="yd-form" onSubmit={submitChangePassword}>
+              <label className="yd-field">
+                <span>当前密码</span>
+                <input className="yd-input" type="password" autoComplete="current-password" required value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} placeholder="请输入当前登录密码" />
+              </label>
+              <label className="yd-field">
+                <span>新密码（8–72 位）</span>
+                <input className="yd-input" type="password" autoComplete="new-password" required minLength={8} maxLength={72} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="8–72 位新密码" />
+              </label>
+              <label className="yd-field">
+                <span>确认新密码</span>
+                <input className="yd-input" type="password" autoComplete="new-password" required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="再次输入新密码" />
+              </label>
+              <div className="yd-actions-row" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="yd-btn yd-btn--soft" onClick={closeCp} disabled={cpBusy}>取消</button>
+                <button type="submit" className="yd-btn yd-btn--solid" disabled={cpBusy}>{cpBusy ? '提交中…' : '确认修改'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {toast && <div className="yd-toast" role="status">{toast}</div>}
     </>
   )
 }

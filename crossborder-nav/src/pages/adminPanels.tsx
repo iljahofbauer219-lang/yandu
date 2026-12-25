@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiRequest, formatDate, formatYuan, type OrderItem, type PlanItem } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { usePublicNav } from '../api/usePublicNav'
@@ -13,6 +13,35 @@ function Msg({ error, notice }: { error: string; notice: string }) {
       {error && <div className="yd-alert yd-alert--error">{error}</div>}
       {notice && <div className="yd-alert yd-alert--ok">{notice}</div>}
     </>
+  )
+}
+
+function Pager({ page, pageSize, total, loading, onChange }: { page: number; pageSize: number; total: number; loading?: boolean; onChange: (p: number) => void }) {
+  if (total <= 0) return null
+  const pages = Math.max(1, Math.ceil(total / pageSize))
+  const cur = Math.min(page, pages)
+  const start = Math.max(1, Math.min(cur - 2, pages - 4))
+  const nums = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i)
+  return (
+    <div className="yd-pager" aria-busy={loading || undefined}>
+      <span className="yd-muted">第 {cur} / {pages} 页（每页 {pageSize} 条）</span>
+      <div className="yd-pager-btns">
+        <button type="button" className="yd-btn yd-btn--soft" disabled={loading || cur <= 1} onClick={() => onChange(cur - 1)}>上一页</button>
+        {nums.map((n) => (
+          <button
+            key={n}
+            type="button"
+            className={`yd-btn yd-btn--soft yd-pager-page${n === cur ? ' is-current-page' : ''}`}
+            aria-current={n === cur ? 'page' : undefined}
+            disabled={loading || n === cur}
+            onClick={() => onChange(n)}
+          >
+            {n}
+          </button>
+        ))}
+        <button type="button" className="yd-btn yd-btn--soft" disabled={loading || cur >= pages} onClick={() => onChange(cur + 1)}>下一页</button>
+      </div>
+    </div>
   )
 }
 
@@ -32,23 +61,52 @@ export function UsersPanel() {
   const [rows, setRows] = useState<AdminUserRow[]>([])
   const [total, setTotal] = useState(0)
   const [roles, setRoles] = useState<RoleFull[]>([])
+  const [keywordInput, setKeywordInput] = useState('')
   const [keyword, setKeyword] = useState('')
   const [status, setStatus] = useState('')
+  const [page, setPage] = useState(1)
+  const pageSize = 20
+  const queryKey = `${page}|${keyword}|${status}`
+  const [loadedKey, setLoadedKey] = useState('')
+  const loading = loadedKey !== queryKey
+  const reqIdRef = useRef(0)
   const [editRoles, setEditRoles] = useState<Record<string, string[]>>({})
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const next = keywordInput.trim()
+      if (next === keyword) return
+      setKeyword(next)
+      setPage(1)
+    }, 300)
+    return () => window.clearTimeout(t)
+  }, [keywordInput, keyword])
+
   const load = useCallback(async () => {
+    const reqId = ++reqIdRef.current
+    const key = queryKey
     try {
-      const qs = new URLSearchParams({ pageSize: '100', ...(keyword ? { keyword } : {}), ...(status ? { status } : {}) })
+      const qs = new URLSearchParams({
+        page: String(page),
+        pageSize: String(pageSize),
+        ...(keyword ? { keyword } : {}),
+        ...(status ? { status } : {}),
+      })
       const d = await apiRequest<{ total: number; users: AdminUserRow[] }>(`/v1/admin/users?${qs}`)
+      if (reqId !== reqIdRef.current) return
       setRows(d.users)
       setTotal(d.total)
       setEditRoles(Object.fromEntries(d.users.map((u) => [u.id, u.roles.map((r) => r.id)])))
+      setLoadedKey(key)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载用户失败')
+      if (reqId === reqIdRef.current) {
+        setError(e instanceof Error ? e.message : '加载用户失败')
+        setLoadedKey(key)
+      }
     }
-  }, [keyword, status])
+  }, [page, keyword, status, queryKey])
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
@@ -89,11 +147,11 @@ export function UsersPanel() {
     <div>
       <Msg error={error} notice={notice} />
       <div className="yd-toolbar">
-        <input className="yd-input yd-search-inline" placeholder="搜索手机号 / 昵称" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-        <select className="yd-input yd-select-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <input className="yd-input yd-search-inline" placeholder="搜索手机号 / 昵称" value={keywordInput} onChange={(e) => setKeywordInput(e.target.value)} />
+        <select className="yd-input yd-select-sm" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }}>
           <option value="">全部状态</option><option value="ACTIVE">正常</option><option value="DISABLED">已停用</option>
         </select>
-        <button type="button" className="yd-btn yd-btn--soft" onClick={load}>查询</button>
+        <button type="button" className="yd-btn yd-btn--soft" onClick={() => { setKeyword(keywordInput.trim()); setPage(1) }}>查询</button>
         <span className="yd-muted">共 {total} 人</span>
       </div>
       <div className="yd-table-wrap">
@@ -135,6 +193,7 @@ export function UsersPanel() {
           </tbody>
         </table>
       </div>
+      <Pager page={page} pageSize={pageSize} total={total} loading={loading} onChange={setPage} />
     </div>
   )
 }
@@ -381,7 +440,14 @@ export function SitesPanel() {
   const [rows, setRows] = useState<AdminSiteRow[]>([])
   const [total, setTotal] = useState(0)
   const [filterCat, setFilterCat] = useState('')
+  const [keywordInput, setKeywordInput] = useState('')
   const [keyword, setKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const pageSize = 20
+  const queryKey = `${page}|${filterCat}|${keyword}`
+  const [loadedKey, setLoadedKey] = useState('')
+  const loading = loadedKey !== queryKey
+  const reqIdRef = useRef(0)
   const [editingId, setEditingId] = useState('')
   const [form, setForm] = useState({ categoryId: '', name: '', url: '', desc: '', logo: '', sort: 0 })
   const [error, setError] = useState('')
@@ -397,14 +463,38 @@ export function SitesPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pubCats.length, hasPermission])
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const next = keywordInput.trim()
+      if (next === keyword) return
+      setKeyword(next)
+      setPage(1)
+    }, 300)
+    return () => window.clearTimeout(t)
+  }, [keywordInput, keyword])
+
   const load = useCallback(async () => {
+    const reqId = ++reqIdRef.current
+    const key = queryKey
     try {
-      const qs = new URLSearchParams({ pageSize: '100', ...(filterCat ? { categoryId: filterCat } : {}), ...(keyword ? { keyword } : {}) })
+      const qs = new URLSearchParams({
+        page: String(page),
+        pageSize: String(pageSize),
+        ...(filterCat ? { categoryId: filterCat } : {}),
+        ...(keyword ? { keyword } : {}),
+      })
       const d = await apiRequest<{ total: number; sites: AdminSiteRow[] }>(`/v1/admin/sites?${qs}`)
+      if (reqId !== reqIdRef.current) return
       setRows(d.sites)
       setTotal(d.total)
-    } catch (e) { setError(e instanceof Error ? e.message : '加载网址失败') }
-  }, [filterCat, keyword])
+      setLoadedKey(key)
+    } catch (e) {
+      if (reqId === reqIdRef.current) {
+        setError(e instanceof Error ? e.message : '加载网址失败')
+        setLoadedKey(key)
+      }
+    }
+  }, [page, filterCat, keyword, queryKey])
 
   useEffect(() => { void load() }, [load])
   useEffect(() => { if (!form.categoryId && cats.length > 0) setForm((f) => ({ ...f, categoryId: cats[0].id })) }, [cats, form.categoryId])
@@ -423,7 +513,8 @@ export function SitesPanel() {
       }
       setEditingId('')
       setForm((f) => ({ ...f, name: '', url: '', desc: '', logo: '', sort: 0 }))
-      await load()
+      if (!editingId && page !== 1) setPage(1)
+      else await load()
     } catch (e) { setError(e instanceof Error ? e.message : '保存失败') }
   }
 
@@ -432,7 +523,8 @@ export function SitesPanel() {
     try {
       await apiRequest(`/v1/admin/sites/${s.id}`, { method: 'DELETE' })
       setNotice(`已删除「${s.name}」`)
-      await load()
+      if (rows.length === 1 && page > 1) setPage(page - 1)
+      else await load()
     } catch (e) { setError(e instanceof Error ? e.message : '删除失败') }
   }
 
@@ -461,11 +553,11 @@ export function SitesPanel() {
       </div>
 
       <div className="yd-toolbar">
-        <select className="yd-input yd-select-sm" value={filterCat} onChange={(e) => setFilterCat(e.target.value)}>
+        <select className="yd-input yd-select-sm" value={filterCat} onChange={(e) => { setFilterCat(e.target.value); setPage(1) }}>
           <option value="">全部分栏</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <input className="yd-input yd-search-inline" placeholder="按名称搜索" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+        <input className="yd-input yd-search-inline" placeholder="按名称搜索" value={keywordInput} onChange={(e) => setKeywordInput(e.target.value)} />
         <span className="yd-muted">共 {total} 条</span>
       </div>
       <div className="yd-table-wrap">
@@ -473,7 +565,7 @@ export function SitesPanel() {
           <thead><tr><th>名称</th><th>网址</th><th>分栏</th><th>来源 / 状态</th><th>操作</th></tr></thead>
           <tbody>
             {rows.map((s) => (
-              <tr key={s.id}>
+              <tr key={s.id} data-site-id={s.id}>
                 <td className="yd-strong">{s.name}</td>
                 <td><a className="yd-link yd-break" href={s.url} target="_blank" rel="noopener noreferrer">{s.url}</a></td>
                 <td>{s.category?.name}</td>
@@ -487,6 +579,7 @@ export function SitesPanel() {
           </tbody>
         </table>
       </div>
+      <Pager page={page} pageSize={pageSize} total={total} loading={loading} onChange={setPage} />
     </div>
   )
 }
