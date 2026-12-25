@@ -25,8 +25,8 @@ SSH = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'Stri
 BASE = '/opt/yandu/app/docker-compose.yaml'
 DOMAIN = ROOT / 'packages' / 'candidate-domain'
 SHARING_MIGRATION = '20261220150000_add_shared_candidate_import_operations'
-EXPECTED_PRE_MIGRATIONS = 16
-EXPECTED_POST_MIGRATIONS = 17
+EXPECTED_PRE_MIGRATIONS = 17
+EXPECTED_POST_MIGRATIONS = 18
 
 
 def remote(command, data=None, timeout=180):
@@ -200,7 +200,7 @@ CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/src/ind
         # ---- 切换业务容器并健康门 ----
         remote(command + ' up -d --no-deps --no-build app', timeout=180)
         try:
-            health_js = '''async function check(){for(let i=0;i<30;i++){try{const a=await fetch("http://127.0.0.1:8787/health");const b=await fetch("http://127.0.0.1:8787/api/erp/products");const c=await fetch("http://127.0.0.1:8787/api/auth/me");const d=await fetch("http://127.0.0.1:8787/api/collection/candidates/reread-facts",{method:"POST"});const e=await fetch("http://127.0.0.1:8787/api/collection/tasks/import-plugin-candidates",{method:"POST"});if(a.status===200&&b.status===401&&c.status===401&&d.status===401&&e.status===401){console.log("health=200 erp=401 auth=401 reread=401 import=401");return}}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}check()'''
+            health_js = '''async function check(){for(let i=0;i<30;i++){try{const a=await fetch("http://127.0.0.1:8787/health");const b=await fetch("http://127.0.0.1:8787/api/erp/products");const c=await fetch("http://127.0.0.1:8787/api/auth/me");const d=await fetch("http://127.0.0.1:8787/api/collection/candidates/reread-facts",{method:"POST"});const e=await fetch("http://127.0.0.1:8787/api/collection/tasks/import-plugin-candidates",{method:"POST"});const f=await fetch("http://127.0.0.1:8787/api/collection/inbound");if(a.status===200&&b.status===401&&c.status===401&&d.status===401&&e.status===401&&f.status===401){console.log("health=200 erp=401 auth=401 reread=401 import=401 inbound=401");return}}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}check()'''
             probe = remote('docker exec yandu-app node -e ' + shlex.quote(health_js), timeout=60).decode().strip()
             record['readiness'] = probe
         except Exception:
