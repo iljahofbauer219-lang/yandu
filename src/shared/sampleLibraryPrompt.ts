@@ -17,7 +17,7 @@
  *   - 渲染器兜底：模型偷懒时由 reportEnhance.ensureSampleLibraryAlignment 补全
  */
 
-import { SAMPLE_DECISION_TOKENS, loadSampleLibrary, type SampleMeta } from './sampleLibrary'
+import { SAMPLE_DECISION_TOKENS, SAMPLE_DEFINITIONS, type SampleDefinition } from './sampleLibraryCore'
 
 // ── 1. 决策枚举（与 sample-library / docs 模板强一致）───────────────
 
@@ -41,7 +41,7 @@ export const SAMPLE_DECISION_FAILED_GATES: Record<SampleDecisionKeyword, string[
 // ── 2. 决策矩阵（用于 prompt 顶部锚定）─────────────────────────────
 
 export function buildSampleLibraryDecisionMatrix(): string {
-  const lib = loadSampleLibrary()
+  const lib = SAMPLE_DEFINITIONS
   const lines: string[] = [
     '## 报告样例库决策矩阵（H 阶段新增，4 真实样例）',
     '',
@@ -206,7 +206,7 @@ const SKELETON_BUILDERS: Record<SampleDecisionKeyword, () => string> = {
 }
 
 export function buildSampleLibraryFewShot(): FewShotExample[] {
-  const lib = loadSampleLibrary()
+  const lib = SAMPLE_DEFINITIONS
   return lib.map(meta => {
     const decision = meta.decision as SampleDecisionKeyword
     return {
@@ -277,12 +277,12 @@ export function getPromptRule18(): typeof PROMPT_RULE_18 {
 }
 
 export function getSampleLibrarySyncSnapshot(): {
-  lib: SampleMeta[]
+  lib: SampleDefinition[]
   decisionKeywords: readonly SampleDecisionKeyword[]
   failedGates: Record<SampleDecisionKeyword, string[]>
 } {
   return {
-    lib: loadSampleLibrary(),
+    lib: SAMPLE_DEFINITIONS,
     decisionKeywords: SAMPLE_DECISION_KEYWORDS,
     failedGates: SAMPLE_DECISION_FAILED_GATES
   }
