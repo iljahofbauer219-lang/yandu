@@ -25,6 +25,7 @@ SSH = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'Stri
 BASE = '/opt/yandu/app/docker-compose.yaml'
 DOMAIN = ROOT / 'packages' / 'candidate-domain'
 SHARING_MIGRATION = '20261220150000_add_shared_candidate_import_operations'
+INBOUND_MIGRATION = '20261225000000_add_inbound_queue_items'
 EXPECTED_PRE_MIGRATIONS = 17
 EXPECTED_POST_MIGRATIONS = 18
 
@@ -87,17 +88,20 @@ def main():
             assert hashlib.sha256(source.read_bytes()).hexdigest() == migration['checksum'], '既有迁移校验和不一致，停止'
         assert (local_migrations / SHARING_MIGRATION / 'migration.sql').exists(), '本地缺少共享导入迁移，停止'
         sharing_applied = any(m['migration_name'] == SHARING_MIGRATION for m in migrations)
+        assert sharing_applied, '共享迁移未应用，停止'
+        inbound_applied = any(m['migration_name'] == INBOUND_MIGRATION for m in migrations)
         assert len(migrations) in (EXPECTED_PRE_MIGRATIONS, EXPECTED_POST_MIGRATIONS), '生产迁移数量与预期不符（应为 %d 或 %d），请重新核查' % (EXPECTED_PRE_MIGRATIONS, EXPECTED_POST_MIGRATIONS)
-        if sharing_applied:
-            assert len(migrations) == EXPECTED_POST_MIGRATIONS, '共享迁移已应用但迁移总数不符，停止'
+        if inbound_applied:
+            assert len(migrations) == EXPECTED_POST_MIGRATIONS, '队列迁移已应用但迁移总数不符，停止'
         else:
-            assert len(migrations) == EXPECTED_PRE_MIGRATIONS, '共享迁移未应用但迁移总数不符，停止'
+            assert len(migrations) == EXPECTED_PRE_MIGRATIONS, '队列迁移未应用但迁移总数不符，停止'
         # domain 必须已预构建
         assert (DOMAIN / 'dist' / 'index.js').exists(), 'domain dist 未构建，先运行 npm --prefix packages/candidate-domain run build'
         record['previousImage'] = old_image
         record['preExistingMigrations'] = len(migrations)
         record['sharingAlreadyApplied'] = sharing_applied
-        save('生产容器、卷、配置、既有迁移校验通过；共享迁移' + ('已应用（续跑切换）' if sharing_applied else '待应用'))
+        record['inboundAlreadyApplied'] = inbound_applied
+        save('生产容器、卷、配置、既有迁移校验通过；队列迁移' + ('已应用（续跑切换）' if inbound_applied else '待应用'))
 
         # ---- 备份与回滚件 ----
         rollback_tag = 'yandu-erp:rollback-' + release_id
@@ -190,12 +194,13 @@ CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/src/ind
 
         # ---- 应用第 16 条迁移（运行容器尚未切换）----
         remote(command + ' run --rm --no-deps app ./node_modules/.bin/prisma migrate deploy', timeout=300)
-        post_js = 'const p=new (require("@prisma/client").PrismaClient)();(async()=>{const m=await p.$queryRawUnsafe("SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL");const t=await p.$queryRawUnsafe("SELECT to_regclass(\'public.shared_candidate_import_operations\')::text AS t");console.log(JSON.stringify({migrations:m[0].n,sharingTable:t[0].t}));await p.$disconnect()})()'
+        post_js = 'const p=new (require("@prisma/client").PrismaClient)();(async()=>{const m=await p.$queryRawUnsafe("SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL");const t=await p.$queryRawUnsafe("SELECT to_regclass(\'public.shared_candidate_import_operations\')::text AS t");const q=await p.$queryRawUnsafe("SELECT to_regclass(\'public.inbound_queue_items\')::text AS q");console.log(JSON.stringify({migrations:m[0].n,sharingTable:t[0].t,inboundTable:q[0].q}));await p.$disconnect()})()'
         post = json.loads(remote(command + ' run --rm --no-deps app node -e ' + shlex.quote(post_js), timeout=120))
         assert post['migrations'] == EXPECTED_POST_MIGRATIONS, '迁移后数量不符：%s' % post
         assert post['sharingTable'] == 'shared_candidate_import_operations', '共享导入表未创建：%s' % post
+        assert post['inboundTable'] == 'inbound_queue_items', '入库队列表未创建：%s' % post
         record['postMigration'] = post
-        save('生产数据库共享导入增量迁移执行成功，幂等表已创建')
+        save('生产数据库入库队列增量迁移执行成功，队列表已创建')
 
         # ---- 切换业务容器并健康门 ----
         remote(command + ' up -d --no-deps --no-build app', timeout=180)
