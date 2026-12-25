@@ -251,6 +251,11 @@
   color: #065f46;
   border: 1px solid #a7f3d0;
 }
+.sample-library-ingest-result.warn {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
 .sample-library-ingest-result.err {
   background: #fef2f2;
   color: #991b1b;

@@ -451,7 +451,12 @@ export default function SampleLibrary({ onBackToHub }: { onBackToHub?: () => voi
       </header>
 
       {/* I 阶段新增：入库结果面板 */}
-      {ingest.phase === 'done' && (
+      {ingest.phase === 'done' && ingest.summary.errors > 0 && (
+        <div className="sample-library-ingest-result warn" role="alert">
+          ⚠️ 部分失败 · 成功上传 <b>{ingest.summary.uploaded}</b> · 跳过 <b>{ingest.summary.skipped}</b> · 解析 <b>{ingest.summary.parsed}</b> · 失败 <b>{ingest.summary.errors}</b> · 耗时 {ingest.summary.durationMs}ms · 目标 <b>{ingest.summary.kbName}</b>（{ingest.summary.errors} 个文件未入库；已上传文件保留在 MaxKB，未自动回滚）
+        </div>
+      )}
+      {ingest.phase === 'done' && ingest.summary.errors === 0 && (
         <div className="sample-library-ingest-result ok" role="status">
           ✅ 入库完成 · 上传 <b>{ingest.summary.uploaded}</b> · 跳过 <b>{ingest.summary.skipped}</b> · 解析 <b>{ingest.summary.parsed}</b> · 错误 <b>{ingest.summary.errors}</b> · 耗时 {ingest.summary.durationMs}ms · 目标 <b>{ingest.summary.kbName}</b>
         </div>
