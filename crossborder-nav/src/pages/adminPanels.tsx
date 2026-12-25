@@ -780,7 +780,7 @@ export function ReviewPanel() {
       await apiRequest(`/v1/admin/submissions/${s.id}/review`, { method: 'POST', body: { decision, reviewNote: note } })
       setNotice(decision === 'APPROVED' ? `已通过「${s.name}」，现已公开展示` : `已驳回「${s.name}」`)
       await load()
-    } catch (e) { setError(e instanceof Error ? e.message : '审核失败') }
+    } catch (e) { setError(e instanceof Error ? e.message : '审核失败'); await load() }
   }
 
   return (
@@ -801,16 +801,22 @@ export function ReviewPanel() {
           </div>
           <p><a className="yd-link" href={s.url} target="_blank" rel="noopener noreferrer">{s.url}</a></p>
           {s.desc && <p className="yd-muted" style={{ marginTop: 6 }}>{s.desc}</p>}
-          <div className="yd-review-row">
-            <input
-              className="yd-input"
-              placeholder="审核意见（通过可不填；驳回必填原因，投稿人可见）"
-              value={notes[s.id] ?? s.reviewNote ?? ''}
-              onChange={(e) => setNotes({ ...notes, [s.id]: e.target.value })}
-            />
-            <button type="button" className="yd-btn yd-btn--solid" onClick={() => review(s, 'APPROVED')}>通过上架</button>
-            <button type="button" className="yd-btn yd-btn--soft" onClick={() => review(s, 'REJECTED')}>驳回</button>
-          </div>
+          {s.status === 'PENDING' ? (
+            <div className="yd-review-row">
+              <input
+                className="yd-input"
+                placeholder="审核意见（通过可不填；驳回必填原因，投稿人可见）"
+                value={notes[s.id] ?? s.reviewNote ?? ''}
+                onChange={(e) => setNotes({ ...notes, [s.id]: e.target.value })}
+              />
+              <button type="button" className="yd-btn yd-btn--solid" onClick={() => review(s, 'APPROVED')}>通过上架</button>
+              <button type="button" className="yd-btn yd-btn--soft" onClick={() => review(s, 'REJECTED')}>驳回</button>
+            </div>
+          ) : (
+            <p className="yd-muted yd-small yd-review-readonly" style={{ marginTop: 8 }}>
+              已审核（{s.status === 'APPROVED' ? '已通过' : s.status === 'REJECTED' ? '已驳回' : s.status}），不可重复审核。审核意见：{s.reviewNote || '—'}
+            </p>
+          )}
         </div>
       ))}
     </div>

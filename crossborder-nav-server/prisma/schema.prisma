@@ -175,6 +175,7 @@ model NavSite {
   @@unique([categoryId, name])
   @@index([categoryId, status])
   @@index([status])
+  // 部分唯一索引 nav_sites_user_active_url_key ON ("categoryId", "url") WHERE "origin" = 'USER' AND "status" IN ('PENDING', 'APPROVED') 由 migration SQL 维护（防用户并发重复投稿；不影响 SEED/ADMIN 同 URL 与 REJECTED 重投）
   @@map("nav_sites")
 }
 

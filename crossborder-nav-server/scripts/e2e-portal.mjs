@@ -197,10 +197,10 @@ async function openAdminTab(page, label, forceRemount = false) {
   if (!active || forceRemount) await btn.click()
 }
 
-async function snap(page, name) {
+async function snap(page, name, keepScroll = false) {
   if (!SHOT_DIR) return
   fs.mkdirSync(SHOT_DIR, { recursive: true })
-  await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {})
+  if (!keepScroll) await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {})
   await page.waitForTimeout(400)
   await page.screenshot({ path: path.join(SHOT_DIR, name), fullPage: false })
 }
@@ -889,6 +889,153 @@ async function main() {
       && sortCourseAudits.logs.some((l) => l.targetId === sortCourse.course.id && l.detail?.priceCents === 12300 && l.detail?.isFree === false && l.detail?.status === 'DRAFT'),
       '课程课时显式 sort:0 不被吞且不撞唯一键，course.update 审计记录改后价格/收费/状态',
     )
+
+    // ---------- 投稿并发防重 / 审核一次性状态机 / roleIds 去重与角色套餐并发 409（位于 auditTotalBeforeReads 之前） ----------
+    const raceUser27 = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: phoneAt(27), password: USER_PASSWORD, nickname: `${TAG}并发投稿测试号`, roleIds: [] },
+    }, 201)
+    const token27 = (await mustApi('/auth/login', { method: 'POST', body: { phone: phoneAt(27), password: USER_PASSWORD } })).token
+    const raceUrlA = `https://sub-race-url-${randomBytes(4).toString('hex')}.example.com`
+    const raceUrlRs = await Promise.all(
+      [0, 1, 2].map((i) => api('/submissions', {
+        method: 'POST', token: token27,
+        body: { categoryId: cat1.id, name: `${TAG}并发URL${i}-${randomBytes(2).toString('hex')}`, url: raceUrlA },
+      })),
+    )
+    const raceUrlStatuses = raceUrlRs.map((r) => r.status).sort((a, b) => a - b)
+    const raceUrlWinner = raceUrlRs.find((r) => r.status === 201)?.data?.submission
+    const raceSubId = raceUrlWinner?.id || ''
+    const raceSubName = raceUrlWinner?.name || ''
+
+    const sameName = `${TAG}并发同名站`
+    const raceNameRs = await Promise.all(
+      [0, 1, 2].map((i) => api('/submissions', {
+        method: 'POST', token: token27,
+        body: { categoryId: cat1.id, name: sameName, url: `https://sub-race-name-${i}-${randomBytes(4).toString('hex')}.example.com` },
+      })),
+    )
+    const raceNameStatuses = raceNameRs.map((r) => r.status).sort((a, b) => a - b)
+    const pendingSameNameId = raceNameRs.find((r) => r.status === 201)?.data?.submission?.id || ''
+    const mine27A = await mustApi('/submissions/mine', { token: token27 })
+    const mineUrlRows = (mine27A.submissions || []).filter((s) => s.url === raceUrlA && (s.status === 'PENDING' || s.status === 'APPROVED'))
+    const mineNameRows = (mine27A.submissions || []).filter((s) => s.name === sameName)
+    assert(
+      raceUrlStatuses.join(',') === '201,409,409'
+      && raceUrlRs.filter((r) => r.status === 409).every((r) => String(r.data?.message || '').includes('请勿重复投稿'))
+      && raceNameStatuses.join(',') === '201,409,409'
+      && raceNameRs.filter((r) => r.status === 409).every((r) => String(r.data?.message || '').includes('同名网址'))
+      && !!raceSubId && mineUrlRows.length === 1 && mineUrlRows[0].id === raceSubId
+      && !!pendingSameNameId && mineNameRows.length === 1 && mineNameRows[0].id === pendingSameNameId && mineNameRows[0].status === 'PENDING',
+      '并发投稿防重：同分栏同 URL 不同名与同分栏同名不同 URL 各 3 并发均恰 1 笔 201 + 2 笔 409（文案区分 URL/同名）且库中仅 1 条活跃记录',
+      JSON.stringify({ raceUrlStatuses, raceNameStatuses, urlRows: mineUrlRows.length, nameRows: mineNameRows.length }),
+    )
+
+    const raceApproveNote = `${TAG}并发通过意见`
+    const raceRejectNote = `${TAG}并发驳回意见`
+    const reviewPair = await Promise.all([
+      api(`/admin/submissions/${raceSubId}/review`, { method: 'POST', token: adminToken, body: { decision: 'APPROVED', reviewNote: raceApproveNote } }),
+      api(`/admin/submissions/${raceSubId}/review`, { method: 'POST', token: adminToken, body: { decision: 'REJECTED', reviewNote: raceRejectNote } }),
+    ])
+    const reviewPairStatuses = reviewPair.map((r) => r.status).sort((a, b) => a - b)
+    const reviewOk = reviewPair.find((r) => r.status === 200)
+    const reviewConflict = reviewPair.find((r) => r.status === 409)
+    const winnerStatus = reviewOk?.data?.submission?.status || ''
+    const winnerNote = reviewOk?.data?.submission?.reviewNote || ''
+    const thirdReview = await api(`/admin/submissions/${raceSubId}/review`, {
+      method: 'POST', token: adminToken,
+      body: { decision: winnerStatus === 'APPROVED' ? 'REJECTED' : 'APPROVED', reviewNote: '试图改判覆盖的第三次意见' },
+    })
+    const mine27B = await mustApi('/submissions/mine', { token: token27 })
+    const raceSubAfter = (mine27B.submissions || []).find((s) => s.id === raceSubId)
+    const approveAuditRes = await mustApi('/admin/audit-logs?action=submission.approve&page=1&pageSize=50', { token: adminToken })
+    const rejectAuditRes = await mustApi('/admin/audit-logs?action=submission.reject&page=1&pageSize=50', { token: adminToken })
+    const raceReviewAudits = [...(approveAuditRes.logs || []), ...(rejectAuditRes.logs || [])].filter((l) => l.targetId === raceSubId)
+    assert(
+      reviewPairStatuses.join(',') === '200,409'
+      && String(reviewConflict?.data?.message || '').includes('已审核')
+      && thirdReview.status === 409
+      && raceSubAfter && raceSubAfter.status === winnerStatus && raceSubAfter.reviewNote === winnerNote
+      && (winnerStatus === 'APPROVED' || winnerStatus === 'REJECTED')
+      && raceReviewAudits.length === 1
+      && raceReviewAudits[0].detail?.name === raceSubName
+      && raceReviewAudits[0].detail?.status === winnerStatus
+      && raceReviewAudits[0].detail?.reviewNote === winnerNote,
+      '投稿审核一次性原子状态机：并发通过与驳回恰 1 个 200 + 1 个 409，重复/改判审核 409 不覆盖原状态与意见，审核审计恰 1 条且含 name/status/reviewNote',
+      JSON.stringify({ reviewPairStatuses, thirdStatus: thirdReview.status, auditCount: raceReviewAudits.length, winnerStatus }),
+    )
+
+    const dupRoleAssignUser = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: phoneAt(28), password: USER_PASSWORD, nickname: `${TAG}角色去重测试号`, roleIds: [noAuditRoleId, noAuditRoleId] },
+    }, 201)
+    const dupRolePut = await api(`/admin/users/${dupRoleAssignUser.user.id}/roles`, {
+      method: 'PUT', token: adminToken, body: { roleIds: [noAuditRoleId, noAuditRoleId] },
+    })
+    const dupRoleCode = `${ROLE_PFX}R4DUP`.slice(0, 32)
+    const roleRaceRs = await Promise.all(
+      [0, 1, 2].map(() => api('/admin/roles', {
+        method: 'POST', token: adminToken,
+        body: { code: dupRoleCode, name: `${TAG}并发同码角色`, description: '', permissionCodes: [] },
+      })),
+    )
+    const roleRaceStatuses = roleRaceRs.map((r) => r.status).sort((a, b) => a - b)
+    const r4AllRolesRes = await mustApi('/admin/roles', { token: adminToken })
+    const dupRoleRows = (r4AllRolesRes.roles || []).filter((r) => r.code === dupRoleCode)
+    const dupRoleId = dupRoleRows[0]?.id || ''
+    const roleCreateAudits = await mustApi('/admin/audit-logs?action=role.create&page=1&pageSize=50', { token: adminToken })
+    const dupRoleCreateAuditCount = (roleCreateAudits.logs || []).filter((l) => l.targetId === dupRoleId).length
+    assert(
+      dupRoleAssignUser.user.roles.length === 1 && dupRoleAssignUser.user.roles[0].id === noAuditRoleId
+      && dupRolePut.status === 200
+      && roleRaceStatuses.join(',') === '201,409,409'
+      && roleRaceRs.filter((r) => r.status === 409).every((r) => String(r.data?.message || '').includes('角色编码'))
+      && dupRoleRows.length === 1 && dupRoleCreateAuditCount === 1,
+      'roleIds 重复传入去重幂等（开通 201 仅 1 角色、调整 200），角色编码并发 3 笔恰 1 个 201 + 2 个 409 且仅 1 行 1 条审计',
+      JSON.stringify({ rolesLen: dupRoleAssignUser.user.roles.length, putStatus: dupRolePut.status, roleRaceStatuses, dupRoleRows: dupRoleRows.length }),
+    )
+
+    const dupPlanCode = planCode('r4dup')
+    const planRaceRs = await Promise.all(
+      [0, 1, 2].map(() => api('/admin/billing/plans', {
+        method: 'POST', token: adminToken,
+        body: { code: dupPlanCode, name: `${TAG}并发套餐`, description: '', priceCents: 1000, durationDays: 30, features: ['all_access'], active: false },
+      })),
+    )
+    const planRaceStatuses = planRaceRs.map((r) => r.status).sort((a, b) => a - b)
+    await openAdminTab(adminPage, '用户管理')
+    await openAdminTab(adminPage, '投稿审核')
+    await adminPage.locator('.yd-toolbar .yd-tab', { hasText: '全部' }).click()
+    const cardOf = (name) => adminPage.locator('.yd-admin-body > div > .yd-panel', { hasText: name })
+    const reviewedCard = cardOf(raceSubName)
+    const pendingCard = cardOf(sameName)
+    await reviewedCard.locator('.yd-review-readonly').waitFor({ state: 'visible', timeout: 15000 })
+    await pendingCard.getByRole('button', { name: '通过上架', exact: true }).waitFor({ state: 'visible', timeout: 15000 })
+    const reviewedApproveBtns = await reviewedCard.getByRole('button', { name: '通过上架', exact: true }).count()
+    const reviewedRejectBtns = await reviewedCard.getByRole('button', { name: '驳回', exact: true }).count()
+    const reviewedReadonlyText = await reviewedCard.locator('.yd-review-readonly').innerText()
+    const pendingApproveBtns = await pendingCard.getByRole('button', { name: '通过上架', exact: true }).count()
+    const pendingRejectBtns = await pendingCard.getByRole('button', { name: '驳回', exact: true }).count()
+
+    await reviewedCard.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    const reviewedBox = await reviewedCard.boundingBox()
+    const pendingBox = await pendingCard.boundingBox()
+    const viewportH = await adminPage.evaluate(() => window.innerHeight)
+    const bothInViewport = !!(reviewedBox && pendingBox
+      && reviewedBox.y >= 0 && reviewedBox.y + reviewedBox.height <= viewportH
+      && pendingBox.y >= 0 && pendingBox.y + pendingBox.height <= viewportH)
+
+    assert(
+      planRaceStatuses.join(',') === '201,409,409'
+      && planRaceRs.filter((r) => r.status === 409).every((r) => String(r.data?.message || '').includes('套餐编码'))
+      && reviewedApproveBtns === 0 && reviewedRejectBtns === 0
+      && reviewedReadonlyText.includes('不可重复审核') && reviewedReadonlyText.includes(winnerNote)
+      && pendingApproveBtns === 1 && pendingRejectBtns === 1
+      && bothInViewport,
+      '套餐编码并发 3 笔恰 1 个 201 + 2 个 409；ReviewPanel 已审核行只读无审核按钮、待审核行保留按钮且两对比卡同屏可见',
+      JSON.stringify({ planRaceStatuses, reviewedApproveBtns, reviewedRejectBtns, pendingApproveBtns, pendingRejectBtns, bothInViewport }),
+    )
+    await snap(adminPage, '07-submission-review-state.png', true)
 
     const au1 = await mustApi('/admin/audit-logs?page=1&pageSize=20', { token: adminToken })
     const au2 = await mustApi('/admin/audit-logs?page=2&pageSize=20', { token: adminToken })

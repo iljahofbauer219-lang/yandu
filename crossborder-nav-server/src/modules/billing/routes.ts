@@ -216,7 +216,13 @@ export async function registerBillingRoutes(app: FastifyInstance, provider: Paym
     if (!checked.ok) return reply.code(400).send({ message: checked.message })
     const exists = await app.prisma.plan.findUnique({ where: { code: body.code } })
     if (exists) return reply.code(409).send({ message: '套餐编码已存在' })
-    const plan = await app.prisma.plan.create({ data: { ...body, features: checked.features } })
+    let plan
+    try {
+      plan = await app.prisma.plan.create({ data: { ...body, features: checked.features } })
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') return reply.code(409).send({ message: '套餐编码已存在' })
+      throw err
+    }
     await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'plan.create', targetType: 'plan', targetId: plan.id, detail: { code: plan.code, features: plan.features }, ip: req.ip })
     return reply.code(201).send({ plan })
   })

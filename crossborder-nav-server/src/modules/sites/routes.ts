@@ -22,6 +22,19 @@ export const submissionBodySchema = z.object({
   guide: z.string().trim().max(2000).default(''),
 })
 
+export const SUBMISSION_NAME_CONFLICT_MESSAGE = '该分栏下已存在同名网址，请换个名称或分栏'
+export const SUBMISSION_URL_CONFLICT_MESSAGE = '该网址在此分栏已有待审核或已收录记录，请勿重复投稿'
+
+export function isP2002(err: unknown): boolean {
+  return (err as { code?: string } | null | undefined)?.code === 'P2002'
+}
+
+export function uniqueConflictTarget(err: unknown): string {
+  const target = (err as { meta?: { target?: unknown } } | null | undefined)?.meta?.target
+  if (Array.isArray(target)) return target.map((v) => String(v)).join(',')
+  return typeof target === 'string' ? target : ''
+}
+
 export async function registerSiteRoutes(app: FastifyInstance) {
   const submissionLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 })
 
@@ -61,27 +74,40 @@ export async function registerSiteRoutes(app: FastifyInstance) {
     const dup = await app.prisma.navSite.findUnique({
       where: { categoryId_name: { categoryId: category.id, name: body.name } },
     })
-    if (dup) return reply.code(409).send({ message: '该分栏下已存在同名网址，请换个名称或分栏' })
+    if (dup) return reply.code(409).send({ message: SUBMISSION_NAME_CONFLICT_MESSAGE })
     const dupUrl = await app.prisma.navSite.findFirst({
       where: { categoryId: category.id, url: body.url, status: { in: ['PENDING', 'APPROVED'] } },
       select: { id: true },
     })
-    if (dupUrl) return reply.code(409).send({ message: '该网址在此分栏已有待审核或已收录记录，请勿重复投稿' })
+    if (dupUrl) return reply.code(409).send({ message: SUBMISSION_URL_CONFLICT_MESSAGE })
 
-    const created = await app.prisma.navSite.create({
-      data: {
-        categoryId: category.id,
-        name: body.name,
-        url: body.url,
-        href: body.url,
-        logo: body.logo,
-        desc: body.desc,
-        guide: body.guide,
-        origin: 'USER',
-        status: 'PENDING',
-        submitterId: userId,
-      },
-    })
+    let created
+    try {
+      created = await app.prisma.navSite.create({
+        data: {
+          categoryId: category.id,
+          name: body.name,
+          url: body.url,
+          href: body.url,
+          logo: body.logo,
+          desc: body.desc,
+          guide: body.guide,
+          origin: 'USER',
+          status: 'PENDING',
+          submitterId: userId,
+        },
+      })
+    } catch (err) {
+      if (!isP2002(err)) throw err
+      const target = uniqueConflictTarget(err)
+      if (target.includes('name')) return reply.code(409).send({ message: SUBMISSION_NAME_CONFLICT_MESSAGE })
+      if (target.includes('url')) return reply.code(409).send({ message: SUBMISSION_URL_CONFLICT_MESSAGE })
+      const nameTaken = await app.prisma.navSite.findUnique({
+        where: { categoryId_name: { categoryId: category.id, name: body.name } },
+        select: { id: true },
+      })
+      return reply.code(409).send({ message: nameTaken ? SUBMISSION_NAME_CONFLICT_MESSAGE : SUBMISSION_URL_CONFLICT_MESSAGE })
+    }
     submissionLimiter.hit(userId)
     await writeAudit(app.prisma, {
       actorId: userId,

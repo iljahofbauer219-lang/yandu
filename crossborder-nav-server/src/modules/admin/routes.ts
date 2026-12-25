@@ -1,10 +1,14 @@
+import { randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requirePermissions } from '../../auth/guards.js'
 import { hashPassword } from '../../auth/password.js'
 import { PERMISSIONS, PHONE_REGEX } from '../../rbac/permissions.js'
 import { writeAudit } from '../audit.js'
-import { httpUrlSchema, logoSchema } from '../sites/routes.js'
+import { httpUrlSchema, isP2002, logoSchema, uniqueConflictTarget } from '../sites/routes.js'
+
+const ADMIN_SITE_NAME_CONFLICT_MESSAGE = '该分栏下已存在同名网址'
+const ADMIN_SITE_URL_CONFLICT_MESSAGE = '该网址在此分栏已有待审核或已收录记录'
 
 const idParams = z.object({ id: z.string().min(1) })
 const pagingQuery = z.object({
@@ -86,8 +90,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.put('/users/:id/roles', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
     const { id } = idParams.parse(req.params)
     const { roleIds } = z.object({ roleIds: z.array(z.string()).max(20) }).parse(req.body)
-    const roles = await app.prisma.role.findMany({ where: { id: { in: roleIds } } })
-    if (roles.length !== new Set(roleIds).size) return reply.code(400).send({ message: '包含不存在的角色' })
+    const uniqueRoleIds = [...new Set(roleIds)]
+    const roles = await app.prisma.role.findMany({ where: { id: { in: uniqueRoleIds } } })
+    if (roles.length !== uniqueRoleIds.length) return reply.code(400).send({ message: '包含不存在的角色' })
 
     const target = await app.prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: true } } } })
     if (!target) return reply.code(404).send({ message: '用户不存在' })
@@ -108,7 +113,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         if (superCount <= 1) return { error: '系统至少保留一名超级管理员' as const }
       }
       await tx.userRole.deleteMany({ where: { userId: id } })
-      await tx.userRole.createMany({ data: roleIds.map((roleId) => ({ userId: id, roleId })) })
+      await tx.userRole.createMany({ data: uniqueRoleIds.map((roleId) => ({ userId: id, roleId })) })
       await tx.user.update({ where: { id }, data: { tokenVersion: { increment: 1 } } })
       return { error: null }
     })
@@ -130,15 +135,16 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   app.post('/users', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
     const { phone, password, nickname, roleIds } = createUserBody.parse(req.body)
+    const uniqueRoleIds = [...new Set(roleIds)]
     if (await app.prisma.user.findUnique({ where: { phone } })) {
       return reply.code(409).send({ message: '该手机号已注册，可直接登录或重置密码' })
     }
 
-    let targetRoles = await app.prisma.role.findMany({ where: { id: { in: roleIds } } })
-    if (roleIds.length > 0 && targetRoles.length !== new Set(roleIds).size) {
+    let targetRoles = await app.prisma.role.findMany({ where: { id: { in: uniqueRoleIds } } })
+    if (uniqueRoleIds.length > 0 && targetRoles.length !== uniqueRoleIds.length) {
       return reply.code(400).send({ message: '包含不存在的角色' })
     }
-    if (roleIds.length === 0) {
+    if (uniqueRoleIds.length === 0) {
       const userRole = await app.prisma.role.findUnique({ where: { code: 'USER' } })
       targetRoles = userRole ? [userRole] : []
     }
@@ -146,8 +152,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '仅超级管理员可授予超级管理员角色' })
     }
 
+    let created
     try {
-      const created = await app.prisma.user.create({
+      created = await app.prisma.user.create({
         data: {
           phone,
           passwordHash: hashPassword(password),
@@ -156,31 +163,31 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         },
         include: { roles: { include: { role: { select: { id: true, code: true, name: true } } } } },
       })
-      await writeAudit(app.prisma, {
-        actorId: req.currentUser!.id,
-        action: 'user.create',
-        targetType: 'user',
-        targetId: created.id,
-        detail: { phone: created.phone, roleCodes: created.roles.map((r) => r.role.code) },
-        ip: req.ip,
-      })
-      return reply.code(201).send({
-        user: {
-          id: created.id,
-          phone: created.phone,
-          nickname: created.nickname,
-          status: created.status,
-          createdAt: created.createdAt,
-          lastLoginAt: created.lastLoginAt,
-          roles: created.roles.map((r) => r.role),
-        },
-      })
     } catch (err) {
-      if ((err as { code?: string }).code === 'P2002') {
+      if (isP2002(err)) {
         return reply.code(409).send({ message: '该手机号已注册，可直接登录或重置密码' })
       }
       throw err
     }
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'user.create',
+      targetType: 'user',
+      targetId: created.id,
+      detail: { phone: created.phone, roleCodes: created.roles.map((r) => r.role.code) },
+      ip: req.ip,
+    })
+    return reply.code(201).send({
+      user: {
+        id: created.id,
+        phone: created.phone,
+        nickname: created.nickname,
+        status: created.status,
+        createdAt: created.createdAt,
+        lastLoginAt: created.lastLoginAt,
+        roles: created.roles.map((r) => r.role),
+      },
+    })
   })
 
   app.post('/users/:id/reset-password', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
@@ -241,15 +248,23 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (perms.length !== new Set(body.permissionCodes).size) {
       return reply.code(400).send({ message: '包含未知权限码' })
     }
-    const role = await app.prisma.role.create({
-      data: {
-        code: body.code,
-        name: body.name,
-        description: body.description,
-        isSystem: false,
-        permissions: { create: perms.map((p) => ({ permissionId: p.id })) },
-      },
-    })
+    const exists = await app.prisma.role.findUnique({ where: { code: body.code } })
+    if (exists) return reply.code(409).send({ message: '角色编码已存在' })
+    let role
+    try {
+      role = await app.prisma.role.create({
+        data: {
+          code: body.code,
+          name: body.name,
+          description: body.description,
+          isSystem: false,
+          permissions: { create: perms.map((p) => ({ permissionId: p.id })) },
+        },
+      })
+    } catch (err) {
+      if (isP2002(err)) return reply.code(409).send({ message: '角色编码已存在' })
+      throw err
+    }
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id,
       action: 'role.create',
@@ -339,12 +354,18 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       sort: z.number().int().min(0).default(100),
       enabled: z.boolean().default(true),
     }).parse(req.body)
-    const code = body.code ?? `custom-${Date.now().toString(36)}`
+    const code = body.code ?? `custom-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
     const exists = await app.prisma.navCategory.findUnique({ where: { code } })
     if (exists) return reply.code(409).send({ message: '分栏编码已存在' })
-    const created = await app.prisma.navCategory.create({
-      data: { code, name: body.name, kind: body.kind, sort: body.sort, enabled: body.enabled },
-    })
+    let created
+    try {
+      created = await app.prisma.navCategory.create({
+        data: { code, name: body.name, kind: body.kind, sort: body.sort, enabled: body.enabled },
+      })
+    } catch (err) {
+      if (isP2002(err)) return reply.code(409).send({ message: '分栏编码已存在' })
+      throw err
+    }
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id, action: 'category.create', targetType: 'category', targetId: created.id, detail: { name: body.name }, ip: req.ip,
     })
@@ -417,24 +438,37 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const dup = await app.prisma.navSite.findUnique({
       where: { categoryId_name: { categoryId: cat.id, name: body.name } },
     })
-    if (dup) return reply.code(409).send({ message: '该分栏下已存在同名网址' })
+    if (dup) return reply.code(409).send({ message: ADMIN_SITE_NAME_CONFLICT_MESSAGE })
 
-    const created = await app.prisma.navSite.create({
-      data: {
-        categoryId: cat.id,
-        name: body.name,
-        url: body.url,
-        href: body.url,
-        logo: body.logo,
-        desc: body.desc,
-        guide: body.guide,
-        sort: body.sort,
-        origin: 'ADMIN',
-        status: 'APPROVED',
-        reviewedById: req.currentUser!.id,
-        reviewedAt: new Date(),
-      },
-    })
+    let created
+    try {
+      created = await app.prisma.navSite.create({
+        data: {
+          categoryId: cat.id,
+          name: body.name,
+          url: body.url,
+          href: body.url,
+          logo: body.logo,
+          desc: body.desc,
+          guide: body.guide,
+          sort: body.sort,
+          origin: 'ADMIN',
+          status: 'APPROVED',
+          reviewedById: req.currentUser!.id,
+          reviewedAt: new Date(),
+        },
+      })
+    } catch (err) {
+      if (!isP2002(err)) throw err
+      const target = uniqueConflictTarget(err)
+      if (target.includes('name')) return reply.code(409).send({ message: ADMIN_SITE_NAME_CONFLICT_MESSAGE })
+      if (target.includes('url')) return reply.code(409).send({ message: ADMIN_SITE_URL_CONFLICT_MESSAGE })
+      const nameTaken = await app.prisma.navSite.findUnique({
+        where: { categoryId_name: { categoryId: cat.id, name: body.name } },
+        select: { id: true },
+      })
+      return reply.code(409).send({ message: nameTaken ? ADMIN_SITE_NAME_CONFLICT_MESSAGE : ADMIN_SITE_URL_CONFLICT_MESSAGE })
+    }
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id, action: 'site.create', targetType: 'site', targetId: created.id, detail: { name: body.name, url: body.url }, ip: req.ip,
     })
@@ -446,16 +480,35 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const body = siteWriteSchema.partial().parse(req.body)
     const existing = await app.prisma.navSite.findUnique({ where: { id } })
     if (!existing) return reply.code(404).send({ message: '网址不存在' })
+    if (body.categoryId) {
+      const targetCat = await app.prisma.navCategory.findUnique({ where: { id: body.categoryId } })
+      if (!targetCat) return reply.code(400).send({ message: '分栏不存在' })
+    }
     if (body.categoryId || body.name) {
       const dup = await app.prisma.navSite.findUnique({
         where: { categoryId_name: { categoryId: body.categoryId ?? existing.categoryId, name: body.name ?? existing.name } },
       })
-      if (dup && dup.id !== id) return reply.code(409).send({ message: '该分栏下已存在同名网址' })
+      if (dup && dup.id !== id) return reply.code(409).send({ message: ADMIN_SITE_NAME_CONFLICT_MESSAGE })
     }
-    const updated = await app.prisma.navSite.update({
-      where: { id },
-      data: { ...body, ...(body.url ? { href: existing.origin === 'SEED' ? existing.href : body.url } : {}) },
-    })
+    let updated
+    try {
+      updated = await app.prisma.navSite.update({
+        where: { id },
+        data: { ...body, ...(body.url ? { href: existing.origin === 'SEED' ? existing.href : body.url } : {}) },
+      })
+    } catch (err) {
+      if (!isP2002(err)) throw err
+      const target = uniqueConflictTarget(err)
+      if (target.includes('name')) return reply.code(409).send({ message: ADMIN_SITE_NAME_CONFLICT_MESSAGE })
+      if (target.includes('url')) return reply.code(409).send({ message: ADMIN_SITE_URL_CONFLICT_MESSAGE })
+      const targetCategoryId = body.categoryId ?? existing.categoryId
+      const targetName = body.name ?? existing.name
+      const nameTaken = await app.prisma.navSite.findUnique({
+        where: { categoryId_name: { categoryId: targetCategoryId, name: targetName } },
+        select: { id: true },
+      })
+      return reply.code(409).send({ message: nameTaken && nameTaken.id !== id ? ADMIN_SITE_NAME_CONFLICT_MESSAGE : ADMIN_SITE_URL_CONFLICT_MESSAGE })
+    }
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id, action: 'site.update', targetType: 'site', targetId: id, detail: body, ip: req.ip,
     })
@@ -496,10 +549,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (body.decision === 'REJECTED' && !body.reviewNote) {
       return reply.code(400).send({ message: '驳回投稿须填写审核意见' })
     }
-    const target = await app.prisma.navSite.findUnique({ where: { id } })
-    if (!target || target.origin !== 'USER') return reply.code(404).send({ message: '投稿不存在' })
-    const updated = await app.prisma.navSite.update({
-      where: { id },
+    const claimed = await app.prisma.navSite.updateMany({
+      where: { id, origin: 'USER', status: 'PENDING' },
       data: {
         status: body.decision,
         reviewNote: body.reviewNote || (body.decision === 'APPROVED' ? '审核通过' : ''),
@@ -507,12 +558,18 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         reviewedAt: new Date(),
       },
     })
+    if (claimed.count !== 1) {
+      const existing = await app.prisma.navSite.findUnique({ where: { id }, select: { id: true, origin: true } })
+      if (!existing || existing.origin !== 'USER') return reply.code(404).send({ message: '投稿不存在' })
+      return reply.code(409).send({ message: '该投稿已审核，请勿重复操作' })
+    }
+    const updated = await app.prisma.navSite.findUniqueOrThrow({ where: { id } })
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id,
       action: body.decision === 'APPROVED' ? 'submission.approve' : 'submission.reject',
       targetType: 'site',
       targetId: id,
-      detail: { reviewNote: body.reviewNote },
+      detail: { name: updated.name, status: updated.status, reviewNote: updated.reviewNote ?? '' },
       ip: req.ip,
     })
     return { submission: updated }
