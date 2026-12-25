@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { hashPassword, verifyPassword } from '../../auth/password.js'
 import { authenticate } from '../../auth/guards.js'
+import { createRateLimiter } from '../../auth/rateLimit.js'
 import { PHONE_REGEX } from '../../rbac/permissions.js'
 import type { SmsSender } from '../../sms/sender.js'
 import { SmsSendError } from '../../sms/sender.js'
@@ -67,8 +68,18 @@ export interface AuthRouteOptions {
 }
 
 export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOptions) {
+  const loginIpLimiter = createRateLimiter({ windowMs: 5 * 60_000, max: 30 })
+  const loginPairLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 })
+  const changePwLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 })
+  const smsIpLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 20 })
+
   app.post('/auth/sms-code', async (req, reply) => {
     const { phone, scene } = smsCodeBody.parse(req.body)
+    const smsIpCheck = smsIpLimiter.check(req.ip)
+    if (!smsIpCheck.allowed) {
+      return reply.code(429).send({ message: `发送太频繁，请 ${smsIpCheck.retryAfterSec} 秒后再试`, retryAfterSec: smsIpCheck.retryAfterSec })
+    }
+    smsIpLimiter.hit(req.ip)
     const now = new Date()
 
     const existing = await app.prisma.user.findUnique({ where: { phone } })
@@ -147,13 +158,25 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
 
   app.post('/auth/login', async (req, reply) => {
     const { phone, password } = loginBody.parse(req.body)
+    const ipKey = req.ip
+    const pairKey = `${req.ip}|${phone}`
+    const ipCheck = loginIpLimiter.check(ipKey)
+    const pairCheck = loginPairLimiter.check(pairKey)
+    if (!ipCheck.allowed || !pairCheck.allowed) {
+      const retryAfterSec = Math.max(ipCheck.retryAfterSec, pairCheck.retryAfterSec)
+      return reply.code(429).send({ message: `登录尝试过于频繁，请 ${retryAfterSec} 秒后再试`, retryAfterSec })
+    }
     const user = await app.prisma.user.findUnique({ where: { phone } })
     if (!user || !verifyPassword(password, user.passwordHash)) {
+      loginIpLimiter.hit(ipKey)
+      loginPairLimiter.hit(pairKey)
       return reply.code(401).send({ message: '手机号或密码错误' })
     }
     if (user.status !== 'ACTIVE') {
       return reply.code(403).send({ message: '账号已被停用，请联系管理员' })
     }
+    loginIpLimiter.reset(ipKey)
+    loginPairLimiter.reset(pairKey)
     await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
     const token = await reply.jwtSign(
       { sub: user.id, phone: user.phone, tokenVersion: user.tokenVersion },
@@ -178,10 +201,17 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
   app.post('/auth/change-password', { preHandler: authenticate }, async (req, reply) => {
     const { oldPassword, newPassword } = changePasswordBody.parse(req.body)
     const userId = req.currentUser!.id
+    const pwKey = `${req.ip}|${userId}`
+    const pwCheck = changePwLimiter.check(pwKey)
+    if (!pwCheck.allowed) {
+      return reply.code(429).send({ message: `尝试过于频繁，请 ${pwCheck.retryAfterSec} 秒后再试`, retryAfterSec: pwCheck.retryAfterSec })
+    }
     const user = await app.prisma.user.findUniqueOrThrow({ where: { id: userId } })
     if (!verifyPassword(oldPassword, user.passwordHash)) {
+      changePwLimiter.hit(pwKey)
       return reply.code(400).send({ message: '当前密码不正确' })
     }
+    changePwLimiter.reset(pwKey)
     const updated = await app.prisma.user.update({
       where: { id: user.id },
       data: { passwordHash: hashPassword(newPassword), tokenVersion: { increment: 1 } },

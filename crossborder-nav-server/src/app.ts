@@ -18,7 +18,7 @@ export interface BuildAppOptions {
 }
 
 export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false })
+  const app = Fastify({ logger: false, trustProxy: '127.0.0.1' })
   await app.register(cors, { origin: true })
   await app.register(jwt, { secret: opts.config.JWT_SECRET })
 

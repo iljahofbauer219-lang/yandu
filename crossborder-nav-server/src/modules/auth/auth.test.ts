@@ -210,4 +210,148 @@ describe('auth API (SMS register / phone+password login / RBAC / reset)', () => 
     const disabledLogin = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone, password: 'NewPass456!' } })
     expect(disabledLogin.statusCode).toBe(403)
   })
+
+  async function registerFreshUser(phoneNumber: string, pass: string, remoteAddress: string) {
+    const smsRes = await app.inject({
+      method: 'POST', url: '/api/v1/auth/sms-code', remoteAddress,
+      payload: { phone: phoneNumber, scene: 'REGISTER' },
+    })
+    expect(smsRes.statusCode).toBe(200)
+    const code = sms.lastSent.at(-1)!.code
+    const reg = await app.inject({
+      method: 'POST', url: '/api/v1/auth/register', remoteAddress,
+      payload: { phone: phoneNumber, code, password: pass },
+    })
+    expect(reg.statusCode).toBe(200)
+    return reg.json().token as string
+  }
+
+  it('limits login failures per IP+phone and lets the owner in from another IP', async () => {
+    const p = '13822220001'
+    const pass = 'PairPass123!'
+    await registerFreshUser(p, pass, '10.12.0.1')
+
+    for (let i = 0; i < 10; i++) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.1',
+        payload: { phone: p, password: 'WrongPass999!' },
+      })
+      expect(res.statusCode).toBe(401)
+    }
+    const blocked = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.1',
+      payload: { phone: p, password: 'WrongPass999!' },
+    })
+    expect(blocked.statusCode).toBe(429)
+    expect(blocked.json().message).toContain('频繁')
+    expect(blocked.json().retryAfterSec).toBeGreaterThan(0)
+
+    const evenCorrectBlocked = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.1',
+      payload: { phone: p, password: pass },
+    })
+    expect(evenCorrectBlocked.statusCode).toBe(429)
+
+    const otherIp = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.2',
+      payload: { phone: p, password: pass },
+    })
+    expect(otherIp.statusCode).toBe(200)
+  })
+
+  it('clears login failure counters on successful login', async () => {
+    const p = '13822220002'
+    const pass = 'ResetPass123!'
+    await registerFreshUser(p, pass, '10.12.0.2')
+
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < 8; i++) {
+        const res = await app.inject({
+          method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.4',
+          payload: { phone: p, password: 'WrongPass999!' },
+        })
+        expect(res.statusCode).toBe(401)
+      }
+      const ok = await app.inject({
+        method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.4',
+        payload: { phone: p, password: pass },
+      })
+      expect(ok.statusCode).toBe(200)
+    }
+  })
+
+  it('limits login attempts per single IP across many phone numbers', async () => {
+    for (let i = 0; i < 30; i++) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.3',
+        payload: { phone: `1371111${String(1000 + i).slice(-4)}`, password: 'WrongPass999!' },
+      })
+      expect(res.statusCode).toBe(401)
+    }
+    const blocked = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.11.0.3',
+      payload: { phone: '13711119999', password: 'WrongPass999!' },
+    })
+    expect(blocked.statusCode).toBe(429)
+  })
+
+  it('limits change-password old-password failures with 429 without revoking token', async () => {
+    const p = '13822220003'
+    const token = await registerFreshUser(p, 'OrigPass123!', '10.12.0.3')
+    const remoteAddress = '10.11.0.6'
+
+    for (let i = 0; i < 10; i++) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/auth/change-password', remoteAddress,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { oldPassword: 'WrongOld999!', newPassword: 'NextPass456!' },
+      })
+      expect(res.statusCode).toBe(400)
+    }
+    const blocked = await app.inject({
+      method: 'POST', url: '/api/v1/auth/change-password', remoteAddress,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { oldPassword: 'WrongOld999!', newPassword: 'NextPass456!' },
+    })
+    expect(blocked.statusCode).toBe(429)
+
+    const me = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${token}` } })
+    expect(me.statusCode).toBe(200)
+  })
+
+  it('limits SMS code requests per IP and trusts X-Forwarded-For only from loopback proxy', async () => {
+    for (let i = 0; i < 20; i++) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/auth/sms-code', remoteAddress: '10.11.0.5',
+        payload: { phone: `1363333${String(1000 + i).slice(-4)}`, scene: 'REGISTER' },
+      })
+      expect(res.statusCode).toBe(200)
+    }
+    const blockedSms = await app.inject({
+      method: 'POST', url: '/api/v1/auth/sms-code', remoteAddress: '10.11.0.5',
+      payload: { phone: '13633339999', scene: 'REGISTER' },
+    })
+    expect(blockedSms.statusCode).toBe(429)
+
+    for (let i = 0; i < 10; i++) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/auth/login', remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': `203.0.113.${i + 1}, 10.99.0.1` },
+        payload: { phone: '13822220001', password: 'WrongPass999!' },
+      })
+      expect(res.statusCode).toBe(401)
+    }
+    const blockedXff = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', remoteAddress: '127.0.0.1',
+      headers: { 'x-forwarded-for': '203.0.113.250, 10.99.0.1' },
+      payload: { phone: '13822220001', password: 'WrongPass999!' },
+    })
+    expect(blockedXff.statusCode).toBe(429)
+
+    const directLoopback = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', remoteAddress: '127.0.0.1',
+      payload: { phone: '13822220002', password: 'ResetPass123!' },
+    })
+    expect(directLoopback.statusCode).toBe(200)
+  })
 })

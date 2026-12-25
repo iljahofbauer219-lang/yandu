@@ -41,12 +41,13 @@ export async function startTestDb() {
     env: { ...process.env, DATABASE_URL: databaseUrl },
   })
 
-  const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } })
+  const prismaUrl = `${databaseUrl}?connection_limit=1`
+  const prisma = new PrismaClient({ datasources: { db: { url: prismaUrl } } })
   await runSeed(prisma, { categories: [], sites: [] }, { adminPhone: '13800000001', adminPassword: 'Admin12345!' })
 
   return {
     prisma,
-    databaseUrl,
+    databaseUrl: prismaUrl,
     close: async () => {
       await prisma.$disconnect()
       await server.stop()

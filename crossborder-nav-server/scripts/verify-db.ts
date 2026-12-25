@@ -44,7 +44,8 @@ async function main() {
     }
     console.log('[verify-db] prisma migrate deploy OK')
 
-    prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } })
+    const prismaUrl = `${databaseUrl}?connection_limit=1`
+    prisma = new PrismaClient({ datasources: { db: { url: prismaUrl } } })
     await prisma.$queryRaw`SELECT 1`
 
     const data = JSON.parse(readFileSync(path.join(root, 'prisma/seed-data.json'), 'utf8')) as SeedData
@@ -69,7 +70,7 @@ async function main() {
     const pendingCount = await prisma.navSite.count({ where: { status: 'PENDING' } })
 
     const app = await buildApp({
-      config: { DATABASE_URL: databaseUrl, HOST: '127.0.0.1', PORT: 8790, JWT_SECRET: '0123456789abcdef', JWT_EXPIRES_IN: '7d', NODE_ENV: 'test', ALIYUN_SMS_ACCESS_KEY_ID: '', ALIYUN_SMS_ACCESS_KEY_SECRET: '', ALIYUN_SMS_SIGN_NAME: '', ALIYUN_SMS_TEMPLATE_CODE: '' },
+      config: { DATABASE_URL: prismaUrl, HOST: '127.0.0.1', PORT: 8790, JWT_SECRET: '0123456789abcdef', JWT_EXPIRES_IN: '7d', NODE_ENV: 'test', ALIYUN_SMS_ACCESS_KEY_ID: '', ALIYUN_SMS_ACCESS_KEY_SECRET: '', ALIYUN_SMS_SIGN_NAME: '', ALIYUN_SMS_TEMPLATE_CODE: '' },
       prisma,
     })
     const health = await app.inject({ method: 'GET', url: '/health' })

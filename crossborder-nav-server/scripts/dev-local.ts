@@ -43,14 +43,15 @@ await execFileAsync(path.join(rootDir, 'node_modules/.bin/prisma'), ['migrate', 
   env: { ...process.env, DATABASE_URL: databaseUrl },
 })
 
-const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } })
+const prismaUrl = `${databaseUrl}?connection_limit=1`
+const prisma = new PrismaClient({ datasources: { db: { url: prismaUrl } } })
 const data = JSON.parse(readFileSync(path.join(rootDir, 'prisma/seed-data.json'), 'utf8')) as SeedData
 const adminPhone = process.env.ADMIN_INITIAL_PHONE || '13800000001'
 const adminPassword = process.env.ADMIN_INITIAL_PASSWORD || 'Admin12345!'
 const seeded = await runSeed(prisma, data, { adminPhone, adminPassword })
 console.log('[dev-local] 种子完成：', JSON.stringify(seeded))
 
-const config = loadConfig({ ...process.env, DATABASE_URL: databaseUrl, NODE_ENV: 'development', JWT_SECRET: process.env.JWT_SECRET || 'dev-local-only-secret-key-0123456789abcdef' })
+const config = loadConfig({ ...process.env, DATABASE_URL: prismaUrl, NODE_ENV: 'development', JWT_SECRET: process.env.JWT_SECRET || 'dev-local-only-secret-key-0123456789abcdef' })
 class LoggingSmsSender extends DevEchoSmsSender {
   override async sendVerificationCode(phone: string, code: string) {
     console.log(`[dev-local-sms] phone=${phone} code=${code}`)
