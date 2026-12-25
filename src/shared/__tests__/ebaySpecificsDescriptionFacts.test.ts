@@ -56,13 +56,28 @@ describe('规则档回落描述事实', () => {
     expect(plan.fills).toEqual([{ name: 'Brand', value: 'XINHUIYING', source: 'DESCRIPTION' }])
   })
 
-  it('两边都没有时保持原中文原因（值为空 / 本地没有该属性的记录）', () => {
+  it('两边都没有时：Brand 按 12-17 决策兜底 Unbranded，其余槽保持原中文原因', () => {
+    // bfff21d4（2026-12-17）拍板 Brand 无可靠真值时兜底 Unbranded；本用例旧断言写于 12-16
+    // 「绝不凭空造事实」口径且当时未提交，决策提交只更新了 FillPlan.test，快照提交把旧断言带成永久红。
     const empty = planEbaySpecificsFill([BRAND], { title: '', descriptionText: '', local: [{ name: 'Brand', value: '' }] })
-    expect(empty.fills).toEqual([])
-    expect(empty.skipped[0].reason).toBe('值为空')
+    expect(empty.fills).toEqual([{ name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' }])
+    expect(empty.skipped).toEqual([])
     const none = planEbaySpecificsFill([BRAND], { title: '', descriptionText: '', local: [] })
-    expect(none.fills).toEqual([])
-    expect(none.skipped[0].reason).toBe('本地没有该属性的记录')
+    expect(none.fills).toEqual([{ name: 'Brand', value: 'Unbranded', source: 'ENUM_MATCH' }])
+    const material = slot({ name: 'Material', control: 'MENU' })
+    const emptyMaterial = planEbaySpecificsFill([material], { title: '', descriptionText: '', local: [{ name: 'Material', value: '' }] })
+    expect(emptyMaterial.fills).toEqual([])
+    expect(emptyMaterial.skipped[0].reason).toBe('值为空')
+    const noneMaterial = planEbaySpecificsFill([material], { title: '', descriptionText: '', local: [] })
+    expect(noneMaterial.fills).toEqual([])
+    expect(noneMaterial.skipped[0].reason).toBe('本地没有该属性的记录')
+  })
+
+  it('Unbranded 兜底同样过校验：闭合白名单外拒收并点名', () => {
+    const closed = slot({ name: 'Brand', required: true, menuOptions: ['XINHUIYING'], menuOptionsTotal: 1, menuOptionsComplete: true })
+    const plan = planEbaySpecificsFill([closed], { title: '', descriptionText: '', local: [] })
+    expect(plan.fills).toEqual([])
+    expect(plan.skipped[0].reason).toContain('白名单')
   })
 
   it('描述事实同样过白名单与长度判据，不绕校验', () => {
