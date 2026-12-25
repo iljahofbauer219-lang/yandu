@@ -221,6 +221,9 @@ contextBridge.exposeInMainWorld('desktop', {
         failedGates: string[]
         markdownPath: string
         docxPath: string
+        artifactDir?: string
+        content?: string
+        markdownError?: string
       }>; error?: string }> => ipcRenderer.invoke('ai-sample-library:list'),
       openDocx: (request: { filePath: string }): Promise<{ ok: boolean; filePath?: string; error?: string }> => ipcRenderer.invoke('ai-sample-library:open-docx', request)
     },

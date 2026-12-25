@@ -69,7 +69,7 @@
 | `hq-amazon-data-source` | AI总部 → Amazon 数据源（`page='amazon-data-source'`，组件 `AmazonDataSourcePage`，从 `llm-keys` 页进入） | `docs/dev-rules/hq-amazon-data-source.md` |
 | `hq-linduo-mall` | AI总部 → Linduo 模型广场（`page='linduo-mall'`，组件 `LinduoModelMallPage`，28 模型目录与分配/偏好弹窗） | `docs/dev-rules/hq-linduo-mall.md` |
 | `hq-bailian-mall` | AI总部 → 百炼模型广场（`page='bailian-mall'`，组件 `BailianModelMallPage`，24 模型静态目录浏览） | `docs/dev-rules/hq-bailian-mall.md` |
-| `advisor-sample-library` | AI总部 → 报告样例库（`page='ai-sample-library'`，组件 `SampleLibrary`，权限 `menu.advisor`，A/B/C/D 样例与 MaxKB 入库守卫；当前渲染层直调 `process.cwd()` 首帧崩溃待修） | `docs/dev-rules/advisor-sample-library.md` |
+| `advisor-sample-library` | AI总部 → 报告样例库（`page='ai-sample-library'`，组件 `SampleLibrary`，权限 `menu.advisor`，A/B/C/D 样例经主进程 `ai-sample-library:list` 异步取正文与 MaxKB 入库守卫） | `docs/dev-rules/advisor-sample-library.md` |
 | `ops-knowledge` | AI星球 → 知识库（`page='ops-knowledge'`，组件 `KnowledgeHub`，权限 `menu.planet.ops`） | `docs/dev-rules/ops-knowledge.md` |
 | `compliance-knowledge` | AI总部 → 合规知识库（`page='compliance-knowledge'`，组件 `ComplianceKnowledgePage`，权限 `menu.planet.compliance`） | `docs/dev-rules/compliance-knowledge.md` |
 | `cb-news` | AI星球 → CB资讯（`page='cb-news'`，当前落 L2732 通用栏目建设占位兜底，侧栏项 `hidden: true`，权限 `menu.cb-news`） | `docs/dev-rules/cb-news.md` |

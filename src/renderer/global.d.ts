@@ -185,6 +185,9 @@ declare global {
             failedGates: string[]
             markdownPath: string
             docxPath: string
+            artifactDir?: string
+            content?: string
+            markdownError?: string
           }>; error?: string }>
           openDocx(request: { filePath: string }): Promise<{ ok: boolean; filePath?: string; error?: string }>
         }

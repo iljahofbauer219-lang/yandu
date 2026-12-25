@@ -186,7 +186,7 @@ import type { AiEmployeeAskRequest } from '../shared/aiEmployee'
 import { buildListingCsv } from '../shared/listingArchive'
 import { escapeHtml, renderMarkdownForWord, wordDocumentCss } from '../shared/wordExport'
 import { reportMarkdownToDocxFile, reportMarkdownToDocxBuffer } from '../shared/reportWordExport'
-import { loadSampleLibrary } from '../shared/sampleLibrary'
+import { buildSampleLibraryListPayload } from './services/sampleLibraryList'
 import type { ImageMarketingTranslationRequest, ImageMarketingTranslationResult } from '../shared/contracts'
 import { validateMarketingTranslation } from '../shared/imageProduction'
 
@@ -3326,28 +3326,7 @@ ipcMain.handle('ai-sample-library:open-docx', async (_event, request: { filePath
   }
 })
 // ---------- 报告样例库（G 阶段新增）：列出全部样例元数据 ----------
-ipcMain.handle('ai-sample-library:list', async () => {
-  try {
-    const lib = loadSampleLibrary()
-    return { ok: true, samples: lib.map(s => ({
-      letter: s.letter,
-      decision: s.decision,
-      title: s.title,
-      subtitle: s.subtitle,
-      reason: s.reason,
-      keyMetrics: s.keyMetrics,
-      markdownFile: s.markdownFile,
-      docxFile: s.docxFile,
-      markdownSize: s.markdownSize,
-      docxSize: s.docxSize,
-      failedGates: s.failedGates,
-      markdownPath: s.markdownPath,
-      docxPath: s.docxPath
-    })) }
-  } catch (err) {
-    return { ok: false, error: (err as Error).message, samples: [] }
-  }
-})
+ipcMain.handle('ai-sample-library:list', async () => buildSampleLibraryListPayload())
 // ---------- Listing 工作台：批次导出（合并 Markdown / Word / CSV，CSV 带 UTF-8 BOM 供 Excel 直开） ----------
 ipcMain.handle('listing:export', async (_event, request: {
   title: string

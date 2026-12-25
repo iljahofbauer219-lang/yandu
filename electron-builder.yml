@@ -31,6 +31,12 @@ afterPack: tools/fix-packaged-python-links.cjs
 extraResources:
   - from: resources/mac-updater
     to: mac-updater
+  # 报告样例库源文件随安装包分发到 process.resourcesPath/artifacts/online-advisor-parity（主进程 IPC 读取）
+  - from: artifacts/online-advisor-parity
+    to: artifacts/online-advisor-parity
+    filter:
+      - "**/*.md"
+      - "**/*.docx"
 
 # 本机 dev/构建产物目录不需要进包
 asar: true
@@ -94,6 +100,12 @@ win:
       filter:
         - "**/*"
         - "!**/.venv/**"
+    # 平台级 extraResources 会覆盖顶层数组，win 需显式重复样例库目录
+    - from: artifacts/online-advisor-parity
+      to: artifacts/online-advisor-parity
+      filter:
+        - "**/*.md"
+        - "**/*.docx"
   target:
     - target: nsis
       arch: [x64]

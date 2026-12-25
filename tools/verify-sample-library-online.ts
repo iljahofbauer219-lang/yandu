@@ -38,14 +38,16 @@ const assert = (label: string, ok: boolean, detail = '') => {
 async function main() {
   // ─── 1. 纯函数存在 + 行数 ───────────────────────────────────────
   const sampleLibPath = resolve(root, 'src/shared/sampleLibrary.ts')
+  const sampleLibCorePath = resolve(root, 'src/shared/sampleLibraryCore.ts')
   assert('src/shared/sampleLibrary.ts 存在', existsSync(sampleLibPath))
-  if (!existsSync(sampleLibPath)) {
+  assert('src/shared/sampleLibraryCore.ts（纯函数层）存在', existsSync(sampleLibCorePath))
+  if (!existsSync(sampleLibPath) || !existsSync(sampleLibCorePath)) {
     console.log(`${failures} FAILURES`)
     process.exit(1)
   }
   const sampleLibContent = readFileSync(sampleLibPath, 'utf-8')
-  const sampleLibLines = sampleLibContent.split('\n').length
-  assert('sampleLibrary.ts 行数 ≥ 250', sampleLibLines >= 250, `实际 ${sampleLibLines} 行`)
+  const sampleLibLines = sampleLibContent.split('\n').length + readFileSync(sampleLibCorePath, 'utf-8').split('\n').length
+  assert('sampleLibrary.ts + sampleLibraryCore.ts 合计行数 ≥ 250', sampleLibLines >= 250, `实际 ${sampleLibLines} 行`)
 
   // 动态 import 纯函数
   const { loadSampleLibrary, loadSampleMarkdown, extractReportMetadata, assertDecisionConsistency, resolveArtifactDir, listSampleLetters } = await import('../src/shared/sampleLibrary.ts')
@@ -145,7 +147,7 @@ async function main() {
   assert('main.ts 包含 ai-sample-library:open-docx handler', mainContent.includes("'ai-sample-library:open-docx'"))
   assert('main.ts 包含 ai-sample-library:list handler', mainContent.includes("'ai-sample-library:list'"))
   assert('main.ts 调起 shell.openPath', mainContent.includes('shell.openPath'))
-  assert('main.ts 导入 loadSampleLibrary', mainContent.includes("import { loadSampleLibrary } from '../shared/sampleLibrary'"))
+  assert('main.ts 经主进程 buildSampleLibraryListPayload 返回列表与 markdown 正文', mainContent.includes('buildSampleLibraryListPayload'))
 
   // ─── 15. preload.ts 暴露 ────────────────────────────────────────
   const preloadPath = resolve(root, 'src/preload/preload.ts')

@@ -23,17 +23,16 @@ import {
   assertDecisionConsistency,
   extractReportMetadata,
   listSampleLetters,
-  loadSampleLibrary,
-  loadSampleMarkdown,
   type LoadedSample,
   type LoadError,
   type SampleLetter,
   type SampleMeta
-} from '../shared/sampleLibrary'
+} from '../shared/sampleLibraryCore'
 import './sample-library.css'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
 
 type RenderTab = 'markdown' | 'docx'
+type SampleLibraryListItem = SampleMeta & { content?: string; markdownError?: string }
 
 const LETTER_DESCRIPTIONS: Record<SampleLetter, string> = {
   A: '全部证据完整 + 利润达标',
@@ -62,11 +61,10 @@ type GuardianStatus =
 
 export default function SampleLibrary({ onBackToHub }: { onBackToHub?: () => void }) {
   const listPanel = usePanelCollapse('sample-list')
-  const library: SampleMeta[] = useMemo(() => loadSampleLibrary(), [])
+  const [libraryState, setLibraryState] = useState<{ loading: boolean; error: string | null; items: SampleLibraryListItem[] }>({ loading: true, error: null, items: [] })
+  const [reloadToken, setReloadToken] = useState(0)
   const [activeLetter, setActiveLetter] = useState<SampleLetter>('A')
   const [activeTab, setActiveTab] = useState<RenderTab>('markdown')
-  const [sample, setSample] = useState<LoadedSample | LoadError | null>(null)
-  const [loading, setLoading] = useState(false)
   const [openDocxStatus, setOpenDocxStatus] = useState<string>('')
   const [ingest, setIngest] = useState<IngestStatus>({ phase: 'idle' })
   const [targetLabel, setTargetLabel] = useState<{ agentName: string; kbName: string; categoryRoot: string } | null>(null)
@@ -103,22 +101,67 @@ export default function SampleLibrary({ onBackToHub }: { onBackToHub?: () => voi
     })
   }, [])
 
-  // 选中样例变化时重新加载 markdown
+  // 样例元数据与 markdown 正文统一经主进程 ai-sample-library:list IPC 异步拉取（渲染层不碰 node:fs / process.cwd）
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    setOpenDocxStatus('')
-    Promise.resolve().then(() => {
-      const loaded = loadSampleMarkdown(activeLetter)
-      if (!cancelled) {
-        setSample(loaded)
-        setLoading(false)
+    setLibraryState(prev => ({ ...prev, loading: true, error: null }))
+    const request = async () => {
+      const api = window.desktop?.aiEmployee?.sampleLibrary
+      if (!api?.list) {
+        throw new Error('当前环境未注入 sampleLibrary.list API（请更新 main / preload）')
       }
-    })
-    return () => {
-      cancelled = true
+      const result = await api.list()
+      if (!result?.ok || !Array.isArray(result.samples)) {
+        throw new Error(result?.error || '样例库列表返回异常')
+      }
+      return result.samples.map(s => ({
+        letter: s.letter,
+        decision: s.decision,
+        title: s.title,
+        subtitle: s.subtitle,
+        reason: s.reason,
+        keyMetrics: s.keyMetrics,
+        markdownFile: s.markdownFile,
+        docxFile: s.docxFile,
+        markdownSize: s.markdownSize,
+        docxSize: s.docxSize,
+        failedGates: s.failedGates,
+        markdownPath: s.markdownPath,
+        docxPath: s.docxPath,
+        artifactDir: s.artifactDir ?? '',
+        content: s.content,
+        markdownError: s.markdownError
+      } satisfies SampleLibraryListItem))
     }
+    request()
+      .then(items => {
+        if (cancelled) return
+        setLibraryState({ loading: false, error: null, items })
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        const message = err instanceof Error && err.message ? err.message : String(err)
+        setLibraryState(prev => ({ loading: false, error: message, items: prev.items }))
+      })
+    return () => { cancelled = true }
+  }, [reloadToken])
+
+  useEffect(() => {
+    setOpenDocxStatus('')
   }, [activeLetter])
+
+  const library: SampleMeta[] = libraryState.items
+  const loading = libraryState.loading
+
+  const sample = useMemo<LoadedSample | LoadError | null>(() => {
+    const item = libraryState.items.find(s => s.letter === activeLetter)
+    if (!item) return null
+    if (item.markdownError) return { ok: false, error: item.markdownError, meta: item }
+    if (typeof item.content !== 'string') {
+      return { ok: false, error: `报告 markdown 缺失: ${item.markdownPath}`, meta: item }
+    }
+    return { ok: true, meta: item, content: item.content }
+  }, [libraryState.items, activeLetter])
 
   const activeMeta = useMemo(() => library.find(s => s.letter === activeLetter) ?? null, [library, activeLetter])
 
@@ -646,6 +689,15 @@ export default function SampleLibrary({ onBackToHub }: { onBackToHub?: () => voi
 
           {/* 渲染区 */}
           {loading && <div className="sample-library-loading">加载中…</div>}
+
+          {!loading && libraryState.error && (
+            <div className="sample-library-alert" role="alert">
+              <span>加载失败：{libraryState.error}</span>
+              <button type="button" onClick={() => setReloadToken(n => n + 1)} style={{ marginLeft: 12 }}>
+                重新加载样例
+              </button>
+            </div>
+          )}
 
           {!loading && sample && !sample.ok && (
             <div className="sample-library-alert" role="alert">
