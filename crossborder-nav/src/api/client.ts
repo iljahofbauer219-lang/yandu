@@ -27,6 +27,13 @@ interface RequestOptions {
   auth?: boolean
 }
 
+type UnauthorizedListener = () => void
+const unauthorizedListeners = new Set<UnauthorizedListener>()
+export function onUnauthorized(fn: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(fn)
+  return () => { unauthorizedListeners.delete(fn) }
+}
+
 export async function apiRequest<T = any>(path: string, opts: RequestOptions = {}): Promise<T> {
   const token = getToken()
   const headers: Record<string, string> = {}
@@ -46,7 +53,10 @@ export async function apiRequest<T = any>(path: string, opts: RequestOptions = {
 
   const data = await res.json().catch(() => ({})) as Record<string, any>
   if (!res.ok) {
-    if (res.status === 401 && headers.Authorization) setToken('')
+    if (res.status === 401 && headers.Authorization) {
+      setToken('')
+      for (const fn of unauthorizedListeners) fn()
+    }
     throw new ApiError(data.message || `请求失败（${res.status}）`, res.status, data.retryAfterSec)
   }
   return data as T

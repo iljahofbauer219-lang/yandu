@@ -62,8 +62,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (id === req.currentUser!.id && status === 'DISABLED') {
       return reply.code(400).send({ message: '不能停用当前登录的管理员账号' })
     }
-    const target = await app.prisma.user.findUnique({ where: { id } })
+    const target = await app.prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: { select: { code: true } } } } } })
     if (!target) return reply.code(404).send({ message: '用户不存在' })
+    const isActorSuper = req.currentUser!.roles.includes('SUPER_ADMIN')
+    if (!isActorSuper && target.roles.some((r) => r.role.code === 'SUPER_ADMIN')) {
+      return reply.code(403).send({ message: '仅超级管理员可修改超级管理员状态' })
+    }
     const updated = await app.prisma.user.update({
       where: { id },
       data: { status, tokenVersion: { increment: 1 } },
@@ -91,18 +95,23 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (id === req.currentUser!.id && hadSuper && !willHaveSuper) {
       return reply.code(400).send({ message: '不能移除自己的超级管理员角色' })
     }
-    if (hadSuper && !willHaveSuper) {
-      const superCount = await app.prisma.user.count({
-        where: { status: 'ACTIVE', roles: { some: { role: { code: 'SUPER_ADMIN' } } } },
-      })
-      if (superCount <= 1) return reply.code(400).send({ message: '系统至少保留一名超级管理员' })
+    if (!req.currentUser!.roles.includes('SUPER_ADMIN') && (hadSuper || willHaveSuper)) {
+      return reply.code(403).send({ message: '仅超级管理员可授予或调整超级管理员角色' })
     }
 
-    await app.prisma.$transaction([
-      app.prisma.userRole.deleteMany({ where: { userId: id } }),
-      app.prisma.userRole.createMany({ data: roleIds.map((roleId) => ({ userId: id, roleId })) }),
-      app.prisma.user.update({ where: { id }, data: { tokenVersion: { increment: 1 } } }),
-    ])
+    const roleResult = await app.prisma.$transaction(async (tx) => {
+      if (hadSuper && !willHaveSuper) {
+        const superCount = await tx.user.count({
+          where: { status: 'ACTIVE', roles: { some: { role: { code: 'SUPER_ADMIN' } } } },
+        })
+        if (superCount <= 1) return { error: '系统至少保留一名超级管理员' as const }
+      }
+      await tx.userRole.deleteMany({ where: { userId: id } })
+      await tx.userRole.createMany({ data: roleIds.map((roleId) => ({ userId: id, roleId })) })
+      await tx.user.update({ where: { id }, data: { tokenVersion: { increment: 1 } } })
+      return { error: null }
+    })
+    if (roleResult.error) return reply.code(400).send({ message: roleResult.error })
     await writeAudit(app.prisma, {
       actorId: req.currentUser!.id,
       action: 'user.roles.update',
@@ -127,6 +136,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (roleIds.length === 0) {
       const userRole = await app.prisma.role.findUnique({ where: { code: 'USER' } })
       targetRoles = userRole ? [userRole] : []
+    }
+    if (!req.currentUser!.roles.includes('SUPER_ADMIN') && targetRoles.some((r) => r.code === 'SUPER_ADMIN')) {
+      return reply.code(403).send({ message: '仅超级管理员可授予超级管理员角色' })
     }
 
     try {
@@ -169,8 +181,11 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.post('/users/:id/reset-password', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
     const { id } = idParams.parse(req.params)
     const { newPassword } = adminResetPasswordBody.parse(req.body)
-    const target = await app.prisma.user.findUnique({ where: { id } })
+    const target = await app.prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: { select: { code: true } } } } } })
     if (!target) return reply.code(404).send({ message: '用户不存在' })
+    if (!req.currentUser!.roles.includes('SUPER_ADMIN') && target.roles.some((r) => r.role.code === 'SUPER_ADMIN')) {
+      return reply.code(403).send({ message: '仅超级管理员可重置超级管理员密码' })
+    }
     await app.prisma.user.update({
       where: { id },
       data: { passwordHash: hashPassword(newPassword), tokenVersion: { increment: 1 } },
@@ -456,7 +471,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const status = q.status === 'APPROVED' || q.status === 'REJECTED' || q.status === 'ALL' ? q.status : 'PENDING'
     const submissions = await app.prisma.navSite.findMany({
       where: { origin: 'USER', ...(status === 'ALL' ? {} : { status }) },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: 200,
       include: {
         category: { select: { id: true, name: true } },
         submitter: { select: { id: true, phone: true, nickname: true } },

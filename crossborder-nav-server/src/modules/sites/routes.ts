@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { authenticate } from '../../auth/guards.js'
+import { createRateLimiter } from '../../auth/rateLimit.js'
+import { writeAudit } from '../audit.js'
 
 export const httpUrlSchema = z
   .string()
@@ -21,6 +23,8 @@ export const submissionBodySchema = z.object({
 })
 
 export async function registerSiteRoutes(app: FastifyInstance) {
+  const submissionLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 })
+
   app.get('/public/nav', async (_req, reply) => {
     const categories = await app.prisma.navCategory.findMany({
       where: { enabled: true },
@@ -46,6 +50,11 @@ export async function registerSiteRoutes(app: FastifyInstance) {
   })
 
   app.post('/submissions', { preHandler: authenticate }, async (req, reply) => {
+    const userId = req.currentUser!.id
+    const limitCheck = submissionLimiter.check(userId)
+    if (!limitCheck.allowed) {
+      return reply.code(429).send({ message: `投稿过于频繁，请 ${limitCheck.retryAfterSec} 秒后再试`, retryAfterSec: limitCheck.retryAfterSec })
+    }
     const body = submissionBodySchema.parse(req.body)
     const category = await app.prisma.navCategory.findUnique({ where: { id: body.categoryId } })
     if (!category || !category.enabled) return reply.code(400).send({ message: '分栏不存在或已停用' })
@@ -53,6 +62,11 @@ export async function registerSiteRoutes(app: FastifyInstance) {
       where: { categoryId_name: { categoryId: category.id, name: body.name } },
     })
     if (dup) return reply.code(409).send({ message: '该分栏下已存在同名网址，请换个名称或分栏' })
+    const dupUrl = await app.prisma.navSite.findFirst({
+      where: { categoryId: category.id, url: body.url, status: { in: ['PENDING', 'APPROVED'] } },
+      select: { id: true },
+    })
+    if (dupUrl) return reply.code(409).send({ message: '该网址在此分栏已有待审核或已收录记录，请勿重复投稿' })
 
     const created = await app.prisma.navSite.create({
       data: {
@@ -65,8 +79,17 @@ export async function registerSiteRoutes(app: FastifyInstance) {
         guide: body.guide,
         origin: 'USER',
         status: 'PENDING',
-        submitterId: req.currentUser!.id,
+        submitterId: userId,
       },
+    })
+    submissionLimiter.hit(userId)
+    await writeAudit(app.prisma, {
+      actorId: userId,
+      action: 'submission.create',
+      targetType: 'site',
+      targetId: created.id,
+      detail: { name: body.name, url: body.url, categoryId: category.id },
+      ip: req.ip,
     })
     return reply.code(201).send({ submission: created })
   })
@@ -74,7 +97,8 @@ export async function registerSiteRoutes(app: FastifyInstance) {
   app.get('/submissions/mine', { preHandler: authenticate }, async (req) => {
     const submissions = await app.prisma.navSite.findMany({
       where: { submitterId: req.currentUser!.id, origin: 'USER' },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 200,
       include: { category: { select: { id: true, name: true } } },
     })
     return { submissions }

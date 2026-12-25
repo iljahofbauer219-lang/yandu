@@ -76,3 +76,44 @@
   - 本地 PGlite 多客户端门禁：guard 外部进程与 `dev-local.ts` 后端同时连同一 PGlite socket 时，两端连接 URL 都必须带 `pgbouncer=true`（关闭命名 prepared statement 缓存，统一 unnamed statement），否则 PGlite 共享 `s0` 命名空间被跨连接互相覆盖/释放，触发 `42P05 prepared statement "s0" already exists` 或后端后续事务 500（`scripts/dev-local.ts` 与 guard 本地自动推导 URL 均已内置该参数）；`e2e-db-guard.mjs` 内所有查询保持串行 `await`。
   - 后台表单 E2E 门禁：`ContentPanel` 每次保存成功或点「取消编辑」都会 `setAf(emptyArticle)` 把栏目重置回 `NEWS` 并清空输入，填表辅助函数必须**每次**显式 `selectOption` 栏目与状态，不得依赖上一次表单的选中残留；提交后不得仅凭 `.yd-alert--ok` 节点 `count() >= 1` 判定完成（成功提示节点复用，第二次提交会瞬间命中旧提示造成提前读取的竞态），必须用 `page.waitForResponse` 精确等待对应 POST 返回 2xx。
   - 只读巡检 `scripts/healthcheck.sh`：7 步纯只读检查（`crossborder-nav-server` 与 `crond` active、`/etc/cron.d/crossborder-nav-backup` 权限 644 与 `backup-db.sh` 权限 700、最新 `auto-*` 备份含 `.dump`、本机 `8790/health` 含 `"ok":true`、公网 `/nav-api/health` `/nav/` `/web/` 均 200、独立库 `crossborder_nav` 只读计数、root crontab 非注释行数只读展示），不改配置、不写库、不重启服务。服务器本机执行 `bash scripts/healthcheck.sh`；本地远程执行 `ssh -o BatchMode=yes root@114.55.149.192 bash -s < crossborder-nav-server/scripts/healthcheck.sh`。
+
+## 8. 后台防越权、401 会话同步、投稿防刷与审计补全（含对第 2、7 节局部口径的例外与更新）
+
+### 8.1 `user:manage` 非超管操作防越权矩阵（`src/modules/admin/routes.ts`）
+- 非 `SUPER_ADMIN` 但持有 `user:manage` 权限的操作员，严禁以下 5 类操作，一律返回 **403** 且零数据库副作用：
+  1. `PUT /admin/users/:id/roles` 给他人或自己授予 `SUPER_ADMIN`（`willHaveSuper` 为真）；
+  2. `POST /admin/users` 手工开通账号时目标角色含 `SUPER_ADMIN`；
+  3. `POST /admin/users/:id/reset-password` 重置任一当前为 `SUPER_ADMIN` 的账号密码；
+  4. `PATCH /admin/users/:id/status` 停用/启用任一当前为 `SUPER_ADMIN` 的账号（「不能停用当前登录的管理员账号」自停用 `400` 仍在最前优先判定）；
+  5. `PUT /admin/users/:id/roles` 调整目标当前已是 `SUPER_ADMIN`（`hadSuper`）的账号角色（含剥超管角色）。
+- `PUT /admin/users/:id/roles` 校验顺序：自移除超管 `400` → 非超管且 `hadSuper || willHaveSuper` 返回 `403` → 在**同一个 `prisma.$transaction` 回调内**执行 `superCount <= 1`（「系统至少保留一名超级管理员」`400`）检查、`userRole.deleteMany/createMany` 与 `user.update(tokenVersion increment)`，防并发剥光超管与半更新状态。真正的超管管理超管/授超管正常放行 `200`。
+- 前端 `UsersPanel`（`crossborder-nav/src/pages/adminPanels.tsx`）必须用 `canManageSuper = !!me?.roles.includes('SUPER_ADMIN')` 同步锁定：非超管登录时，超管行全部角色 checkbox、「保存角色」「重置密码」「停用/启用」按钮 `disabled`（配 `.yd-link-btn:disabled` 灰色样式，避免禁用按钮仍显品牌橙误导），「手工开通账号」面板中 `SUPER_ADMIN` checkbox 同样 `disabled` 但普通角色仍可勾选。
+- 注意：仅持 `user:manage` 而无角色管理权限的账号调 `GET /admin/roles` 会 403（前端 catch 为 `roles=[]` 不渲染角色 checkbox），属预期行为；E2E 验证勾选框锁定可用 `page.route` 纯前端拦截 mock `/v1/admin/roles*` 返回 200（不产生任何后端写副作用）。
+
+### 8.2 401 会话状态同步契约（`crossborder-nav/src`）
+- `src/api/client.ts` 仅在「请求携带了 `Authorization` 头且响应状态为 **401**」时清空本地 token 并通知全部 `onUnauthorized` 订阅者；未带 token 的 401、**429 限流**、400/403/409 均不得清 token。
+- `src/auth/AuthContext.tsx` 挂载时通过 `useEffect(() => onUnauthorized(() => setUser(null)), [])` 订阅，保证 token 被服务端吊销（401）后顶栏立即回到「登录 / 注册」并隐藏「后台管理」入口，`AdminPage` 同步显示「请先登录管理员账号」引导，严禁出现「`localStorage` token 已清但顶栏仍显示已登录用户」的脱节状态。
+- 展示用户私有数据的页面（如 `SubmitPage`）在 `!user` 时必须清空本地私有列表（`setMine([])`），防止登出或 401 后残留前一账号数据。
+- E2E 制造 401 的正确方式：对本轮测试账号用超管调 `PUT /admin/users/:id/roles` 重赋普通角色使其 `tokenVersion` 递增，旧 token 自然失效；**严禁通过改线上超管密码制造 401**。
+
+### 8.3 投稿防刷、防重复与列表契约（`src/modules/sites/routes.ts`）
+- **限流口径例外（对第 2 节「限流只统计失败次数、成功后清零」的限定例外，仅限投稿防刷频率场景）**：`POST /submissions` 使用 `createRateLimiter({ windowMs: 10 * 60_000, max: 10 })`，按**成功创建次数**计数——先 `submissionLimiter.check(userId)`（超限直接 **429** 带 `retryAfterSec`，绝不返回 401），再执行参数/分栏/重名/同 URL 校验，仅在 `navSite.create` 成功后 `submissionLimiter.hit(userId)`（400/409 失败不耗额度）。登录与改密/重置密码的防爆破限流仍严格遵循第 2 节「只计失败次数、成功清零」，不受此例外影响。
+- 防重复投稿：同分栏已存在同 `url` 且状态为 `PENDING` 或 `APPROVED` 时返回 **409**（`REJECTED` 已驳回允许重投；不同分栏投同 URL 允许）；原同分栏同名 409 保留。审核 `APPROVED` 后进入公开 `/public/nav`。
+- 投稿列表响应契约固定为 `{ submissions }`（数组字段，不得改为裸数组或分页包装破坏前端）：`GET /submissions/mine` 排序 `[{ createdAt: 'desc' }, { id: 'desc' }]`，`GET /admin/submissions` 排序 `[{ createdAt: 'asc' }, { id: 'asc' }]`，两者均带 `take: 200` 上限。
+
+### 8.4 审计补全与前端标签同步（`auth` / `content` / `sites` 模块）
+- 以下写操作必须写 `writeAudit`，且 `detail` 严禁包含密码明文、`passwordHash` 或短信验证码：
+  - `user.register`（短信验证码注册成功，`actorId = targetId = 新用户 id`，`targetType: 'user'`，`detail: { phone }`）
+  - `user.password.change`（登录态本人改密，`targetType: 'user'`，`detail: { via: 'self' }`，保持原返回 `{ token, user }`）
+  - `user.password.reset`（自助短信重置密码成功时写 `detail: { via: 'sms' }`，与后台管理员重置密码审计区分）
+  - `submission.create`（投稿 `create` 成功后写，`targetType: 'site'`，`targetId = created.id`，`detail: { name, url, categoryId }`）
+  - `course.update`（`PATCH /admin/content/courses/:id` 成功后写，`targetType: 'course'`，`detail: { title: updated.title, fields: Object.keys(body) }`）
+  - `course.delete`（`DELETE /admin/content/courses/:id` 先查 `title` 留存并执行删除，`existing` 存在时写，`detail: { title }`）
+- 每新增审计 `action` 必须同步在 `adminPanels.tsx` 的 `AUDIT_ACTION_LABELS` 补中文标签，并在 E2E 断言「按操作类型筛选」下拉 `option[value="<action>"]` 包含对应中文文案。
+
+### 8.5 E2E 与自清理 guard 口径更新（对第 7 节「43 项 / 13 项」数字的更新）
+- 正式 `npm run test:e2e`（`scripts/e2e-portal.mjs`）现行标准升级为 **51 项业务+UI 断言、14 项表计数**；`scripts/e2e-db-guard.mjs` 的 `tableCounts` 已加入 `navSites`。第 7 节中「43 项断言」「13 张表 / 13 项计数」自本节起按 51 项 / 14 项执行（第 7 节原文保留不改）。
+- `NavSite.submitter` 外键为 `onDelete: SetNull`：清理测试投稿必须先按测试用户 `submitterId in userIds` 且 `origin: 'USER'` 查出 `submissionIds`、并入审计清理的 `targetIds`（超管作为 actor 审核这些投稿产生的增量审计靠 `targetId` 命中），并在 `user.deleteMany` **之前**显式 `navSite.deleteMany({ where: { id: { in: submissionIds } } })`。若先删用户让数据库触发 `SetNull`，投稿记录失去 `submitterId` 后会永久残留成孤儿并污染公开导航。
+- E2E 中新增写审计断言（如 `course.update`）只能操作**本轮 E2E 自己创建的测试实体**（例如本轮测试课程 `courseId`），严禁修改种子课程、线上真实课程或超管账号。
+- 本地 `vite preview` 跑 E2E 门禁：preview 的 `/nav-api` 代理 rewrite `^/nav-api` → `/api` 会把 `/nav-api/health` 改写成 `/api/health`（后端健康路由在根路径 `/health`，导致 404），因此本地 preview 跑 `npm run test:e2e` **必须显式传 `E2E_HEALTH_URL=http://127.0.0.1:8790/health`**。
+- `UsersPanel` 请求依赖 `queryKey = page|keyword|status`：E2E 用 `page.waitForResponse` 配合点击「查询」按钮时，若输入框当前值等于已提交 `keyword` 且页码未变，点击「查询」不会发请求导致超时；必须先 `fill` 成不同关键词再点击。

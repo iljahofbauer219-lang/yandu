@@ -34,7 +34,7 @@ export function SubmitPage({ base, onBack, onOpenTools, onNavigate }: Props) {
   const categories = dbCats
 
   const loadMine = useCallback(async () => {
-    if (!user) return
+    if (!user) { setMine([]); return }
     try {
       const d = await apiRequest<{ submissions: MySubmission[] }>('/v1/submissions/mine')
       setMine(d.submissions)

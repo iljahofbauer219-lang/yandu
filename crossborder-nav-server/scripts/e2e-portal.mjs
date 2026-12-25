@@ -222,7 +222,7 @@ async function main() {
   console.log(`[E2E] 开跑前按测试前缀预清理残留：removed=${JSON.stringify(preClean.removed)}`)
   const snapRes = runGuard({ mode: 'snapshot' })
   const baseline = snapRes.snapshot
-  assert(Array.isArray(baseline.auditIds), '开跑前成功取得基线快照（auditIds + 13 项表计数）', JSON.stringify(baseline.counts))
+  assert(Array.isArray(baseline.auditIds), '开跑前成功取得基线快照（auditIds + 14 项表计数）', JSON.stringify(baseline.counts))
 
   let browser = null
   let mainError = null
@@ -529,6 +529,159 @@ async function main() {
     const buyer2Audit = await api('/admin/audit-logs', { token: buyer2TokenNow })
     assert(buyer2Audit.status === 403, '普通会员无 audit:view 权限访问审计接口返回 403')
 
+    // ---------- 安全与可靠性加固验收：防垂直越权 / 401 会话同步 / 投稿防刷与查重 / 关键审计 ----------
+    const allRolesRes = await mustApi('/admin/roles', { token: adminToken })
+    const superRoleId = allRolesRes.roles.find((r) => r.code === 'SUPER_ADMIN')?.id
+    if (!superRoleId) throw new Error('未找到 SUPER_ADMIN 角色 id')
+    const targetSuperPhone = phoneAt(20)
+    const targetSuperUser = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: targetSuperPhone, password: USER_PASSWORD, nickname: `${TAG}一次性测试超管`, roleIds: [superRoleId] },
+    }, 201)
+    const targetSuperId = targetSuperUser.user.id
+    const noAuditLogin = await mustApi('/auth/login', { method: 'POST', body: { phone: phoneAt(3), password: USER_PASSWORD } })
+    const noToken = noAuditLogin.token
+    const noH = { token: noToken }
+
+    const esc1 = await api(`/admin/users/${userIds.noAudit}/roles`, { ...noH, method: 'PUT', body: { roleIds: [noAuditRoleId, superRoleId] } })
+    const esc2 = await api('/admin/users', { ...noH, method: 'POST', body: { phone: phoneAt(22), password: USER_PASSWORD, roleIds: [superRoleId] } })
+    const esc3 = await api(`/admin/users/${targetSuperId}/reset-password`, { ...noH, method: 'POST', body: { newPassword: 'HijackPass!999' } })
+    const esc4 = await api(`/admin/users/${targetSuperId}/status`, { ...noH, method: 'PATCH', body: { status: 'DISABLED' } })
+    const esc5 = await api(`/admin/users/${targetSuperId}/roles`, { ...noH, method: 'PUT', body: { roleIds: [noAuditRoleId] } })
+    const noMeAfterEsc = await api('/auth/me', { token: noToken })
+    const targetSuperRelogin = await api('/auth/login', { method: 'POST', body: { phone: targetSuperPhone, password: USER_PASSWORD } })
+    const phantomLogin = await api('/auth/login', { method: 'POST', body: { phone: phoneAt(22), password: USER_PASSWORD } })
+    assert(
+      [esc1, esc2, esc3, esc4, esc5].every((r) => r.status === 403)
+      && noMeAfterEsc.status === 200 && !noMeAfterEsc.data.user.roles.includes('SUPER_ADMIN')
+      && targetSuperRelogin.status === 200 && targetSuperRelogin.data.user.roles.includes('SUPER_ADMIN') && targetSuperRelogin.data.user.status === 'ACTIVE'
+      && phantomLogin.status === 401,
+      '非超管 user:manage 操作员自提权/建超管/重置超管密码/停用超管/剥超管角色 5 路越权全部 403 且无副作用',
+      JSON.stringify([esc1.status, esc2.status, esc3.status, esc4.status, esc5.status]),
+    )
+
+    const noAuditSecCtx = await makeAuthedContext(browser, '')
+    const noAuditSecPage = watchPage(await noAuditSecCtx.newPage())
+    await noAuditSecPage.setViewportSize({ width: 1440, height: 1360 })
+    await noAuditSecPage.route('**/v1/admin/roles*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        roles: [
+          { id: noAuditRoleId, code: `${ROLE_PFX}NOAUDIT`, name: '仅用户管理测试角色', description: '', isSystem: false, userCount: 1, permissions: ['user:manage'] },
+          { id: superRoleId, code: 'SUPER_ADMIN', name: '超级管理员', description: '', isSystem: true, userCount: 1, permissions: [] },
+        ],
+      }),
+    }))
+    await uiLogin(noAuditSecPage, phoneAt(3), USER_PASSWORD)
+    await noAuditSecPage.goto(`${BASE_URL}admin/`, { waitUntil: 'domcontentloaded' })
+    await openAdminTab(noAuditSecPage, '用户管理')
+    await noAuditSecPage.locator('table.yd-table tbody tr').first().waitFor({ state: 'visible' })
+    await noAuditSecPage.locator('input[placeholder="搜索手机号 / 昵称"]').fill(targetSuperPhone)
+    await Promise.all([
+      noAuditSecPage.waitForResponse((r) => r.url().includes('/admin/users') && r.request().method() === 'GET' && r.status() === 200),
+      noAuditSecPage.locator('.yd-toolbar button', { hasText: '查询' }).click(),
+    ])
+    const superRow = noAuditSecPage.locator('table.yd-table tbody tr').filter({ hasText: targetSuperPhone })
+    await superRow.waitFor({ state: 'visible' })
+    await noAuditSecPage.locator('button.yd-btn--solid', { hasText: '手工开通账号' }).click()
+    await noAuditSecPage.locator('.yd-create-user-panel').waitFor({ state: 'visible' })
+    const rowBtnsDisabled = await Promise.all([
+      superRow.getByRole('button', { name: '保存角色', exact: true }).isDisabled(),
+      superRow.getByRole('button', { name: '重置密码', exact: true }).isDisabled(),
+      superRow.getByRole('button', { name: '停用', exact: true }).isDisabled(),
+    ])
+    const rowSuperCbDisabled = await superRow.locator('label.yd-check', { hasText: '超级管理员' }).locator('input').isDisabled()
+    const createSuperCb = noAuditSecPage.locator('.yd-create-user-panel label.yd-check', { hasText: '超级管理员' }).locator('input')
+    const createNormalCb = noAuditSecPage.locator('.yd-create-user-panel label.yd-check', { hasText: '仅用户管理测试角色' }).locator('input')
+    const createLockOk = (await createSuperCb.isDisabled()) && !(await createNormalCb.isDisabled())
+    await snap(noAuditSecPage, '04-admin-non-super-locked.png')
+    assert(rowBtnsDisabled.every(Boolean) && rowSuperCbDisabled && createLockOk, '非超管 user:manage 界面锁定超管行的保存角色/重置密码/停用及超管角色勾选，新建面板禁勾超管但普通角色可选')
+
+    await noAuditSecPage.locator('button.yd-btn', { hasText: '收起开通表单' }).click()
+    await mustApi(`/admin/users/${userIds.noAudit}/roles`, {
+      method: 'PUT', token: adminToken, body: { roleIds: [noAuditRoleId] },
+    })
+    await noAuditSecPage.locator('input[placeholder="搜索手机号 / 昵称"]').fill('138')
+    const [unauthResp] = await Promise.all([
+      noAuditSecPage.waitForResponse((r) => r.url().includes('/admin/users') && r.status() === 401),
+      noAuditSecPage.locator('.yd-toolbar button', { hasText: '查询' }).click(),
+    ])
+    if (unauthResp.status() !== 401) throw new Error('预期触发 401 的响应未返回 401')
+    await noAuditSecPage.locator('.yd-login-gate').waitFor({ state: 'visible' })
+    await noAuditSecPage.locator('header a', { hasText: '登录 / 注册' }).waitFor({ state: 'visible' })
+    const after401 = {
+      token: await noAuditSecPage.evaluate(() => localStorage.getItem('nav_auth_token')),
+      adminNavCount: await noAuditSecPage.locator('.yd-subnav-link--admin').count(),
+      gateText: await noAuditSecPage.locator('.yd-login-gate').innerText(),
+    }
+    await snap(noAuditSecPage, '05-admin-401-session-synced.png')
+    assert(
+      after401.token === null && after401.adminNavCount === 0 && after401.gateText.includes('请先登录管理员账号'),
+      'tokenVersion 失效触发 401 后前端同步登出：清 token、顶栏回到「登录 / 注册」并隐藏后台入口、显示登录引导',
+      JSON.stringify(after401),
+    )
+    await noAuditSecCtx.close()
+
+    const navBefore = await mustApi('/public/nav')
+    const pubCats = navBefore.categories.filter((c) => Array.isArray(c.sites))
+    if (pubCats.length < 2) throw new Error('公开导航可用启用分栏不足 2 个，无法执行跨栏投稿断言')
+    const cat1 = pubCats[0]
+    const cat2 = pubCats[1]
+    const subUrl = `https://sub-${randomBytes(4).toString('hex')}.example.com`
+    const subA = await mustApi('/submissions', {
+      method: 'POST', token: courseBuyerToken,
+      body: { categoryId: cat1.id, name: `${TAG}投稿站点A`, url: subUrl, desc: 'E2E 投稿测试' },
+    }, 201)
+    const subIdA = subA.submission.id
+    const dupSub = await api('/submissions', {
+      method: 'POST', token: courseBuyerToken,
+      body: { categoryId: cat1.id, name: `${TAG}投稿站点A换名`, url: subUrl },
+    })
+    const subCross = await mustApi('/submissions', {
+      method: 'POST', token: courseBuyerToken,
+      body: { categoryId: cat2.id, name: `${TAG}投稿跨栏`, url: subUrl },
+    }, 201)
+    await mustApi(`/admin/submissions/${subIdA}/review`, {
+      method: 'POST', token: adminToken, body: { decision: 'APPROVED', reviewNote: `${TAG}验收通过` },
+    })
+    const navAfter = await mustApi('/public/nav')
+    const cat1After = navAfter.categories.find((c) => c.id === cat1.id)
+    assert(
+      dupSub.status === 409 && subCross.submission?.id
+      && cat1After && cat1After.sites.some((s) => s.id === subIdA),
+      '投稿首次 201、同分栏同 URL 换名 409、跨分栏同 URL 允许，审核通过后公网导航立即可见',
+      `dupStatus=${dupSub.status}`,
+    )
+    const subAudits = await mustApi('/admin/audit-logs?action=submission.create&page=1&pageSize=50', { token: adminToken })
+    assert(subAudits.logs.some((l) => l.targetId === subIdA), '投稿成功写入 submission.create 审计且可按 action 精确检索')
+
+    const limitUser = await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: phoneAt(21), password: USER_PASSWORD, nickname: `${TAG}限流测试号`, roleIds: [] },
+    }, 201)
+    userIds.submissionLimiter = limitUser.user.id
+    const limitToken = (await mustApi('/auth/login', { method: 'POST', body: { phone: phoneAt(21), password: USER_PASSWORD } })).token
+    let allTenCreated = true
+    for (let i = 0; i < 10; i++) {
+      const r = await api('/submissions', {
+        method: 'POST', token: limitToken,
+        body: { categoryId: cat1.id, name: `${TAG}限流样本${i}`, url: `https://limit-${randomBytes(4).toString('hex')}.example.com` },
+      })
+      if (r.status !== 201) allTenCreated = false
+    }
+    const eleventh = await api('/submissions', {
+      method: 'POST', token: limitToken,
+      body: { categoryId: cat1.id, name: `${TAG}限流第11次`, url: `https://limit-${randomBytes(4).toString('hex')}.example.com` },
+    })
+    assert(allTenCreated && eleventh.status === 429 && eleventh.data.retryAfterSec > 0, '投稿频率限制：每用户 10 次成功投稿后第 11 次返回 429 并带 retryAfterSec', JSON.stringify({ allTenCreated, status: eleventh.status }))
+
+    await mustApi(`/admin/content/courses/${courseId}`, {
+      method: 'PATCH', token: adminToken, body: { summary: `${TAG}课程已更新` },
+    })
+    const cuAudits = await mustApi('/admin/audit-logs?action=course.update&page=1&pageSize=20', { token: adminToken })
+    assert(cuAudits.logs.some((l) => l.targetId === courseId), '课程更新写入 course.update 审计并可按 action 检索')
+
     const au1 = await mustApi('/admin/audit-logs?page=1&pageSize=20', { token: adminToken })
     const au2 = await mustApi('/admin/audit-logs?page=2&pageSize=20', { token: adminToken })
     assert(
@@ -573,6 +726,21 @@ async function main() {
     }, 15000, '筛选 order.refund 结果刷新')
     const refundApi = await mustApi(`/admin/audit-logs?action=order.refund&page=1&pageSize=20`, { token: adminToken })
     assert((await adminPage.locator('.yd-audit-panel h3').innerText()).includes(`共 ${refundApi.total} 条`) && refundApi.total >= 1, '审计面板按 order.refund 筛选总数与接口一致')
+
+    const actionSelect = adminPage.locator('.yd-audit-panel select[aria-label="按操作类型筛选"]')
+    const labelChecks = await Promise.all([
+      actionSelect.locator('option[value="course.update"]').innerText(),
+      actionSelect.locator('option[value="submission.create"]').innerText(),
+      actionSelect.locator('option[value="user.register"]').innerText(),
+      actionSelect.locator('option[value="user.password.change"]').innerText(),
+      actionSelect.locator('option[value="course.delete"]').innerText(),
+    ])
+    assert(
+      labelChecks[0].includes('更新课程') && labelChecks[1].includes('用户提交投稿') && labelChecks[2].includes('短信注册账号')
+      && labelChecks[3].includes('本人修改密码') && labelChecks[4].includes('删除课程'),
+      '操作日志筛选下拉框包含全部新增审计类型的中文标签',
+      JSON.stringify(labelChecks),
+    )
 
     const refundRow = adminPage.locator('.yd-audit-table tbody tr').filter({ hasText: learnOrderId })
     await refundRow.locator('summary', { hasText: '完整 JSON' }).click()
@@ -668,7 +836,7 @@ async function main() {
         if (relogin.status !== 200 || !relogin.data.token) {
           throw new Error(`清理回基线后超管原密码登录失败：HTTP ${relogin.status}`)
         }
-        console.log(`[CLEANUP OK] 测试数据已精确清理回基线，超管原密码登录 200；13 项表计数=${JSON.stringify(clean.counts)}`)
+        console.log(`[CLEANUP OK] 测试数据已精确清理回基线，超管原密码登录 200；14 项表计数=${JSON.stringify(clean.counts)}`)
       } catch (cleanErr) {
         console.error(`[CLEANUP FAIL] ${cleanErr instanceof Error ? cleanErr.message : String(cleanErr)}`)
         if (!mainError) mainError = cleanErr

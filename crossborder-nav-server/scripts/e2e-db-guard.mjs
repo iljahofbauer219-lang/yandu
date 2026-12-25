@@ -26,11 +26,12 @@ async function tableCounts(tx) {
   const lessons = await tx.lesson.count()
   const entitlements = await tx.entitlement.count()
   const entitlementGrants = await tx.entitlementGrant.count()
+  const navSites = await tx.navSite.count()
   const auditLogs = await tx.auditLog.count()
   return {
     users, roles, permissions, rolePermissions, userRoles,
     plans, orders, articles, courses, lessons,
-    entitlements, entitlementGrants, auditLogs,
+    entitlements, entitlementGrants, navSites, auditLogs,
   }
 }
 
@@ -73,7 +74,11 @@ async function cleanData(payload) {
       select: { id: true },
     })
     const orderIds = testOrders.map((r) => r.id)
-    const targetIds = [...userIds, ...planIds, ...orderIds, ...roleIds, ...articleIds, ...courseIds]
+    const testSubmissions = userIds.length
+      ? await tx.navSite.findMany({ where: { submitterId: { in: userIds }, origin: 'USER' }, select: { id: true } })
+      : []
+    const submissionIds = testSubmissions.map((r) => r.id)
+    const targetIds = [...userIds, ...planIds, ...orderIds, ...roleIds, ...articleIds, ...courseIds, ...submissionIds]
 
     const auditOr = []
     if (userIds.length) auditOr.push({ actorId: { in: userIds } })
@@ -104,6 +109,7 @@ async function cleanData(payload) {
     if (planIds.length) await tx.plan.deleteMany({ where: { id: { in: planIds } } })
     if (courseIds.length) await tx.course.deleteMany({ where: { id: { in: courseIds } } })
     if (articleIds.length) await tx.article.deleteMany({ where: { id: { in: articleIds } } })
+    if (submissionIds.length) await tx.navSite.deleteMany({ where: { id: { in: submissionIds } } })
     if (userIds.length) await tx.user.deleteMany({ where: { id: { in: userIds } } })
     if (roleIds.length) await tx.role.deleteMany({ where: { id: { in: roleIds }, isSystem: false } })
 
@@ -128,6 +134,7 @@ async function cleanData(payload) {
         courses: courseIds.length,
         roles: roleIds.length,
         articles: articleIds.length,
+        submissions: submissionIds.length,
       },
       counts,
       preservedSnapshotAudits,

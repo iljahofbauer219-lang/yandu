@@ -376,4 +376,170 @@ describe('admin CMS, permissions and submission review', () => {
     expect(audits.length).toBe(1)
     expect(JSON.stringify(audits[0].detail)).not.toContain('NewPass456!')
   })
+
+  it('blocks non-super user:manage operators from granting SUPER_ADMIN or touching super admin accounts', async () => {
+    const rolesList = await app.inject({ method: 'GET', url: '/api/v1/admin/roles', headers: { authorization: `Bearer ${adminToken}` } })
+    const superRoleId = rolesList.json().roles.find((r: { code: string }) => r.code === 'SUPER_ADMIN').id as string
+    const normalRoleId = rolesList.json().roles.find((r: { code: string }) => r.code === 'USER').id as string
+
+    const mgrRole = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/roles',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { code: 'USER_MGR_ONLY', name: '仅用户开通管理员', permissionCodes: ['user:manage'] },
+    })
+    expect(mgrRole.statusCode).toBe(201)
+    const mgrRoleId = mgrRole.json().role.id as string
+
+    const targetSuper = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866661001', password: 'SuperOrig123!', roleIds: [superRoleId] },
+    })
+    expect(targetSuper.statusCode).toBe(201)
+    const targetSuperId = targetSuper.json().user.id as string
+
+    const opCreated = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866661002', password: 'OpManage123!', roleIds: [mgrRoleId] },
+    })
+    expect(opCreated.statusCode).toBe(201)
+    const opUserId = opCreated.json().user.id as string
+    const opToken = (await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: '13866661002', password: 'OpManage123!' } })).json().token as string
+    const opH = { authorization: `Bearer ${opToken}` }
+
+    const selfPromote = await app.inject({ method: 'PUT', url: `/api/v1/admin/users/${opUserId}/roles`, headers: opH, payload: { roleIds: [mgrRoleId, superRoleId] } })
+    expect(selfPromote.statusCode).toBe(403)
+
+    const createSuper = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users', headers: opH,
+      payload: { phone: '13866661003', password: 'CreateSuper123!', roleIds: [superRoleId] },
+    })
+    expect(createSuper.statusCode).toBe(403)
+
+    const resetSuper = await app.inject({ method: 'POST', url: `/api/v1/admin/users/${targetSuperId}/reset-password`, headers: opH, payload: { newPassword: 'HijackPass123!' } })
+    expect(resetSuper.statusCode).toBe(403)
+
+    const disableSuper = await app.inject({ method: 'PATCH', url: `/api/v1/admin/users/${targetSuperId}/status`, headers: opH, payload: { status: 'DISABLED' } })
+    expect(disableSuper.statusCode).toBe(403)
+
+    const stripSuper = await app.inject({ method: 'PUT', url: `/api/v1/admin/users/${targetSuperId}/roles`, headers: opH, payload: { roleIds: [normalRoleId] } })
+    expect(stripSuper.statusCode).toBe(403)
+
+    const targetMe = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: opH })
+    expect(targetMe.json().user.roles).not.toContain('SUPER_ADMIN')
+    expect((await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: '13866661003', password: 'CreateSuper123!' } })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: '13866661001', password: 'SuperOrig123!' } })).statusCode).toBe(200)
+
+    const normalUser = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users', headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866661004', password: 'NormalPass123!', roleIds: [] },
+    })
+    const normalUserId = normalUser.json().user.id as string
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/admin/users/${normalUserId}/roles`, headers: opH, payload: { roleIds: [normalRoleId] } })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'PATCH', url: `/api/v1/admin/users/${normalUserId}/status`, headers: opH, payload: { status: 'DISABLED' } })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'POST', url: `/api/v1/admin/users/${normalUserId}/reset-password`, headers: opH, payload: { newPassword: 'ResetNormal123!' } })).statusCode).toBe(200)
+
+    expect((await app.inject({ method: 'PATCH', url: `/api/v1/admin/users/${targetSuperId}/status`, headers: { authorization: `Bearer ${adminToken}` }, payload: { status: 'ACTIVE' } })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/admin/users/${normalUserId}/roles`, headers: { authorization: `Bearer ${adminToken}` }, payload: { roleIds: [superRoleId] } })).statusCode).toBe(200)
+  })
+
+  it('enforces submission rate limit, duplicate active URL rejection per category, and writes submission.create audit', async () => {
+    const catA = await db.prisma.navCategory.create({ data: { code: 'sub-guard-a', name: '投稿防刷A栏', kind: 'TOOL', sort: 61 } })
+    const catB = await db.prisma.navCategory.create({ data: { code: 'sub-guard-b', name: '投稿防刷B栏', kind: 'TOOL', sort: 62 } })
+
+    const token1 = await registerAndLogin('13866662001', 'SubPass123!')
+    const h1 = { authorization: `Bearer ${token1}` }
+    const s1 = await app.inject({ method: 'POST', url: '/api/v1/submissions', headers: h1, payload: { categoryId: catA.id, name: '投稿甲', url: 'https://dup-check.example.com' } })
+    expect(s1.statusCode).toBe(201)
+
+    const dup = await app.inject({ method: 'POST', url: '/api/v1/submissions', headers: h1, payload: { categoryId: catA.id, name: '投稿甲换名', url: 'https://dup-check.example.com' } })
+    expect(dup.statusCode).toBe(409)
+
+    const otherCat = await app.inject({ method: 'POST', url: '/api/v1/submissions', headers: h1, payload: { categoryId: catB.id, name: '跨栏同名网址', url: 'https://dup-check.example.com' } })
+    expect(otherCat.statusCode).toBe(201)
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/submissions/${s1.json().submission.id}/review`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { decision: 'REJECTED', reviewNote: '测试驳回后可重投' },
+    })
+    const afterReject = await app.inject({ method: 'POST', url: '/api/v1/submissions', headers: h1, payload: { categoryId: catA.id, name: '驳回后重投', url: 'https://dup-check.example.com' } })
+    expect(afterReject.statusCode).toBe(201)
+
+    const audit = await db.prisma.auditLog.findFirst({ where: { action: 'submission.create', targetId: s1.json().submission.id } })
+    expect(audit).toBeTruthy()
+    expect((audit!.detail as Record<string, unknown>).url).toBe('https://dup-check.example.com')
+    expect(JSON.stringify(audit!.detail)).not.toContain('SubPass123!')
+
+    const token2 = await registerAndLogin('13866662002', 'SubPass123!')
+    const h2 = { authorization: `Bearer ${token2}` }
+    for (let i = 0; i < 10; i++) {
+      const r = await app.inject({ method: 'POST', url: '/api/v1/submissions', headers: h2, payload: { categoryId: catA.id, name: `限流样本${i}`, url: `https://limit-${i}.example.com` } })
+      expect(r.statusCode).toBe(201)
+    }
+    const eleventh = await app.inject({ method: 'POST', url: '/api/v1/submissions', headers: h2, payload: { categoryId: catA.id, name: '限流第11次', url: 'https://limit-10.example.com' } })
+    expect(eleventh.statusCode).toBe(429)
+    expect(eleventh.json().retryAfterSec).toBeGreaterThan(0)
+  })
+
+  it('writes audit logs for self-service register, change-password, sms reset-password, and course update/delete without secrets', async () => {
+    const phone = '13866663001'
+    const regToken = await registerAndLogin(phone, 'InitPass123!')
+    const me = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${regToken}` } })
+    const uid = me.json().user.id as string
+
+    const regAudit = await db.prisma.auditLog.findFirst({ where: { action: 'user.register', targetId: uid } })
+    expect(regAudit).toBeTruthy()
+    expect(regAudit!.actorId).toBe(uid)
+
+    const changed = await app.inject({
+      method: 'POST', url: '/api/v1/auth/change-password', headers: { authorization: `Bearer ${regToken}` },
+      payload: { oldPassword: 'InitPass123!', newPassword: 'ChangedPass456!' },
+    })
+    expect(changed.statusCode).toBe(200)
+    const cpAudit = await db.prisma.auditLog.findFirst({ where: { action: 'user.password.change', targetId: uid } })
+    expect(cpAudit).toBeTruthy()
+    expect(cpAudit!.actorId).toBe(uid)
+    expect(JSON.stringify(cpAudit!.detail)).not.toContain('InitPass123!')
+    expect(JSON.stringify(cpAudit!.detail)).not.toContain('ChangedPass456!')
+
+    await app.inject({ method: 'POST', url: '/api/v1/auth/sms-code', payload: { phone, scene: 'RESET_PASSWORD' } })
+    const code = sms.lastSent.at(-1)!.code
+    const resetRes = await app.inject({ method: 'POST', url: '/api/v1/auth/reset-password', payload: { phone, code, password: 'SmsReset789!' } })
+    expect(resetRes.statusCode).toBe(200)
+    const smsResetAudits = await db.prisma.auditLog.findMany({ where: { action: 'user.password.reset', targetId: uid } })
+    expect(smsResetAudits.length).toBe(1)
+    expect((smsResetAudits[0].detail as Record<string, unknown>).via).toBe('sms')
+    expect(JSON.stringify(smsResetAudits[0].detail)).not.toContain('SmsReset789!')
+
+    const course = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/courses', headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        title: '审计课程原标题', summary: '', level: '入门', category: '平台运营', isFree: true, priceCents: 0, status: 'DRAFT', sort: 1,
+        lessons: [{ title: '第1课', videoUrl: 'https://example.com/l1.mp4', isFree: true, content: '<p>讲义</p>', durationSec: 30, sort: 0 }],
+      },
+    })
+    expect(course.statusCode).toBe(201)
+    const cid = course.json().course.id as string
+
+    const upd = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/content/courses/${cid}`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { title: '审计课程新标题', status: 'PUBLISHED' },
+    })
+    expect(upd.statusCode).toBe(200)
+    const updAudit = await db.prisma.auditLog.findFirst({ where: { action: 'course.update', targetId: cid } })
+    expect(updAudit).toBeTruthy()
+    expect(updAudit!.actorId).toBeTruthy()
+
+    const del = await app.inject({ method: 'DELETE', url: `/api/v1/admin/content/courses/${cid}`, headers: { authorization: `Bearer ${adminToken}` } })
+    expect(del.statusCode).toBe(200)
+    const delAudit = await db.prisma.auditLog.findFirst({ where: { action: 'course.delete', targetId: cid } })
+    expect(delAudit).toBeTruthy()
+    expect(JSON.stringify(delAudit!.detail)).not.toContain('passwordHash')
+  })
 })

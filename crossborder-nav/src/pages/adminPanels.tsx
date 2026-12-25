@@ -30,6 +30,7 @@ interface AdminUserRow {
 
 export function UsersPanel() {
   const { user: me, refresh, logout } = useAuth()
+  const canManageSuper = !!me?.roles.includes('SUPER_ADMIN')
   const [rows, setRows] = useState<AdminUserRow[]>([])
   const [total, setTotal] = useState(0)
   const [roles, setRoles] = useState<RoleFull[]>([])
@@ -249,20 +250,24 @@ export function UsersPanel() {
               <div className="yd-field">
                 <span>分配角色（可选）</span>
                 <div className="yd-check-group">
-                  {roles.map((r) => (
-                    <label key={r.id} className="yd-check">
-                      <input
-                        type="checkbox"
-                        checked={createForm.roleIds.includes(r.id)}
-                        onChange={(e) => {
-                          const cur = new Set(createForm.roleIds)
-                          if (e.target.checked) cur.add(r.id); else cur.delete(r.id)
-                          setCreateForm({ ...createForm, roleIds: Array.from(cur) })
-                        }}
-                      />
-                      {r.name}
-                    </label>
-                  ))}
+                  {roles.map((r) => {
+                    const lockSuper = r.code === 'SUPER_ADMIN' && !canManageSuper
+                    return (
+                      <label key={r.id} className="yd-check" title={lockSuper ? '仅超级管理员可授予超级管理员角色' : undefined}>
+                        <input
+                          type="checkbox"
+                          disabled={lockSuper}
+                          checked={createForm.roleIds.includes(r.id)}
+                          onChange={(e) => {
+                            const cur = new Set(createForm.roleIds)
+                            if (e.target.checked) cur.add(r.id); else cur.delete(r.id)
+                            setCreateForm({ ...createForm, roleIds: Array.from(cur) })
+                          }}
+                        />
+                        {r.name}
+                      </label>
+                    )
+                  })}
                 </div>
               </div>
             )}
@@ -277,39 +282,47 @@ export function UsersPanel() {
         <table className="yd-table">
           <thead><tr><th>手机号 / 昵称</th><th>角色分配</th><th>状态</th><th>注册时间</th><th>操作</th></tr></thead>
           <tbody>
-            {rows.map((u) => (
-              <tr key={u.id}>
-                <td>
-                  <div className="yd-strong">{u.phone}{u.id === me?.id ? '（本人）' : ''}</div>
-                  <div className="yd-muted yd-small">{u.nickname || '-'}</div>
-                </td>
-                <td>
-                  <div className="yd-check-group">
-                    {roles.map((r) => (
-                      <label key={r.id} className="yd-check">
-                        <input
-                          type="checkbox"
-                          checked={(editRoles[u.id] || []).includes(r.id)}
-                          onChange={(e) => {
-                            const cur = new Set(editRoles[u.id] || [])
-                            if (e.target.checked) cur.add(r.id); else cur.delete(r.id)
-                            setEditRoles({ ...editRoles, [u.id]: Array.from(cur) })
-                          }}
-                        />
-                        {r.name}
-                      </label>
-                    ))}
-                  </div>
-                  <button type="button" className="yd-link-btn" onClick={() => saveRoles(u)}>保存角色</button>
-                </td>
-                <td><span className={`yd-badge ${u.status === 'ACTIVE' ? 'yd-badge--ok' : 'yd-badge--bad'}`}>{u.status === 'ACTIVE' ? '正常' : '停用'}</span></td>
-                <td className="yd-nowrap">{formatDate(u.createdAt)}</td>
-                <td>
-                  <button type="button" className="yd-link-btn" onClick={() => { setResetTarget(u); setResetPassword(''); setResetConfirm(''); setResetError('') }}>重置密码</button>
-                  <button type="button" className="yd-link-btn" onClick={() => toggleStatus(u)}>{u.status === 'ACTIVE' ? '停用' : '启用'}</button>
-                </td>
-              </tr>
-            ))}
+            {rows.map((u) => {
+              const lockSuperRow = u.roles.some((r) => r.code === 'SUPER_ADMIN') && !canManageSuper
+              const superTip = '仅超级管理员可管理超级管理员账号'
+              return (
+                <tr key={u.id}>
+                  <td>
+                    <div className="yd-strong">{u.phone}{u.id === me?.id ? '（本人）' : ''}</div>
+                    <div className="yd-muted yd-small">{u.nickname || '-'}</div>
+                  </td>
+                  <td>
+                    <div className="yd-check-group">
+                      {roles.map((r) => {
+                        const lockRole = lockSuperRow || (r.code === 'SUPER_ADMIN' && !canManageSuper)
+                        return (
+                          <label key={r.id} className="yd-check" title={lockRole ? (lockSuperRow ? superTip : '仅超级管理员可授予超级管理员角色') : undefined}>
+                            <input
+                              type="checkbox"
+                              disabled={lockRole}
+                              checked={(editRoles[u.id] || []).includes(r.id)}
+                              onChange={(e) => {
+                                const cur = new Set(editRoles[u.id] || [])
+                                if (e.target.checked) cur.add(r.id); else cur.delete(r.id)
+                                setEditRoles({ ...editRoles, [u.id]: Array.from(cur) })
+                              }}
+                            />
+                            {r.name}
+                          </label>
+                        )
+                      })}
+                    </div>
+                    <button type="button" className="yd-link-btn" disabled={lockSuperRow} title={lockSuperRow ? superTip : undefined} onClick={() => saveRoles(u)}>保存角色</button>
+                  </td>
+                  <td><span className={`yd-badge ${u.status === 'ACTIVE' ? 'yd-badge--ok' : 'yd-badge--bad'}`}>{u.status === 'ACTIVE' ? '正常' : '停用'}</span></td>
+                  <td className="yd-nowrap">{formatDate(u.createdAt)}</td>
+                  <td>
+                    <button type="button" className="yd-link-btn" disabled={lockSuperRow} title={lockSuperRow ? superTip : undefined} onClick={() => { setResetTarget(u); setResetPassword(''); setResetConfirm(''); setResetError('') }}>重置密码</button>
+                    <button type="button" className="yd-link-btn" disabled={lockSuperRow} title={lockSuperRow ? superTip : undefined} onClick={() => toggleStatus(u)}>{u.status === 'ACTIVE' ? '停用' : '启用'}</button>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -1433,6 +1446,11 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'plan.update': '修改套餐',
   'order.mark_paid': '确认订单收款',
   'order.refund': '订单退款',
+  'user.register': '短信注册账号',
+  'user.password.change': '本人修改密码',
+  'submission.create': '用户提交投稿',
+  'course.update': '更新课程',
+  'course.delete': '删除课程',
 }
 
 export function AuditPanel() {

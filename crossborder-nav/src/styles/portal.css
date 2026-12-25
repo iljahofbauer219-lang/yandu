@@ -74,6 +74,7 @@
 .yd-link:hover { text-decoration: underline; }
 .yd-link-btn { color: var(--brand); font-size: 13px; padding: 4px 8px; border-radius: 6px; margin-right: 4px; }
 .yd-link-btn:hover { background: var(--brand-50); }
+.yd-link-btn:disabled, .yd-link-btn:disabled:hover { color: #9ca3af; background: transparent; cursor: not-allowed; }
 .yd-link-btn.yd-danger { color: #d92d20; }
 .yd-link-btn.yd-danger:hover { background: #fef3f2; }
 

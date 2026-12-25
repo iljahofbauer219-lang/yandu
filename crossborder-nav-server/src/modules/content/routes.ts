@@ -269,12 +269,24 @@ export async function registerContentRoutes(app: FastifyInstance) {
         include: { lessons: { orderBy: { sort: 'asc' } } },
       })
     })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'course.update',
+      targetType: 'course',
+      targetId: id,
+      detail: { title: updated.title, fields: Object.keys(body) },
+      ip: req.ip,
+    })
     return { course: updated }
   })
 
   app.delete('/admin/content/courses/:id', { preHandler: requirePermissions('content:manage') }, async (req) => {
     const { id } = req.params as { id: string }
+    const existing = await app.prisma.course.findUnique({ where: { id }, select: { title: true } })
     await app.prisma.course.delete({ where: { id } }).catch(() => null)
+    if (existing) {
+      await writeAudit(app.prisma, { actorId: req.currentUser!.id, action: 'course.delete', targetType: 'course', targetId: id, detail: { title: existing.title }, ip: req.ip })
+    }
     return { ok: true }
   })
 }

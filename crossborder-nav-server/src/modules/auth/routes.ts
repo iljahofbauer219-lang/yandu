@@ -7,6 +7,7 @@ import { createRateLimiter } from '../../auth/rateLimit.js'
 import { PHONE_REGEX } from '../../rbac/permissions.js'
 import type { SmsSender } from '../../sms/sender.js'
 import { SmsSendError } from '../../sms/sender.js'
+import { writeAudit } from '../audit.js'
 
 const phoneSchema = z.string().regex(PHONE_REGEX, '请输入 11 位大陆手机号（1 开头）')
 const passwordSchema = z.string().min(8, '密码至少 8 位').max(72, '密码最多 72 位')
@@ -143,6 +144,14 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
         },
       })
       await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
+      await writeAudit(app.prisma, {
+        actorId: user.id,
+        action: 'user.register',
+        targetType: 'user',
+        targetId: user.id,
+        detail: { phone },
+        ip: req.ip,
+      })
       const token = await reply.jwtSign(
         { sub: user.id, phone: user.phone, tokenVersion: user.tokenVersion },
         { expiresIn: opts.jwtExpiresIn },
@@ -194,6 +203,14 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
       where: { id: user.id },
       data: { passwordHash: hashPassword(password), tokenVersion: { increment: 1 } },
     })
+    await writeAudit(app.prisma, {
+      actorId: user.id,
+      action: 'user.password.reset',
+      targetType: 'user',
+      targetId: user.id,
+      detail: { via: 'sms' },
+      ip: req.ip,
+    })
     return { ok: true }
   })
 
@@ -215,6 +232,14 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
     const updated = await app.prisma.user.update({
       where: { id: user.id },
       data: { passwordHash: hashPassword(newPassword), tokenVersion: { increment: 1 } },
+    })
+    await writeAudit(app.prisma, {
+      actorId: userId,
+      action: 'user.password.change',
+      targetType: 'user',
+      targetId: userId,
+      detail: { via: 'self' },
+      ip: req.ip,
     })
     const token = await reply.jwtSign(
       { sub: updated.id, phone: updated.phone, tokenVersion: updated.tokenVersion },

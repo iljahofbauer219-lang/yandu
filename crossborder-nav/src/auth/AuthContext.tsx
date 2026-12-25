@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { apiRequest, getToken, setLastPhone, setToken, type PublicUser } from '../api/client'
+import { apiRequest, getToken, onUnauthorized, setLastPhone, setToken, type PublicUser } from '../api/client'
 
 interface AuthState {
   user: PublicUser | null
@@ -39,6 +39,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  useEffect(() => onUnauthorized(() => setUser(null)), [])
 
   const login = useCallback(async (phone: string, password: string) => {
     const data = await apiRequest<{ token: string; user: PublicUser }>('/v1/auth/login', {
