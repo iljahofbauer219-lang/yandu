@@ -5788,10 +5788,12 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   private aiEmployeeView: WebContentsView | null = null
   private aiEmployeeAttached = false
   private aiEmployeeDesired = false
+  private aiEmployeeLoadStarted = false
 
   private ensureAiEmployeeView() {
     if (this.aiEmployeeView && !this.aiEmployeeView.webContents.isDestroyed()) return this.aiEmployeeView
     this.aiEmployeeAttached = false
+    this.aiEmployeeLoadStarted = false
     const view = new WebContentsView({
       webPreferences: {
         partition: 'persist:supply:1688:default',
@@ -5809,7 +5811,10 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       .replace(/\scross-border-sourcing-desktop\/[^\s]+/g, '')
     view.webContents.setUserAgent(browserUserAgent)
     view.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url)) void view.webContents.loadURL(url)
+      if (/^https?:\/\//i.test(url)) {
+        this.aiEmployeeLoadStarted = true
+        view.webContents.loadURL(url).catch(() => undefined)
+      }
       return { action: 'deny' }
     })
     const emitUrl = () => this.shellContents.send('ai-employee:browser:url', view.webContents.getURL())
@@ -5839,7 +5844,11 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       width: Math.max(320, Math.round(bounds.width)),
       height: Math.max(240, Math.round(bounds.height))
     })
-    if (!view.webContents.getURL()) void view.webContents.loadURL('https://www.1688.com/')
+    // 地址栏收起回车已先发起 loadURL 时，getURL() 在 commit 前仍为空；只按是否已发起加载判断，避免默认首页覆盖目标网址
+    if (!this.aiEmployeeLoadStarted && !view.webContents.getURL()) {
+      this.aiEmployeeLoadStarted = true
+      view.webContents.loadURL('https://www.1688.com/').catch(() => undefined)
+    }
   }
 
   hideAiEmployeeBrowser() {
@@ -5850,35 +5859,66 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     this.aiEmployeeAttached = false
   }
 
-  aiEmployeeNavigate(rawUrl: string) {
-    const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
-    void this.ensureAiEmployeeView().webContents.loadURL(url)
+  async aiEmployeeNavigate(rawUrl: string): Promise<{ ok: boolean; message?: string }> {
+    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : ''
+    if (!trimmed) return { ok: false, message: '请输入要访问的网址' }
+    if (/^(?:javascript|data|file|vbscript|about|blob):/i.test(trimmed) || (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed))) {
+      return { ok: false, message: '仅支持 http 或 https 网页地址' }
+    }
+    const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      return { ok: false, message: '网址格式不正确，请输入有效的网页地址' }
+    }
+    if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname) {
+      return { ok: false, message: '网址格式不正确，请输入有效的网页地址' }
+    }
+    const view = this.ensureAiEmployeeView()
+    this.aiEmployeeLoadStarted = true
+    try {
+      await view.webContents.loadURL(parsed.toString())
+      return { ok: true }
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : String(reason || '')
+      if (message.includes('ERR_ABORTED')) return { ok: true }
+      return { ok: false, message: '网页打开失败，请检查网址或网络连接后重试' }
+    }
   }
 
   aiEmployeeBack() {
-    const contents = this.ensureAiEmployeeView().webContents
-    if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack()
+    const view = this.aiEmployeeView
+    if (!view || view.webContents.isDestroyed()) return
+    if (view.webContents.navigationHistory.canGoBack()) view.webContents.navigationHistory.goBack()
   }
 
   aiEmployeeForward() {
-    const contents = this.ensureAiEmployeeView().webContents
-    if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward()
+    const view = this.aiEmployeeView
+    if (!view || view.webContents.isDestroyed()) return
+    if (view.webContents.navigationHistory.canGoForward()) view.webContents.navigationHistory.goForward()
   }
 
   aiEmployeeReload() {
-    this.ensureAiEmployeeView().webContents.reload()
+    const view = this.aiEmployeeView
+    if (!view || view.webContents.isDestroyed()) return
+    view.webContents.reload()
   }
 
   aiEmployeeGetUrl() {
-    return this.ensureAiEmployeeView().webContents.getURL()
+    const view = this.aiEmployeeView
+    return view && !view.webContents.isDestroyed() ? view.webContents.getURL() : ''
   }
 
   // 提取当前 1688 商品页信息（复用 Chrome 扩展 content-script-1688 的提取逻辑）
   async aiEmployeeExtractInfo(): Promise<{ ok: boolean; info?: Record<string, unknown>; prompt?: string; message?: string }> {
-    const view = this.ensureAiEmployeeView()
+    const view = this.aiEmployeeView
+    if (!view || view.webContents.isDestroyed()) {
+      return { ok: false, message: '请先打开「商品」页签的 1688 浏览器并进入商品详情页，再提取' }
+    }
     const url = view.webContents.getURL()
     if (!/1688\.com\/offer\//.test(url) && !/detail\.1688\.com/.test(url)) {
-      return { ok: false, message: '请先在右侧浏览器打开 1688 商品详情页' }
+      return { ok: false, message: '请先在「商品」页签的 1688 浏览器中打开商品详情页（1688.com/offer/），再提取' }
     }
     const result = await view.webContents
       .executeJavaScript(String.raw`(() => {

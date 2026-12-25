@@ -449,6 +449,7 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
   const nativeBrowserActive = showBrowserTab && pageVisible && activeTab === 'browser' && browserVisible
   const [url, setUrl] = useState('')
   const [loading, setLoading] = useState(false)
+  const [browserNotice, setBrowserNotice] = useState('')
 
   const browserHostRef = useRef<HTMLDivElement>(null)
   const visibleRef = useRef(false)
@@ -763,15 +764,27 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
   }
 
   // ─── Browser handlers ────────────────────────────────
+  const showBrowserFeedback = (message: string) => {
+    setNotice(message)
+    setBrowserNotice(message)
+  }
+
   const toggleBrowser = () => {
     setBrowserVisible(current => !current)
   }
 
-  const navigate = (event: FormEvent) => {
+  const navigate = async (event: FormEvent) => {
     event.preventDefault()
     const raw = url.trim()
     if (!raw) return
-    void window.desktop.aiEmployee.browserNavigate(raw)
+    if (!browserVisible) setBrowserVisible(true)
+    setBrowserNotice('')
+    try {
+      const result = (await window.desktop.aiEmployee.browserNavigate(raw)) as unknown as { ok?: boolean; message?: string } | undefined
+      if (result && result.ok === false) setBrowserNotice(result.message || '网页打开失败，请检查网址后重试')
+    } catch (reason) {
+      setBrowserNotice(readableError(reason, '网页打开失败，请检查网址或网络连接后重试'))
+    }
   }
 
   // ─── 附件 / 模型 ────────────────────────────────────
@@ -824,41 +837,42 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
     setActiveTab('home')
   }
 
-  // P1-B 阶段:从 1688 提取后写入商品库(供后续复用)
+  // P1-B 阶段:从 1688 提取后写入商品库(供后续复用)；仅 extract 返回本次真实结果才入库，失败/取消不写库不谎报
   const extractAndSaveToLibrary = async () => {
+    if (extracting) return
     setShowProductDrawer(false)
-    await extract()
-    // extract 成功后 extracted 已被 setExtracted 设置,此时尝试写入
-    // 由于 extract 是异步且状态不可即时读取,这里用 historyId 关联的存储再次读取
-    setTimeout(() => {
-      try {
-        const stored = JSON.parse(localStorage.getItem(EXTRACTION_STORAGE_KEY) || '{}') as Record<string, StoredExtractionState>
-        const state = stored[historyId || DRAFT_EXTRACTION_ID]
-        if (!state?.info) return
-        const info = state.info
-        addProductItem({
-          source: '1688',
-          title: info.title || info.url || '未命名 1688 商品',
-          url: info.url,
-          thumbnail: Array.isArray(info.images) && info.images[0] ? info.images[0] : undefined,
-          price: info.price,
-          summary: [info.seller, info.moq ? `MOQ ${info.moq}` : ''].filter(Boolean).join(' · '),
-          payload: info
-        })
-        setNotice('已提取并加入商品库。')
-      } catch { /* ignore write errors */ }
-    }, 800)
+    const info = await extract()
+    if (!info) return
+    try {
+      const saved = addProductItem({
+        source: '1688',
+        title: info.title || info.url || '未命名 1688 商品',
+        url: info.url,
+        thumbnail: Array.isArray(info.images) && info.images[0] ? info.images[0] : undefined,
+        price: info.price,
+        summary: [info.seller, info.moq ? `MOQ ${info.moq}` : ''].filter(Boolean).join(' · '),
+        payload: info
+      })
+      if (saved.quotaError) {
+        showBrowserFeedback('商品库写入失败：本地存储空间不足，请清理后重试')
+        return
+      }
+      showBrowserFeedback(saved.truncated > 0 ? `已提取并加入商品库（已达容量上限，移除最旧 ${saved.truncated} 条）。` : '已提取并加入商品库。')
+    } catch (reason) {
+      showBrowserFeedback(readableError(reason, '商品库写入失败，请重试'))
+    }
   }
 
-  const extract = async () => {
+  const extract = async (): Promise<ExtractedProductInfo | null> => {
     setExtracting(true)
     setNotice('')
+    setBrowserNotice('')
     try {
       const result = await window.desktop.aiEmployee.extractCurrent()
       if (result.ok) {
         let info = { ...(result.info || {}) } as ExtractedProductInfo
         if (Array.isArray(info.images) && info.images.length) {
-          setNotice('正在读取商品图片文字…')
+          showBrowserFeedback('正在读取商品图片文字…')
           try {
             const labels = info.images.map((image, index) => {
               const evidence = info.imageEvidence?.find(item => item.url === image)
@@ -885,8 +899,8 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
         if (previousUrl && nextUrl && previousUrl !== nextUrl) {
           const replace = window.confirm(`当前会话已保留另一款商品：\n${extracted?.title || previousUrl}\n\n新提取商品：\n${info.title || nextUrl}\n\n是否用新商品替换当前商品事实？`)
           if (!replace) {
-            setNotice('已取消替换，当前会话仍保留原商品信息。')
-            return
+            showBrowserFeedback('已取消替换，当前会话仍保留原商品信息。')
+            return null
           }
         }
         const stored: StoredExtractionState = {
@@ -910,14 +924,17 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
         const presetNotice = prefilledInfo.amazonFinancialPreset?.candidateCategory
           ? `；已自动预填 ${prefilledInfo.amazonFinancialPreset.candidateCategory} 的费用候选值，请核验带“暂缺填零”的项目`
           : '；未能确定 Amazon 候选类目，佣金保持待确认'
-        setNotice((evidence.level === 'COMPLETE'
+        showBrowserFeedback((evidence.level === 'COMPLETE'
           ? '商品详情、图片OCR与视觉形态均已提取，证据完整。'
           : `${evidence.label}：${[...evidence.missing, ...evidence.warnings, ...evidence.conflicts].join('；') || '请人工核对商品事实。'}`) + supplyFactNotice + presetNotice)
+        return prefilledInfo
       } else {
-        setNotice(result.message || '提取失败，请确认已打开 1688 商品详情页')
+        showBrowserFeedback(result.message || '提取失败，请确认已打开 1688 商品详情页')
+        return null
       }
     } catch (reason) {
-      setNotice(readableError(reason, '提取失败'))
+      showBrowserFeedback(readableError(reason, '提取失败'))
+      return null
     } finally {
       setExtracting(false)
     }
@@ -1897,6 +1914,7 @@ ${selectionReportPayloadFactBlock(reportPayload)}` : ''}`
             {loading && <span className="ai-employee-loading">加载中…</span>}
             <button type="button" className={`ai-employee-browser-toggle${browserVisible ? ' active' : ''}`} onClick={toggleBrowser}>{browserVisible ? '收起浏览器' : '打开浏览器'}</button>
           </form>
+          {browserNotice && <div className="ai-employee-browser-notice" role="status">{browserNotice}</div>}
           <div ref={browserHostRef} className="ai-employee-browser-host">
             {!browserVisible && (
               <div className="ai-employee-browser-empty">

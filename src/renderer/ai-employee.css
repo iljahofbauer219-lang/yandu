@@ -776,6 +776,17 @@
   border-color: var(--accent);
 }
 
+.ai-employee-browser-notice {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border-soft);
+  word-break: break-all;
+}
+
 .ai-employee-browser-host {
   flex: 1;
   min-height: 0;
