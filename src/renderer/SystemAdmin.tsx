@@ -528,9 +528,11 @@ function CrawlerConfigTab() {
 
 // ---------------------------------------------------------------- 主组件
 
-export default function SystemAdmin() {
+export default function SystemAdmin({ onDevRuleTabChange = () => undefined }: { onDevRuleTabChange?: (tab: string | null) => void }) {
   const { profile } = useSession()
-  return hasPermission(profile, 'menu.hq.admin') ? <AdminConsole /> : <PersonalSelfService />
+  const isAdmin = hasPermission(profile, 'menu.hq.admin')
+  useEffect(() => { if (!isAdmin) onDevRuleTabChange(null) }, [isAdmin, onDevRuleTabChange])
+  return isAdmin ? <AdminConsole onDevRuleTabChange={onDevRuleTabChange} /> : <PersonalSelfService />
 }
 
 /** 普通用户个人自助版：只改本帐号密码与看帐号信息；管理栏目不渲染（服务端亦有权限校验兜底）。 */
@@ -580,9 +582,10 @@ function PersonalSelfService() {
   </div>
 }
 
-function AdminConsole() {
+function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabChange?: (tab: string) => void }) {
   const { profile } = useSession()
   const [tab, setTab] = useState<AdminTab>('members')
+  useEffect(() => { onDevRuleTabChange(tab) }, [tab, onDevRuleTabChange])
   const [members, setMembers] = useState<MemberView[]>([])
   const [pendingMembers, setPendingMembers] = useState<MemberView[]>([])
   const [roles, setRoles] = useState<RoleView[]>([])

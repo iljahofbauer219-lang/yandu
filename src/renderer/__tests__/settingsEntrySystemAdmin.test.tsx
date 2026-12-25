@@ -47,7 +47,8 @@ describe('模型广场页 Linduo 入口', () => {
 
 describe('系统管理页个人自助分流', () => {
   it('默认导出按 menu.hq.admin 分流 AdminConsole / PersonalSelfService', () => {
-    expect(adminSource).toContain("hasPermission(profile, 'menu.hq.admin') ? <AdminConsole /> : <PersonalSelfService />")
+    expect(adminSource).toContain("const isAdmin = hasPermission(profile, 'menu.hq.admin')")
+    expect(adminSource).toContain('isAdmin ? <AdminConsole onDevRuleTabChange={onDevRuleTabChange} /> : <PersonalSelfService />')
     expect(adminSource).toContain('function PersonalSelfService()')
     expect(adminSource).toContain('await changePassword(oldPassword, newPassword)')
   })

@@ -26,6 +26,21 @@
 | `ebay-premium` | AI跨境（eBay平台，`page='ebay'`）→ 优品仓库（`activeTab='premium'`） | `docs/dev-rules/ebay-premium.md` |
 | `ebay-publish` | AI跨境（eBay平台，`page='ebay'`）→ 线上发布（`activeTab='publish'`） | `docs/dev-rules/ebay-publish.md` |
 | `ebay-library` | AI跨境（eBay平台，`page='ebay'`）→ 线上产品（`activeTab='library'`） | `docs/dev-rules/ebay-library.md` |
+| `collect-home` | 货盘采集 → 栏目首页（`page='ai-collect'`，平台/地区分区入口） | `docs/dev-rules/collect-home.md` |
+| `collect-tasks` | 货盘采集 → AI采集（`page='tasks'`，流程子页签「AI采集」） | `docs/dev-rules/collect-tasks.md` |
+| `collect-candidates` | 货盘采集 → 采集候选（`page='ozon'`，流程子页签「采集候选」） | `docs/dev-rules/collect-candidates.md` |
+| `collect-selection` | 货盘采集 → 优选产品（`page='comparison'`，流程子页签「优选产品」） | `docs/dev-rules/collect-selection.md` |
+| `collect-comparison` | 货盘采集 → AI比价（`page='sourcing'`，流程子页签「AI比价」，非 GIGACLOUD 显示） | `docs/dev-rules/collect-comparison.md` |
+| `collect-review` | 货盘采集 → 正式入库（`page='review'`，流程子页签「正式入库」） | `docs/dev-rules/collect-review.md` |
+| `my-pallet-all` | 我的货盘（`page='ai-hub-my-pallet'`）→ 全部产品（`subTab='全部产品'`，组件内 `hubTab`） | `docs/dev-rules/my-pallet-all.md` |
+| `my-pallet-region` | 我的货盘（`page='ai-hub-my-pallet'`）→ 地区货盘（`subTab='地区货盘'`，组件内 `hubTab`） | `docs/dev-rules/my-pallet-region.md` |
+| `my-pallet-arriving` | 我的货盘（`page='ai-hub-my-pallet'`）→ 即将到货（`subTab='即将到货'`，组件内 `hubTab`） | `docs/dev-rules/my-pallet-arriving.md` |
+| `my-pallet-delisted` | 我的货盘（`page='ai-hub-my-pallet'`）→ 下架产品（`subTab='下架产品'`，组件内 `hubTab`） | `docs/dev-rules/my-pallet-delisted.md` |
+| `online-advisor` | AI参谋 → 在线参谋工作台（`page='online-advisor'`，侧栏栏目键 `ai-advisor` 的落地首页） | `docs/dev-rules/online-advisor.md` |
+| `system-admin-members` | 系统管理（`page='system-admin'`）→ 成员管理（`subTab='members'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-members.md` |
+| `system-admin-review` | 系统管理（`page='system-admin'`）→ 注册审核（`subTab='review'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-review.md` |
+| `system-admin-crawler` | 系统管理（`page='system-admin'`）→ 文章抓取（`subTab='crawler'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-crawler.md` |
+| `system-admin-org` | 系统管理（`page='system-admin'`）→ 组织信息（`subTab='org'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-org.md` |
 
 ## 常用校验命令
 

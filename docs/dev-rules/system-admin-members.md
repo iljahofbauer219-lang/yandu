@@ -1,0 +1,53 @@
+# 开发规则：系统管理 → 成员管理
+
+> pageKey：`system-admin-members`　对应文件：`docs/dev-rules/system-admin-members.md`
+> 本文件由主帐号在顶栏「开发规则」维护。AI 修改本页功能前必须先完整阅读本文件并逐条遵守；不得偏离本文件的流程、事实源与门禁。修改规则本身须先经用户确认。
+
+## 1. 页面定位与代码锚点
+
+- 页面定位：系统管理（`page='system-admin'`）下管理员后台的成员管理子 tab，负责子帐号创建、角色与菜单/操作权限分配、启停、重置密码、删除与 Linduo 模型分层权限调整。组件内部 `AdminTab` 值为 `'members'`（`AdminTab` 共 `'members' | 'review' | 'crawler' | 'org'` 四种）。
+- 权限分流锚点：`src/renderer/SystemAdmin.tsx` 顶层 `SystemAdmin` 组件计算 `isAdmin = hasPermission(profile, 'menu.hq.admin')`：`isAdmin` 为 true 渲染 `AdminConsole`；为 false 渲染 `PersonalSelfService`（个人改密自助页）并执行 `onDevRuleTabChange(null)` 清空子 tab 规则键。非管理员不进入成员管理，开发规则弹窗也不映射到本篇。
+- tab 上报与规则解析锚点：`AdminConsole` 初始 `tab` 为 `'members'`，按钮 `role="tab"`，通过 `useEffect(() => { onDevRuleTabChange(tab) }, [tab, onDevRuleTabChange])` 上报；`App.tsx` 以 `systemAdminRuleTab`（初值 `'members'`）接住并作为 `subTab` 传给 `resolveDevRuleKey`，`SYSTEM_ADMIN_TAB_RULE_PAGES.members = 'system-admin-members'`。
+- 数据与权限上下文：`AdminConsole` 拉取成员列表、待审核数与角色列表（角色含 `key` 如 `'OWNER'` 等）；当前用户 `profile` 与 `hasPermission` 来自会话上下文；接口错误统一经 `errorText(err, fallback)` 格式化。
+
+## 2. 流程框架与上下游衔接
+
+- 成员行与角色权限回显：`MemberRow` 编辑成员权限时使用 `editPerms` 本地勾选集合与 `editOps` 操作码勾选集合，初始回显来自成员已有权限；只持部分二级权限的老成员，一级栏目在 `MenuPermTree` 中回显为已勾选（见下方粗粒度化说明）。行内权限保存是否触发接口由 `permsChanged` 等脏检查判断。
+- `MenuPermTree` 一级勾选与提交展开机制（核心口径）：
+  - `MenuPermTree` 只渲染一级菜单勾选框（`menuPermissions` 一级码，操作码独立区）。
+  - 提交时用 `expandMenuSelection(submitted)` 补齐被勾选一级栏目下的**全部二级权限码**再发给服务端。
+  - 成员行合并提交用 `mergePermissionsForSubmit(allPerms, submitted, editOps)`（全量替换契约，同时保留该成员原本持有但未在树中暴露的隐藏非 menu、非操作码权限，防止保存把隐藏权限抹掉）。
+  - 代码注释明确的既定行为：「只持部分二级的老成员回显为已勾选，保存即补齐该栏目全部二级（有意粗粒度化）」——不得擅自改成细粒度半选树改变该契约（若业务要求改，须先用户拍板并同步规则）。
+- 新建子帐号：`submitCreate` 校验权限非空后调用 `createMember({ email: cPhone.trim(), name: cName.trim(), password: cPassword, permissions: expandMenuSelection(cPermissions) })`（成员登录账号字段存 `email` 字段值，实际填 11 位手机号；姓名 `name`；初始密码需满足长度与字母数字要求）；角色下拉选项 `assignableRoles` 必须排除 `r.key === 'OWNER'`（子帐号不可分配主帐号角色）。
+- 角色与 Linduo 模型权限：
+  - Linduo tier 调整调 `setLinduoMemberTier`；主帐号 tier 锁定全开（UI 提示 `title="主帐号默认全开组，不可修改"`）。
+  - 单模型例外弹窗 `LinduoExceptionModal` 只列出服务端 `enabled` 的模型供勾选例外。
+- 状态、密码与删除流转：`toggleStatus` 切换成员启用/禁用（禁用时弹 confirm 确认）；`doResetPassword` 重置指定成员密码；`doDelete` 删除成员；成功后刷新列表或局部更新行状态。无 `menu.hq.admin` 的用户访问 `page='system-admin'` 走 `PersonalSelfService` 改自己密码（属个人自助链路，不在本 tab 展示，但其密码文案边界见第 4 节供区分）。
+
+## 3. 硬门禁与禁止事项
+
+- 权限非空门禁：
+  - 编辑保存：`editPerms.length === 0` 时报错「请至少勾选一个使用权限」并阻止提交。
+  - 新建成员：`submitCreate` 未勾选权限时报错「请为子帐号选择使用权限」并阻止 `createMember`。
+- 权限合并全量替换契约门禁：更新成员权限只能传 `mergePermissionsForSubmit(allPerms, submitted, editOps)` 的合并结果，且提交前经过 `expandMenuSelection` 补齐二级码；禁止直接把裸 `editPerms`（仅一级码）发给后端（会导致后端存了空二级或清掉子权限），也禁止绕过 `mergePermissionsForSubmit` 把成员原有的隐藏非菜单权限清掉。
+- 操作码边界：操作权限码（`editOps` 集合，如操作类权限码）与菜单码分开收集、按既定合并规则带上；不要因为 `MenuPermTree` 只显示一级菜单就把操作码从提交里漏掉。
+- OWNER 与主帐号保护：
+  - `assignableRoles` 必须过滤掉 `r.key === 'OWNER'`，禁止在下拉里放出主帐号角色。
+  - 主帐号（OWNER tier）模型档位由后端强制锁定，前端禁用只是展示层；不得在客户端代码里为 `OWNER` 成员调用降级 `setLinduoMemberTier` 的旁路请求，后端拒绝降级时必须如实展示错误。
+- 账号/密码格式约束：创建成员手机号去空格（`cPhone.trim()`）后须为 11 位有效手机号格式，初始密码至少 8 位且包含字母与数字（`placeholder` 提示「至少8位含字母数字」）；重置密码同样遵循该强度约束，不得绕过前端校验发空密码或弱密码给接口。
+- 不可逆操作确认门禁：
+  - `toggleStatus` 禁用成员必须经 confirm 确认。
+  - `doDelete` 必须 `window.confirm` 文案「确定删除成员「...」？删除后立即无法登录，此操作不可恢复（审计日志保留，手机号可重新注册）。」，用户取消不得调用删除接口。
+- 权限入口边界：`AdminConsole` 的 4 个 tab 都必须受 `isAdmin`（`menu.hq.admin`）保护；修改 `SystemAdmin` 分流或 `onDevRuleTabChange` 上报时，必须保证非管理员路径执行 `onDevRuleTabChange(null)`（守卫测试断言该字面串存在），否则非管理员会在个人自助页看到残留的「成员管理」开发规则。
+
+## 4. 错误文案与持久化边界
+
+- 统一错误格式化 `errorText(err, fallback)`：若是 `ApiError` 返回 `err.message`（透传服务端中文校验/权限错误，如权限不足、手机号已注册、角色不可分配等）；若是 `TypeError`（网络层失败）返回 `'无法连接服务器'`；其余异常返回调用方给的中文 fallback（如 `'保存失败'`）。禁止在 UI 直接渲染 `String(err)` 裸露堆栈或英文 `Error: ...`。
+- 已固化成功/确认文案（改动前全局检索引用）：
+  - 「请至少勾选一个使用权限」「请为子帐号选择使用权限」
+  - 「密码已重置，该成员下次登录需修改密码」（重置密码成功提示）
+  - `确定删除成员「...」？删除后立即无法登录，此操作不可恢复（审计日志保留，手机号可重新注册）。`
+  - 主帐号 tier 提示「主帐号默认全开组，不可修改」、密码 placeholder「至少8位含字母数字」
+  - 个人自助改密页（非本 tab 但共用本组件文件）：「请输入原密码与新密码」「两次输入的新密码不一致」、成功「密码已修改，下次操作需重新登录」。
+- 持久化真值源：成员资料、权限码集合、角色分配、Linduo tier/例外与启停状态全部持久化在**服务端组织成员库**，通过 `src/shared/api`（或对应成员 API 封装）读写；组件内 `editPerms`/`editOps` 仅为编辑草稿态，保存成功后重新拉取或与返回值对齐，刷新/重启后以服务端数据为准。审计日志由服务端保留（删除成员文案已明示「审计日志保留，手机号可重新注册」），前端不实现本地审计存储。
+- 角色与权限变更对当前会话的影响：被编辑成员若正在其它客户端登录，其新权限在下一次拉取 profile/鉴权时生效；管理员自己的菜单显隐仍以自身 `profile` 权限为准，不得因编辑别人权限而在本地直接改自己的 `hasPermission` 结果。

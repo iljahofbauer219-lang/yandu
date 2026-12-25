@@ -1,0 +1,38 @@
+# 开发规则：货盘采集 → 采集候选
+
+> pageKey：`collect-candidates`　对应文件：`docs/dev-rules/collect-candidates.md`
+> 本文件由主帐号在顶栏「开发规则」维护。AI 修改本页功能前必须先完整阅读本文件并逐条遵守；不得偏离本文件的流程、事实源与门禁。修改规则本身须先经用户确认。
+
+## 1. 页面定位与代码锚点
+
+- 页面定位：货盘采集流程第三步「采集候选」，承载已确认进入候选池的商品，按供应链/跨境市场分区、三级类目、批次等维度筛选，支持软删/恢复/彻底删除、搜同款与送优选。顶层路由 `page='ozon'`（历史命名沿用至今，页面同时服务供应链候选与跨境候选，不只服务 OZON）。
+- 代码锚点：主渲染位于 `src/renderer/App.tsx` 的 `ozon` 分支；左侧三级类目树组件 `ThreeLevelCatalog`（受控状态 `candidateCategory`、`candidateCatalogPaths`）；区域切换状态 `candidateArea`（`'SUPPLY'` 供应链候选 / `'MARKET'` 跨境市场候选）；批次视图状态 `candidateView`（`'BATCH'` 等）与批量模式 `candidateBatchMode`。
+- 同步与共享协调锚点：`SharedCandidateSyncBar`（供应链区域展示，props `sync={supplySync}`、`onSync={() => void syncSharedCandidates()}`）；共享候选读取 `window.desktop.candidates.list(sharedOrgId, token)`（IPC `candidate:list`），共享同步 `candidates.sync`（IPC `candidate:sync`）。
+- 规则键：`COLLECT_PAGE_RULE_PAGES.ozon = 'collect-candidates'`；`subTab` 传入与否不影响映射结果，但 `eliminated`、`catalog` 等邻近流程页不在本规则覆盖范围。
+
+## 2. 流程框架与上下游衔接
+
+- 上游来源：AI采集页（`tasks`）预采集确认或插件采集确认后写入共享候选池；本页只展示尚未进入优选或正式入库的候选，卡片/列表数据须与 `candidateArea`（`SUPPLY` 对应 `FORWARD_SUPPLY` 来源，`MARKET` 对应 `REVERSE_MARKET` 来源）及当前激活货盘/平台筛选口径一致。
+- 类目与批次组织：左侧 `ThreeLevelCatalog` 按候选商品类目路径筛选；批次视图（`candidateView === 'BATCH'`）按采集批次聚合展示，无批次时展示 `EmptyState`「暂无采集批次」，动作按钮「去采集」点击 `setPage('tasks')` 回到 AI采集创建任务。
+- 供应链共享同步：`candidateArea === 'SUPPLY'` 时通过 `SharedCandidateSyncBar` 暴露服务端共享候选同步状态与手动同步入口（`syncSharedCandidates` → `candidate:sync`），保证多成员看到的候选列表来自同一组织共享池；同步失败须展示同步组件的错误/重试态，不得静默退回只显示本机数据。
+- 排除与空态口径：已优选或已正式入库的商品由排除键过滤移出候选列表（候选与优选/入库不重复占位），空态文案明确为「已优选或已正式入库商品已移入对应仓库，不再重复显示在采集候选」类语义（实现按当前区域区分文案）。来源追踪字段 `candidateProvenance` 用于标识候选来源链路，不得丢弃。
+- 下游衔接：候选加入优选/导入优选后进入 `comparison`（优选产品，规则 `collect-selection`）；「淘汰产品 →」按钮跳转 `eliminated`（淘汰产品页，当前未单独配置规则文件）；「搜同款」在 1688 等货源侧检索同款（跳采集浏览器链路）；跨境候选「打开 Ozon 原商品详情」走采集浏览器打开原商品 URL。
+
+## 3. 硬门禁与禁止事项
+
+- 删除语义三级区分，严禁混用：
+  - 「从AI候选删除」（软删）：写 `candidateDeletedAt`，走 `candidate:delete`，商品进入已删除候选态，可恢复；跨境候选卡据此切换按钮。
+  - 「恢复商品」：仅对已软删项开放（title `恢复商品`），走 `candidate:restore` 清除删除标记，恢复后回到正常候选列表。
+  - 「彻底删除」：走 `candidate:purge` 物理删除候选记录，不可通过 `restore` 恢复；不得把软删接口当彻底删除调用，也不得让软删项继续出现在默认候选挑选集合中。
+- 软删态操作门禁：处于已删状态（`candidateDeletedAt` 非空）的候选卡，「搜同款」按钮必须禁用（沿用 `disabled` 绑定 `candidateDeletedAt`），打开原详情与恢复/彻底删除入口保持代码既定可用性；恢复后须刷新列表与计数，不能只改本地数组不重拉服务端真值。
+- 写操作通道约束：读取走 `window.desktop.candidates.list(sharedOrgId, token)`（带 `sharedOrgId` 与 `token` 会话参数），删除/恢复/彻底删除分别走 `candidate:delete` / `candidate:restore` / `candidate:purge`；不得绕过 preload 桥直接读写本地 SQLite 或伪造 `sharedOrgId`。
+- 批量模式门禁：`candidateBatchMode` 下批量选择只作用于当前可见/筛选后的候选集合，跨类目或跨筛选残留的不可见勾选不得被误提交批量删除；切换 `candidateArea` 或批次视图时按现有逻辑清理失效选择。
+- 禁止把「已优选/已正式入库排除」逻辑删掉而让同一商品在候选与优选/正式入库中重复出现并可被重复导入；排除判断须以共享优选与仓库数据为依据，不能只按当前页内存数组过滤。
+- 不得在本页直接实现正式入库写库：候选→优选/入库必须经优选决策与正式入库链路，保持流程单向可追溯。
+
+## 4. 错误文案与持久化边界
+
+- 候选数据真值源为服务端共享候选池（`SharedCandidateCoordinator` 协调的服务端 REST 数据），经 IPC `candidate:list` 拉取并落本地缓存；网络或服务端读失败按现有回退策略处理时，界面须让用户感知当前非实时共享态，不得把本地缓存冒充最新组织共享结果。
+- 软删、恢复、彻底删除与共享同步的失败文案由 IPC 抛错或业务结果透传（经统一的错误消息剥离/中文提示函数处理），保留服务端返回的具体冲突/权限原因（如记录已被他人处理、无权限、会话过期需重登），不得统一吞成「操作失败」四个字掩盖根因。
+- 软删标记 `candidateDeletedAt` 随候选记录持久化在服务端与本地缓存中；重启或切换成员后，已软删项仍须按服务端状态呈现（本地 UI 勾选态 `candidateBatchMode`/选中集合不持久化，切页或重进重置属正常行为）。
+- 空态文案「暂无采集批次」（配「去采集」按钮）与「已优选或已正式入库商品已移入对应仓库，不再重复显示在采集候选」是业务解释文案，修改时须保持「为什么没有数据 + 下一步去哪」的指引结构，禁止改回模糊的「暂无数据」误导操作员以为采集丢失。

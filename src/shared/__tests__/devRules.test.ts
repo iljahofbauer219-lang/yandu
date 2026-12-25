@@ -33,8 +33,8 @@ describe('devRules 页面映射与文件名白名单', () => {
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(['ebay-browser', 'ebay-content', 'ebay-image', 'ebay-library', 'ebay-local', 'ebay-premium', 'ebay-pricing', 'ebay-publish', 'ebay-title', 'ebay-video'])
-    for (const key of ['ebay-title', 'ebay-content', 'ebay-image', 'ebay-video', 'ebay-pricing', 'ebay-browser', 'ebay-local', 'ebay-premium', 'ebay-publish', 'ebay-library']) {
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["collect-candidates","collect-comparison","collect-home","collect-review","collect-selection","collect-tasks","ebay-browser","ebay-content","ebay-image","ebay-library","ebay-local","ebay-premium","ebay-pricing","ebay-publish","ebay-title","ebay-video","my-pallet-all","my-pallet-arriving","my-pallet-delisted","my-pallet-region","online-advisor","system-admin-crawler","system-admin-members","system-admin-org","system-admin-review"])
+    for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
     }
@@ -43,5 +43,66 @@ describe('devRules 页面映射与文件名白名单', () => {
     expect(() => devRuleFileName('..')).toThrow()
     expect(() => devRuleFileName('')).toThrow()
     expect(() => devRuleFileName(123)).toThrow()
+  })
+
+  it('货盘采集 6 个流程页（顶层 page）各自映射到对应规则，未配置的关联页返回 null', () => {
+    const cases: Array<[string, string]> = [
+      ['ai-collect', 'collect-home'],
+      ['tasks', 'collect-tasks'],
+      ['ozon', 'collect-candidates'],
+      ['comparison', 'collect-selection'],
+      ['sourcing', 'collect-comparison'],
+      ['review', 'collect-review']
+    ]
+    for (const [page, key] of cases) {
+      expect(resolveDevRuleKey({ page })).toBe(key)
+      expect(resolveDevRuleKey({ page, subTab: 'all' })).toBe(key)
+    }
+    for (const page of ['eliminated', 'catalog', 'warehouse-dashboard', 'erp-collect', 'ozon-search', 'supply-search']) {
+      expect(resolveDevRuleKey({ page })).toBeNull()
+    }
+  })
+
+  it('我的货盘按 hubTab（subTab）映射 4 篇规则，空值/未知 tab 返回 null', () => {
+    const cases: Array<[string, string]> = [
+      ['全部产品', 'my-pallet-all'],
+      ['地区货盘', 'my-pallet-region'],
+      ['即将到货', 'my-pallet-arriving'],
+      ['下架产品', 'my-pallet-delisted']
+    ]
+    for (const [subTab, key] of cases) {
+      expect(resolveDevRuleKey({ page: 'ai-hub-my-pallet', subTab })).toBe(key)
+    }
+    for (const subTab of [undefined, null, '', '入库处理', '新品速递', '未知栏目']) {
+      expect(resolveDevRuleKey({ page: 'ai-hub-my-pallet', subTab })).toBeNull()
+    }
+  })
+
+  it('AI参谋落在 online-advisor（无需 subTab），侧栏栏目占位键 ai-advisor 返回 null', () => {
+    expect(resolveDevRuleKey({ page: 'online-advisor' })).toBe('online-advisor')
+    expect(resolveDevRuleKey({ page: 'online-advisor', subTab: null })).toBe('online-advisor')
+    expect(resolveDevRuleKey({ page: 'ai-advisor' })).toBeNull()
+  })
+
+  it('系统管理按 AdminTab（subTab）映射 4 篇规则，个人自助/空值/未知 tab 返回 null', () => {
+    const cases: Array<[string, string]> = [
+      ['members', 'system-admin-members'],
+      ['review', 'system-admin-review'],
+      ['crawler', 'system-admin-crawler'],
+      ['org', 'system-admin-org']
+    ]
+    for (const [subTab, key] of cases) {
+      expect(resolveDevRuleKey({ page: 'system-admin', subTab })).toBe(key)
+    }
+    for (const subTab of [undefined, null, '', 'personal', 'roles']) {
+      expect(resolveDevRuleKey({ page: 'system-admin', subTab })).toBeNull()
+    }
+    expect(resolveDevRuleKey({ page: 'system-admin' })).toBeNull()
+  })
+
+  it('非 eBay 页面不污染 ebay 映射：非 ebay 页即便传 ebayTab/optimizeMode 也只看非 ebay 规则', () => {
+    expect(resolveDevRuleKey({ page: 'online-advisor', ebayTab: 'optimize', optimizeMode: 'title' })).toBe('online-advisor')
+    expect(resolveDevRuleKey({ page: 'ai-hub-my-pallet', subTab: '全部产品', ebayTab: 'local' })).toBe('my-pallet-all')
+    expect(resolveDevRuleKey({ page: 'dashboard', ebayTab: 'local', optimizeMode: 'title' })).toBeNull()
   })
 })

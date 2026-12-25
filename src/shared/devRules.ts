@@ -67,6 +67,96 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     fileName: 'ebay-library.md',
     relativePath: 'docs/dev-rules/ebay-library.md',
     label: 'AI跨境（eBay平台）→ 线上产品'
+  },
+  'collect-home': {
+    pageKey: 'collect-home',
+    fileName: 'collect-home.md',
+    relativePath: 'docs/dev-rules/collect-home.md',
+    label: '货盘采集 → 栏目首页'
+  },
+  'collect-tasks': {
+    pageKey: 'collect-tasks',
+    fileName: 'collect-tasks.md',
+    relativePath: 'docs/dev-rules/collect-tasks.md',
+    label: '货盘采集 → AI采集'
+  },
+  'collect-candidates': {
+    pageKey: 'collect-candidates',
+    fileName: 'collect-candidates.md',
+    relativePath: 'docs/dev-rules/collect-candidates.md',
+    label: '货盘采集 → 采集候选'
+  },
+  'collect-selection': {
+    pageKey: 'collect-selection',
+    fileName: 'collect-selection.md',
+    relativePath: 'docs/dev-rules/collect-selection.md',
+    label: '货盘采集 → 优选产品'
+  },
+  'collect-comparison': {
+    pageKey: 'collect-comparison',
+    fileName: 'collect-comparison.md',
+    relativePath: 'docs/dev-rules/collect-comparison.md',
+    label: '货盘采集 → AI比价'
+  },
+  'collect-review': {
+    pageKey: 'collect-review',
+    fileName: 'collect-review.md',
+    relativePath: 'docs/dev-rules/collect-review.md',
+    label: '货盘采集 → 正式入库'
+  },
+  'my-pallet-all': {
+    pageKey: 'my-pallet-all',
+    fileName: 'my-pallet-all.md',
+    relativePath: 'docs/dev-rules/my-pallet-all.md',
+    label: '我的货盘 → 全部产品'
+  },
+  'my-pallet-region': {
+    pageKey: 'my-pallet-region',
+    fileName: 'my-pallet-region.md',
+    relativePath: 'docs/dev-rules/my-pallet-region.md',
+    label: '我的货盘 → 地区货盘'
+  },
+  'my-pallet-arriving': {
+    pageKey: 'my-pallet-arriving',
+    fileName: 'my-pallet-arriving.md',
+    relativePath: 'docs/dev-rules/my-pallet-arriving.md',
+    label: '我的货盘 → 即将到货'
+  },
+  'my-pallet-delisted': {
+    pageKey: 'my-pallet-delisted',
+    fileName: 'my-pallet-delisted.md',
+    relativePath: 'docs/dev-rules/my-pallet-delisted.md',
+    label: '我的货盘 → 下架产品'
+  },
+  'online-advisor': {
+    pageKey: 'online-advisor',
+    fileName: 'online-advisor.md',
+    relativePath: 'docs/dev-rules/online-advisor.md',
+    label: 'AI参谋 → 在线参谋工作台'
+  },
+  'system-admin-members': {
+    pageKey: 'system-admin-members',
+    fileName: 'system-admin-members.md',
+    relativePath: 'docs/dev-rules/system-admin-members.md',
+    label: '系统管理 → 成员管理'
+  },
+  'system-admin-review': {
+    pageKey: 'system-admin-review',
+    fileName: 'system-admin-review.md',
+    relativePath: 'docs/dev-rules/system-admin-review.md',
+    label: '系统管理 → 注册审核'
+  },
+  'system-admin-crawler': {
+    pageKey: 'system-admin-crawler',
+    fileName: 'system-admin-crawler.md',
+    relativePath: 'docs/dev-rules/system-admin-crawler.md',
+    label: '系统管理 → 文章抓取'
+  },
+  'system-admin-org': {
+    pageKey: 'system-admin-org',
+    fileName: 'system-admin-org.md',
+    relativePath: 'docs/dev-rules/system-admin-org.md',
+    label: '系统管理 → 组织信息'
   }
 }
 
@@ -74,6 +164,7 @@ export interface DevRuleLocation {
   page: string
   ebayTab?: string | null
   optimizeMode?: string | null
+  subTab?: string | null
 }
 
 const EBAY_OPTIMIZE_RULE_MODES: Record<string, string> = {
@@ -92,12 +183,46 @@ const EBAY_TAB_RULE_PAGES: Record<string, string> = {
   library: 'ebay-library'
 }
 
+const COLLECT_PAGE_RULE_PAGES: Record<string, string> = {
+  'ai-collect': 'collect-home',
+  tasks: 'collect-tasks',
+  ozon: 'collect-candidates',
+  comparison: 'collect-selection',
+  sourcing: 'collect-comparison',
+  review: 'collect-review'
+}
+
+const MY_PALLET_TAB_RULE_PAGES: Record<string, string> = {
+  全部产品: 'my-pallet-all',
+  地区货盘: 'my-pallet-region',
+  即将到货: 'my-pallet-arriving',
+  下架产品: 'my-pallet-delisted'
+}
+
+const SYSTEM_ADMIN_TAB_RULE_PAGES: Record<string, string> = {
+  members: 'system-admin-members',
+  review: 'system-admin-review',
+  crawler: 'system-admin-crawler',
+  org: 'system-admin-org'
+}
+
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {
-  if (location.page !== 'ebay' || !location.ebayTab) return null
-  if (location.ebayTab === 'optimize') {
-    return location.optimizeMode ? EBAY_OPTIMIZE_RULE_MODES[location.optimizeMode] ?? null : null
+  if (location.page === 'ebay') {
+    if (!location.ebayTab) return null
+    if (location.ebayTab === 'optimize') {
+      return location.optimizeMode ? EBAY_OPTIMIZE_RULE_MODES[location.optimizeMode] ?? null : null
+    }
+    return EBAY_TAB_RULE_PAGES[location.ebayTab] ?? null
   }
-  return EBAY_TAB_RULE_PAGES[location.ebayTab] ?? null
+  if (COLLECT_PAGE_RULE_PAGES[location.page]) return COLLECT_PAGE_RULE_PAGES[location.page]
+  if (location.page === 'online-advisor') return 'online-advisor'
+  if (location.page === 'ai-hub-my-pallet') {
+    return location.subTab ? MY_PALLET_TAB_RULE_PAGES[location.subTab] ?? null : null
+  }
+  if (location.page === 'system-admin') {
+    return location.subTab ? SYSTEM_ADMIN_TAB_RULE_PAGES[location.subTab] ?? null : null
+  }
+  return null
 }
 
 export function devRuleFileName(pageKey: unknown): string {

@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import DevRuleModal, { type DevRuleModalProps } from '../DevRuleModal'
+import { DEV_RULE_REGISTRY } from '../../shared/devRules'
 
 const appSource = readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8')
 const preloadSource = readFileSync(path.resolve(__dirname, '../../preload/preload.ts'), 'utf8')
@@ -129,5 +130,48 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`pageKey：\`${key}\``)
       expect(doc.match(/^## /gm)).toHaveLength(4)
     }
+  })
+
+  it('货盘采集/我的货盘/AI参谋/系统管理 15 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 25 行', () => {
+    const keys = [
+      'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review',
+      'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
+      'online-advisor',
+      'system-admin-members', 'system-admin-review', 'system-admin-crawler', 'system-admin-org'
+    ]
+    const agents = readFileSync(agentsPath, 'utf8')
+    const mappingRows = agents.split('\n').filter(line => /^\| `[a-z0-9-]+` \| .+ \| `docs\/dev-rules\/[a-z0-9-]+\.md` \|$/.test(line))
+    expect(mappingRows).toHaveLength(25)
+    for (const key of keys) {
+      const entry = DEV_RULE_REGISTRY[key]
+      expect(entry).toBeDefined()
+      expect(entry.fileName).toBe(`${key}.md`)
+      expect(entry.relativePath).toBe(`docs/dev-rules/${key}.md`)
+      expect(agents).toContain(`| \`${key}\` |`)
+      expect(agents).toContain(`docs/dev-rules/${key}.md`)
+      const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
+      expect(doc).toContain(`# 开发规则：${entry.label}`)
+      expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
+      expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
+      expect(doc.match(/^## /gm)).toHaveLength(4)
+      expect(doc).not.toContain('功能建设中')
+      expect(doc.length).toBeGreaterThan(1200)
+    }
+  })
+
+  it('子组件内部 tab 经 onDevRuleTabChange 上报 App 并作为 subTab 参与规则解析', () => {
+    const read = (rel: string) => readFileSync(path.resolve(__dirname, rel), 'utf8')
+    const palletSource = read('../erp/PalletWarehousePage.tsx')
+    const adminSource = read('../SystemAdmin.tsx')
+    expect(palletSource).toContain('onDevRuleTabChange')
+    expect(palletSource).toContain('onDevRuleTabChange(hubTab)')
+    expect(adminSource).toContain('onDevRuleTabChange')
+    expect(adminSource).toContain('onDevRuleTabChange(tab)')
+    expect(adminSource).toContain('onDevRuleTabChange(null)')
+    expect(appSource).toContain('onDevRuleTabChange={setMyPalletRuleTab}')
+    expect(appSource).toContain('onDevRuleTabChange={setSystemAdminRuleTab}')
+    expect(appSource).toContain('subTab:')
+    const sharedSource = read('../../shared/devRules.ts')
+    expect(sharedSource).toContain('subTab?: string | null')
   })
 })

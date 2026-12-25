@@ -93,7 +93,7 @@ export function recommendCatalogPath(source: { title?: string; category?: string
 
 const DAY_MS = 86400000
 
-export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'warehouse', onSendToEbay, ebaySentIds }: {
+export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'warehouse', onSendToEbay, ebaySentIds, onDevRuleTabChange = () => undefined }: {
   canEdit?: boolean
   onReturn?: (item: PalletWarehouseItem) => Promise<void> | void
   /** warehouse = 总货盘；mine = 我的货盘（个人入选视图，界面与总货盘一致） */
@@ -102,11 +102,13 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   onSendToEbay?: (warehouseProductId: string) => Promise<void> | void
   /** 已送入 eBay 工作台的货盘编号集合（本地产品/优品草稿同源），仅用于按钮已送态展示 */
   ebaySentIds?: ReadonlySet<string>
+  onDevRuleTabChange?: (tab: string) => void
 }) {
   const { profile } = useSession()
   const orgId = profile?.org?.id ?? ''
   const catalogPanel = usePanelCollapse('pallet-catalog')
   const [hubTab, setHubTab] = useState<HubTab>('全部产品')
+  useEffect(() => { onDevRuleTabChange(hubTab) }, [hubTab, onDevRuleTabChange])
   const [selected, setSelected] = useState('ALL')
   const [expanded, setExpanded] = useState('')
   const [selectedSubcategory, setSelectedSubcategory] = useState('')
