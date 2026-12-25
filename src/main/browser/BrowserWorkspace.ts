@@ -198,7 +198,6 @@ export class BrowserWorkspace {
   private modalSuppressionIds = new Set<string>()
   private modalPreAttachedView: WebContentsView | null = null
   private modalPreBrowserVisible = false
-  private modalPreAiEmployeeAttached = false
   private modalRestoreCancelled = false
   private lastAiEmployeeBounds: BrowserBounds | null = null
   private ebayDeliveryPostalSnapshots=new Map<Session,{postal:string;cookie:Cookie}>()
@@ -4920,11 +4919,14 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       if (this.modalSuppressionIds.size === 0) {
         this.modalPreAttachedView = this.attached
         this.modalPreBrowserVisible = this.browserVisible
-        this.modalPreAiEmployeeAttached = this.aiEmployeeAttached
         this.modalRestoreCancelled = false
         if (this.attached) {
           this.window.contentView.removeChildView(this.attached)
           this.attached = null
+        }
+        if (this.aiEmployeeAttached && this.aiEmployeeView) {
+          this.window.contentView.removeChildView(this.aiEmployeeView)
+          this.aiEmployeeAttached = false
         }
       }
       this.modalSuppressionIds.add(id)
@@ -4947,23 +4949,21 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   private releaseModalSuppression() {
     const restoreView = this.modalPreAttachedView
     const preBrowserVisible = this.modalPreBrowserVisible
-    const preAiAttached = this.modalPreAiEmployeeAttached
     const cancelled = this.modalRestoreCancelled
     this.modalPreAttachedView = null
     this.modalPreBrowserVisible = false
-    this.modalPreAiEmployeeAttached = false
     this.modalRestoreCancelled = false
-    if (cancelled || !restoreView || this.attached) return
-    if (restoreView.webContents.isDestroyed()) return
-    if (restoreView === this.aiEmployeeView) {
-      if (preAiAttached && this.lastAiEmployeeBounds) this.showAiEmployeeBrowser(this.lastAiEmployeeBounds)
-      return
+    if (!cancelled && restoreView && !this.attached && !restoreView.webContents.isDestroyed()) {
+      const alive = [...this.detailTabs.values()].some(tab => tab.view === restoreView)
+        || [...this.views.values()].includes(restoreView)
+      if (alive) {
+        this.browserVisible = preBrowserVisible
+        this.attachView(restoreView)
+      }
     }
-    const alive = [...this.detailTabs.values()].some(tab => tab.view === restoreView)
-      || [...this.views.values()].includes(restoreView)
-    if (!alive) return
-    this.browserVisible = preBrowserVisible
-    this.attachView(restoreView)
+    if (this.aiEmployeeDesired && !this.aiEmployeeAttached && this.lastAiEmployeeBounds) {
+      this.showAiEmployeeBrowser(this.lastAiEmployeeBounds)
+    }
   }
 
   allowRendererBrowser() {
@@ -5787,9 +5787,11 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   // 与 1688 采购浏览器共享持久分区，复用登录/验证状态；页面在本机加载，绕开数据中心 IP 风控
   private aiEmployeeView: WebContentsView | null = null
   private aiEmployeeAttached = false
+  private aiEmployeeDesired = false
 
   private ensureAiEmployeeView() {
     if (this.aiEmployeeView && !this.aiEmployeeView.webContents.isDestroyed()) return this.aiEmployeeView
+    this.aiEmployeeAttached = false
     const view = new WebContentsView({
       webPreferences: {
         partition: 'persist:supply:1688:default',
@@ -5824,17 +5826,13 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
 
   showAiEmployeeBrowser(bounds: BrowserBounds) {
     this.lastAiEmployeeBounds = { ...bounds }
+    this.aiEmployeeDesired = true
     if ((this.modalSuppressionIds?.size ?? 0) > 0) return
     const view = this.ensureAiEmployeeView()
-    if (this.attached && this.attached !== view) {
-      this.window.contentView.removeChildView(this.attached)
-      this.attached = null
-    }
-    if (this.attached !== view) {
+    if (!this.aiEmployeeAttached) {
       this.window.contentView.addChildView(view)
-      this.attached = view
+      this.aiEmployeeAttached = true
     }
-    this.aiEmployeeAttached = true
     view.setBounds({
       x: Math.max(0, Math.round(bounds.x)),
       y: Math.max(0, Math.round(bounds.y)),
@@ -5845,10 +5843,9 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   }
 
   hideAiEmployeeBrowser() {
-    if (!this.aiEmployeeAttached) return
-    if (this.attached === this.aiEmployeeView) {
-      this.window.contentView.removeChildView(this.aiEmployeeView!)
-      this.attached = null
+    this.aiEmployeeDesired = false
+    if (this.aiEmployeeAttached && this.aiEmployeeView) {
+      this.window.contentView.removeChildView(this.aiEmployeeView)
     }
     this.aiEmployeeAttached = false
   }

@@ -1,4 +1,5 @@
-import { Component, FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { Component, FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { PageVisibilityContext } from './PageFrame'
 import AIMessageContent from './AIMessageContent'
 import AiEmployeeModelPicker from './AiEmployeeModelPicker'
 import ListingWorkbench from './ListingWorkbench'
@@ -444,11 +445,14 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
 
   // ─── Browser ─────────────────────────────────────────
   const [browserVisible, setBrowserVisible] = useState(false)
+  const pageVisible = useContext(PageVisibilityContext)
+  const nativeBrowserActive = showBrowserTab && pageVisible && activeTab === 'browser' && browserVisible
   const [url, setUrl] = useState('')
   const [loading, setLoading] = useState(false)
 
   const browserHostRef = useRef<HTMLDivElement>(null)
   const visibleRef = useRef(false)
+  visibleRef.current = nativeBrowserActive
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
   // 会话切换竞态守卫：send() 长请求返回时比对当前会话
@@ -520,10 +524,6 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
   }, [position, extracted?.url, extracted?.quickMarketProfit?.purchaseCostUsd])
 
   useEffect(() => {
-    visibleRef.current = browserVisible
-  }, [browserVisible])
-
-  useEffect(() => {
     if (notice) noticeRef.current?.scrollIntoView({ block: 'nearest' })
   }, [notice])
 
@@ -569,28 +569,29 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
       offLoading()
       observer.disconnect()
       window.removeEventListener('resize', syncBounds)
-      void window.desktop.aiEmployee.browserHide()
+      if (showBrowserTab) void window.desktop.aiEmployee.browserHide()
     }
   }, [])
 
-  // 切换 tab 时同步原生浏览器视图显隐
+  // 原生浏览器显隐只认 nativeBrowserActive：栏目切走隐藏或离开商品页签立即摘下，回到可见商品页签 60ms 对齐边界后重挂
   useEffect(() => {
-    if (activeTab === 'browser' && visibleRef.current) {
-      const timer = setTimeout(() => {
-        const el = browserHostRef.current
-        if (el) {
-          const rect = el.getBoundingClientRect()
-          if (rect.width > 0 && rect.height > 0) {
-            void window.desktop.aiEmployee.browserShow({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
-          }
-        }
-      }, 60)
-      return () => clearTimeout(timer)
-    }
-    if (activeTab !== 'browser') {
+    if (!showBrowserTab) return
+    if (!nativeBrowserActive) {
       void window.desktop.aiEmployee.browserHide()
+      return
     }
-  }, [activeTab])
+    const timer = setTimeout(() => {
+      if (!visibleRef.current) return
+      const el = browserHostRef.current
+      if (el) {
+        const rect = el.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) {
+          void window.desktop.aiEmployee.browserShow({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+        }
+      }
+    }, 60)
+    return () => clearTimeout(timer)
+  }, [nativeBrowserActive])
 
   useEffect(() => {
     if (activeTab === 'process' || activeTab === 'home') {
@@ -763,24 +764,7 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
 
   // ─── Browser handlers ────────────────────────────────
   const toggleBrowser = () => {
-    if (visibleRef.current) {
-      visibleRef.current = false
-      setBrowserVisible(false)
-      void window.desktop.aiEmployee.browserHide()
-      return
-    }
-    visibleRef.current = true
-    setBrowserVisible(true)
-    if (activeTab !== 'browser') setActiveTab('browser')
-    setTimeout(() => {
-      const el = browserHostRef.current
-      if (el) {
-        const rect = el.getBoundingClientRect()
-        if (rect.width > 0 && rect.height > 0) {
-          void window.desktop.aiEmployee.browserShow({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
-        }
-      }
-    }, 60)
+    setBrowserVisible(current => !current)
   }
 
   const navigate = (event: FormEvent) => {
