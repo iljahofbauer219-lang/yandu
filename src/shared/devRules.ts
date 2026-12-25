@@ -259,6 +259,78 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     fileName: 'video-resource2skill.md',
     relativePath: 'docs/dev-rules/video-resource2skill.md',
     label: 'AI视频 → Resource2Skill Skill蒸馏'
+  },
+  'ie-browser': {
+    pageKey: 'ie-browser',
+    fileName: 'ie-browser.md',
+    relativePath: 'docs/dev-rules/ie-browser.md',
+    label: 'IE浏览 → 内嵌浏览器'
+  },
+  'crossborder-home': {
+    pageKey: 'crossborder-home',
+    fileName: 'crossborder-home.md',
+    relativePath: 'docs/dev-rules/crossborder-home.md',
+    label: 'AI跨境 → 栏目首页'
+  },
+  'employee-hub': {
+    pageKey: 'employee-hub',
+    fileName: 'employee-hub.md',
+    relativePath: 'docs/dev-rules/employee-hub.md',
+    label: 'AI员工 → 员工大全'
+  },
+  'search-collect-home': {
+    pageKey: 'search-collect-home',
+    fileName: 'search-collect-home.md',
+    relativePath: 'docs/dev-rules/search-collect-home.md',
+    label: '搜索采集 → 栏目首页'
+  },
+  'search-collect-ebay': {
+    pageKey: 'search-collect-ebay',
+    fileName: 'search-collect-ebay.md',
+    relativePath: 'docs/dev-rules/search-collect-ebay.md',
+    label: '搜索采集 → ebay搜索'
+  },
+  'ai-planet-home': {
+    pageKey: 'ai-planet-home',
+    fileName: 'ai-planet-home.md',
+    relativePath: 'docs/dev-rules/ai-planet-home.md',
+    label: 'AI星球 → 栏目首页'
+  },
+  'ai-hq-home': {
+    pageKey: 'ai-hq-home',
+    fileName: 'ai-hq-home.md',
+    relativePath: 'docs/dev-rules/ai-hq-home.md',
+    label: 'AI总部 → 栏目首页'
+  },
+  'hq-llm-keys': {
+    pageKey: 'hq-llm-keys',
+    fileName: 'hq-llm-keys.md',
+    relativePath: 'docs/dev-rules/hq-llm-keys.md',
+    label: 'AI总部 → 大模型API Key'
+  },
+  'hq-amazon-data-source': {
+    pageKey: 'hq-amazon-data-source',
+    fileName: 'hq-amazon-data-source.md',
+    relativePath: 'docs/dev-rules/hq-amazon-data-source.md',
+    label: 'AI总部 → Amazon 数据源'
+  },
+  'hq-linduo-mall': {
+    pageKey: 'hq-linduo-mall',
+    fileName: 'hq-linduo-mall.md',
+    relativePath: 'docs/dev-rules/hq-linduo-mall.md',
+    label: 'AI总部 → Linduo 模型广场'
+  },
+  'hq-bailian-mall': {
+    pageKey: 'hq-bailian-mall',
+    fileName: 'hq-bailian-mall.md',
+    relativePath: 'docs/dev-rules/hq-bailian-mall.md',
+    label: 'AI总部 → 百炼模型广场'
+  },
+  'advisor-sample-library': {
+    pageKey: 'advisor-sample-library',
+    fileName: 'advisor-sample-library.md',
+    relativePath: 'docs/dev-rules/advisor-sample-library.md',
+    label: 'AI总部 → 报告样例库'
   }
 }
 
@@ -328,7 +400,19 @@ const DIRECT_PAGE_RULE_PAGES: Record<string, string> = {
   'image-studio': 'art-image-studio',
   realshift: 'art-realshift',
   'ai-video-watch': 'video-watch-skill',
-  'ai-video-resource': 'video-resource2skill'
+  'ai-video-resource': 'video-resource2skill',
+  'ie-browser': 'ie-browser',
+  'ai-crossborder': 'crossborder-home',
+  'ai-employee': 'employee-hub',
+  'ai-search-collect': 'search-collect-home',
+  'ebay-search-collect': 'search-collect-ebay',
+  'ai-planet': 'ai-planet-home',
+  'ai-hq': 'ai-hq-home',
+  'llm-keys': 'hq-llm-keys',
+  'amazon-data-source': 'hq-amazon-data-source',
+  'linduo-mall': 'hq-linduo-mall',
+  'bailian-mall': 'hq-bailian-mall',
+  'ai-sample-library': 'advisor-sample-library'
 }
 
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {

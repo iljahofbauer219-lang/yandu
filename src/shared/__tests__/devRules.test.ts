@@ -16,8 +16,8 @@ describe('devRules 页面映射与文件名白名单', () => {
     }
     expect(resolveDevRuleKey({ page: 'dashboard', ebayTab: 'optimize', optimizeMode: 'title' })).toBeNull()
     expect(resolveDevRuleKey({ page: 'dashboard', ebayTab: 'optimize', optimizeMode: 'image' })).toBeNull()
-    expect(resolveDevRuleKey({ page: 'ebay-search-collect', ebayTab: 'optimize', optimizeMode: 'title' })).toBeNull()
-    expect(resolveDevRuleKey({ page: 'ebay-search-collect', ebayTab: 'optimize', optimizeMode: 'video' })).toBeNull()
+    expect(resolveDevRuleKey({ page: 'ebay-search-collect', ebayTab: 'optimize', optimizeMode: 'title' })).toBe('search-collect-ebay')
+    expect(resolveDevRuleKey({ page: 'ebay-search-collect', ebayTab: 'optimize', optimizeMode: 'video' })).toBe('search-collect-ebay')
   })
 
   it('eBay 5 个一级页签（店铺浏览/本地产品/优品仓库/线上发布/线上产品）映射到对应规则且不受残留 optimizeMode 影响', () => {
@@ -26,14 +26,14 @@ describe('devRules 页面映射与文件名白名单', () => {
         expect(resolveDevRuleKey({ page: 'ebay', ebayTab: tab, optimizeMode: mode })).toBe(`ebay-${tab}`)
       }
       expect(resolveDevRuleKey({ page: 'dashboard', ebayTab: tab, optimizeMode: 'title' })).toBeNull()
-      expect(resolveDevRuleKey({ page: 'ebay-search-collect', ebayTab: tab })).toBeNull()
+      expect(resolveDevRuleKey({ page: 'ebay-search-collect', ebayTab: tab })).toBe('search-collect-ebay')
     }
   })
 
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["art-image-studio","art-realshift","collect-candidates","collect-comparison","collect-eliminated","collect-home","collect-review","collect-selection","collect-tasks","ebay-browser","ebay-content","ebay-image","ebay-library","ebay-local","ebay-premium","ebay-pricing","ebay-publish","ebay-title","ebay-video","employee-guardian","employee-listing","employee-researcher","my-pallet-all","my-pallet-arriving","my-pallet-delisted","my-pallet-region","online-advisor","system-admin-crawler","system-admin-members","system-admin-org","system-admin-review","video-resource2skill","video-watch-skill","warehouse-all","warehouse-arriving","warehouse-delisted","warehouse-hot","warehouse-inbound","warehouse-new","warehouse-promo","warehouse-region","warehouse-seasonal"])
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "art-image-studio", "art-realshift", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-review", "collect-selection", "collect-tasks", "crossborder-home", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
     for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
@@ -140,7 +140,34 @@ describe('devRules 页面映射与文件名白名单', () => {
         expect(resolveDevRuleKey({ page, subTab, ebayTab: 'optimize', optimizeMode: 'title' })).toBe(key)
       }
     }
-    for (const page of ['ai-employee', 'ai-art', 'ai-video', 'ai-planet']) {
+    for (const page of ['ai-art', 'ai-video']) {
+      expect(resolveDevRuleKey({ page })).toBeNull()
+    }
+  })
+
+  it('栏目首页/IE浏览/搜索采集/AI总部子页等 12 页纯按 page 映射 12 篇规则，不受 subTab/ebayTab 污染', () => {
+    const cases: Array<[string, string]> = [
+      ['ie-browser', 'ie-browser'],
+      ['ai-crossborder', 'crossborder-home'],
+      ['ai-employee', 'employee-hub'],
+      ['ai-search-collect', 'search-collect-home'],
+      ['ebay-search-collect', 'search-collect-ebay'],
+      ['ai-planet', 'ai-planet-home'],
+      ['ai-hq', 'ai-hq-home'],
+      ['llm-keys', 'hq-llm-keys'],
+      ['amazon-data-source', 'hq-amazon-data-source'],
+      ['linduo-mall', 'hq-linduo-mall'],
+      ['bailian-mall', 'hq-bailian-mall'],
+      ['ai-sample-library', 'advisor-sample-library']
+    ]
+    for (const [page, key] of cases) {
+      expect(resolveDevRuleKey({ page })).toBe(key)
+      for (const subTab of [undefined, null, '', '全部产品', 'home', 'crawler', 'members', 'browser', '地区货盘']) {
+        expect(resolveDevRuleKey({ page, subTab, ebayTab: 'optimize', optimizeMode: 'title' })).toBe(key)
+      }
+      expect(devRuleFileName(key)).toBe(`${key}.md`)
+    }
+    for (const page of ['ai-tasks', 'cb-news', 'erp-collect', 'warehouse-dashboard', 'ai-advisor', 'ai-art', 'ai-video', 'catalog', 'publishing', 'dashboard']) {
       expect(resolveDevRuleKey({ page })).toBeNull()
     }
   })

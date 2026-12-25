@@ -58,6 +58,18 @@
 | `art-realshift` | AI美工 → AI洗图（`page='realshift'`，内联组件 `RealShiftWorkbench`，权限 `menu.art.realshift`） | `docs/dev-rules/art-realshift.md` |
 | `video-watch-skill` | AI视频 → Watch Skill 视频解析（`page='ai-video-watch'`，内联组件 `WatchSkillPage`，权限 `menu.video`） | `docs/dev-rules/video-watch-skill.md` |
 | `video-resource2skill` | AI视频 → Resource2Skill Skill蒸馏（`page='ai-video-resource'`，内联组件 `Resource2SkillPage`，权限 `menu.video`） | `docs/dev-rules/video-resource2skill.md` |
+| `ie-browser` | IE浏览 → 内嵌浏览器（`page='ie-browser'`，组件 `IEBrowserPanel`，侧栏权限 `menu.ie-browser`） | `docs/dev-rules/ie-browser.md` |
+| `crossborder-home` | AI跨境 → 栏目首页（`page='ai-crossborder'`，7 平台入口卡片，侧栏权限 `menu.crossborder`，不按卡片拆规则） | `docs/dev-rules/crossborder-home.md` |
+| `employee-hub` | AI员工 → 员工大全（`page='ai-employee'`，组件 `AIEmployeeHub`，侧栏权限 `menu.employee`，不按部门/内部 tab 拆规则） | `docs/dev-rules/employee-hub.md` |
+| `search-collect-home` | 搜索采集 → 栏目首页（`page='ai-search-collect'`，ebay搜索入口卡片，侧栏权限 `menu.search-collect`） | `docs/dev-rules/search-collect-home.md` |
+| `search-collect-ebay` | 搜索采集 → ebay搜索（`page='ebay-search-collect'`，`EbayPlatformWorkspace browserOnly workspace='search-collect'`，权限 `menu.search-collect.ebay`，6 个内部子页签共用本篇） | `docs/dev-rules/search-collect-ebay.md` |
+| `ai-planet-home` | AI星球 → 栏目首页（`page='ai-planet'`，知识库/CB资讯入口卡片，侧栏权限 `menu.planet`） | `docs/dev-rules/ai-planet-home.md` |
+| `ai-hq-home` | AI总部 → 栏目首页（`page='ai-hq'`，15 张管理与服务入口卡片，侧栏权限 `menu.hq`，不按卡片拆规则） | `docs/dev-rules/ai-hq-home.md` |
+| `hq-llm-keys` | AI总部 → 大模型API Key（`page='llm-keys'`，组件 `LlmApiKeysPage`，从 `ai-hq` 卡片进入，不按供应商拆规则） | `docs/dev-rules/hq-llm-keys.md` |
+| `hq-amazon-data-source` | AI总部 → Amazon 数据源（`page='amazon-data-source'`，组件 `AmazonDataSourcePage`，从 `llm-keys` 页进入） | `docs/dev-rules/hq-amazon-data-source.md` |
+| `hq-linduo-mall` | AI总部 → Linduo 模型广场（`page='linduo-mall'`，组件 `LinduoModelMallPage`，28 模型目录与分配/偏好弹窗） | `docs/dev-rules/hq-linduo-mall.md` |
+| `hq-bailian-mall` | AI总部 → 百炼模型广场（`page='bailian-mall'`，组件 `BailianModelMallPage`，24 模型静态目录浏览） | `docs/dev-rules/hq-bailian-mall.md` |
+| `advisor-sample-library` | AI总部 → 报告样例库（`page='ai-sample-library'`，组件 `SampleLibrary`，权限 `menu.advisor`，A/B/C/D 样例与 MaxKB 入库守卫） | `docs/dev-rules/advisor-sample-library.md` |
 
 ## 常用校验命令
 
