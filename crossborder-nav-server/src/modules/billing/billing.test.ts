@@ -468,4 +468,167 @@ describe('billing orders, entitlement ledger and paid content hardening', () => 
     const foundCourse = adminCourses.json().items.find((c: { id: string }) => c.id === lessonCourse.id)
     expect(foundCourse.lessons.map((l: { id: string }) => l.id)).toEqual(['zz_tie_les_01', 'zz_tie_les_02', 'zz_tie_les_03'])
   })
+
+  it('allows only one concurrent PENDING order per user and plan, and permits reorder after cancel or payment', async () => {
+    const plan = await createPlan({ code: 'race_pending_plan', name: '并发防重待支付套餐' })
+    const user = await createUserWithToken('13977770001')
+
+    const results = await Promise.all(Array.from({ length: 4 }, () => buy(user.token, plan.id)))
+    const created = results.filter((r) => r.statusCode === 201)
+    const conflicts = results.filter((r) => r.statusCode === 409)
+    expect(results.map((r) => r.statusCode).sort((a, b) => a - b)).toEqual([201, 409, 409, 409])
+    expect(created).toHaveLength(1)
+    expect(conflicts).toHaveLength(3)
+
+    const firstOrderId = created[0].json().order.id as string
+    for (const c of conflicts) {
+      expect(c.json().message).toContain('待支付')
+      expect(c.json().orderId).toBe(firstOrderId)
+    }
+    expect(await db.prisma.order.count({ where: { userId: user.userId, planId: plan.id, status: 'PENDING' } })).toBe(1)
+
+    expect((await cancelOrder(user.token, firstOrderId)).statusCode).toBe(200)
+    const rebuy = await buy(user.token, plan.id)
+    expect(rebuy.statusCode).toBe(201)
+    expect((await markPaid(rebuy.json().order.id)).statusCode).toBe(200)
+    expect((await buy(user.token, plan.id)).statusCode).toBe(201)
+
+    const afterPaid = await Promise.all([buy(user.token, plan.id), buy(user.token, plan.id), buy(user.token, plan.id)])
+    expect(afterPaid.every((r) => r.statusCode === 409)).toBe(true)
+    expect(await db.prisma.order.count({ where: { userId: user.userId, planId: plan.id, status: 'PENDING' } })).toBe(1)
+  })
+
+  it('enforces URL protocol whitelist on sourceUrl, coverUrl, videoUrl and logo', async () => {
+    const cat = await db.prisma.navCategory.create({ data: { kind: 'TOOL', code: 'url_wl_cat', name: 'URL白名单测试分栏' } })
+    const user = await createUserWithToken('13977770002')
+
+    for (const bad of ['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', '//evil.com/src', 'ftp://example.com/a']) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/admin/content/articles', headers: { authorization: `Bearer ${adminToken}` },
+        payload: { category: 'NEWS', title: 'URL白名单测试文', contentHtml: '<p>正文</p>', sourceUrl: bad },
+      })
+      expect(res.statusCode).toBe(400)
+    }
+    expect(await db.prisma.article.count({ where: { title: 'URL白名单测试文' } })).toBe(0)
+
+    const badCover = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/articles', headers: { authorization: `Bearer ${adminToken}` },
+      payload: { category: 'NEWS', title: 'URL白名单测试文', contentHtml: '<p>正文</p>', coverUrl: '//evil.com/cover.png' },
+    })
+    expect(badCover.statusCode).toBe(400)
+
+    const badVideo = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/courses', headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        title: 'URL白名单视频课', isFree: true, priceCents: 0,
+        lessons: [{ title: '课时一', videoUrl: '//evil.com/v.mp4', isFree: true, sort: 0 }],
+      },
+    })
+    expect(badVideo.statusCode).toBe(400)
+
+    const badLogo = await app.inject({
+      method: 'POST', url: '/api/v1/submissions', headers: { authorization: `Bearer ${user.token}` },
+      payload: { categoryId: cat.id, name: 'URL白名单测试站', url: 'https://example.com/logo-sub', logo: '//evil.com/logo.png' },
+    })
+    expect(badLogo.statusCode).toBe(400)
+
+    const okArticle = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/articles', headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        category: 'NEWS', title: '合法原文链接测试文', contentHtml: '<p>正文</p>',
+        sourceUrl: 'https://example.com/origin-article', coverUrl: '/shots/ok.png', status: 'PUBLISHED',
+      },
+    })
+    expect(okArticle.statusCode).toBe(201)
+    const aid = okArticle.json().article.id as string
+
+    const pub = await app.inject({ method: 'GET', url: `/api/v1/public/articles/${aid}` })
+    expect(pub.statusCode).toBe(200)
+    expect(pub.json().article.sourceUrl).toBe('https://example.com/origin-article')
+
+    const badPatch = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/content/articles/${aid}`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { sourceUrl: 'javascript:alert(2)' },
+    })
+    expect(badPatch.statusCode).toBe(400)
+    expect((await db.prisma.article.findUniqueOrThrow({ where: { id: aid } })).sourceUrl).toBe('https://example.com/origin-article')
+
+    const clearPatch = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/content/articles/${aid}`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { sourceUrl: '' },
+    })
+    expect(clearPatch.statusCode).toBe(200)
+    expect(clearPatch.json().article.sourceUrl).toBeNull()
+
+    const okCourse = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/courses', headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        title: '合法站内视频课', isFree: true, priceCents: 0,
+        lessons: [{ title: '课时一', videoUrl: '/videos/ok.mp4', isFree: true, sort: 0 }],
+      },
+    })
+    expect(okCourse.statusCode).toBe(201)
+  })
+
+  it('normalizes explicit zero lesson sort without collision and audits updated price/free/status on course update', async () => {
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/admin/content/courses', headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        title: '显式零排序审计测试课', isFree: true, priceCents: 0, status: 'DRAFT',
+        lessons: [
+          { title: '甲一', videoUrl: 'https://example.com/a1.mp4', isFree: true, sort: 1 },
+          { title: '乙零', videoUrl: 'https://example.com/b0.mp4', isFree: true, sort: 0 },
+        ],
+      },
+    })
+    expect(created.statusCode).toBe(201)
+    const cid = created.json().course.id as string
+    expect(created.json().course.lessons.map((l: { title: string }) => l.title)).toEqual(['乙零', '甲一'])
+    expect(created.json().course.lessons.map((l: { sort: number }) => l.sort)).toEqual([0, 1])
+
+    const patchedLessons = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/content/courses/${cid}`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        lessons: [
+          { title: '丙三', videoUrl: 'https://example.com/c3.mp4', isFree: true, sort: 3 },
+          { title: '丁零', videoUrl: 'https://example.com/d0.mp4', isFree: true, sort: 0 },
+        ],
+      },
+    })
+    expect(patchedLessons.statusCode).toBe(200)
+    expect(patchedLessons.json().course.lessons.map((l: { title: string }) => l.title)).toEqual(['丁零', '丙三'])
+    expect(patchedLessons.json().course.lessons.map((l: { sort: number }) => l.sort)).toEqual([0, 3])
+
+    const dupSort = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/content/courses/${cid}`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        lessons: [
+          { title: '重复A', videoUrl: 'https://example.com/da.mp4', isFree: true, sort: 0 },
+          { title: '重复B', videoUrl: 'https://example.com/db.mp4', isFree: true, sort: 0 },
+        ],
+      },
+    })
+    expect(dupSort.statusCode).toBe(200)
+    expect(dupSort.json().course.lessons.map((l: { sort: number }) => l.sort)).toEqual([0, 1])
+
+    const patchedMeta = await app.inject({
+      method: 'PATCH', url: `/api/v1/admin/content/courses/${cid}`, headers: { authorization: `Bearer ${adminToken}` },
+      payload: { priceCents: 6600, isFree: false, status: 'PUBLISHED' },
+    })
+    expect(patchedMeta.statusCode).toBe(200)
+
+    const audits = await db.prisma.auditLog.findMany({ where: { action: 'course.update', targetId: cid } })
+    const hit = audits.some((a) => {
+      const d = a.detail as Record<string, unknown> | null
+      return !!d
+        && d.priceCents === 6600
+        && d.isFree === false
+        && d.status === 'PUBLISHED'
+        && typeof d.title === 'string'
+        && Array.isArray(d.fields)
+        && (d.fields as string[]).includes('priceCents')
+    })
+    expect(hit).toBe(true)
+    expect(JSON.stringify(audits.map((a) => a.detail))).not.toContain('passwordHash')
+  })
 })

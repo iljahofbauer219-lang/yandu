@@ -11,7 +11,7 @@ export const httpUrlSchema = z
   .url('网址格式不正确')
   .refine((v) => /^https?:\/\//i.test(v), '网址须以 http:// 或 https:// 开头')
 
-export const logoSchema = z.string().max(500).refine((v) => v === '' || v.startsWith('./') || v.startsWith('/') || /^https?:\/\//i.test(v), 'logo 路径不合法').default('')
+export const logoSchema = z.string().max(500).refine((v) => v === '' || v.startsWith('./') || (v.startsWith('/') && !v.startsWith('//')) || /^https?:\/\//i.test(v), 'logo 路径不合法').default('')
 
 export const submissionBodySchema = z.object({
   categoryId: z.string().min(1, '请选择分栏'),

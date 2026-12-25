@@ -354,4 +354,81 @@ describe('auth API (SMS register / phone+password login / RBAC / reset)', () => 
     })
     expect(directLoopback.statusCode).toBe(200)
   })
+
+  it('consumes a reset SMS code atomically so concurrent reuse cannot reset twice', async () => {
+    const p = '13844440001'
+    const origPass = 'OrigPass123!'
+    await registerFreshUser(p, origPass, '10.33.0.1')
+    const beforeUser = await prisma.user.findUniqueOrThrow({ where: { phone: p } })
+
+    const smsRes = await app.inject({
+      method: 'POST', url: '/api/v1/auth/sms-code', remoteAddress: '10.33.0.1',
+      payload: { phone: p, scene: 'RESET_PASSWORD' },
+    })
+    expect(smsRes.statusCode).toBe(200)
+    const code = sms.lastSent.at(-1)!.code
+
+    const passA = 'ConcurrentA1!pass'
+    const passB = 'ConcurrentB2!pass'
+    const [ra, rb] = await Promise.all([
+      app.inject({ method: 'POST', url: '/api/v1/auth/reset-password', remoteAddress: '10.33.0.2', payload: { phone: p, code, password: passA } }),
+      app.inject({ method: 'POST', url: '/api/v1/auth/reset-password', remoteAddress: '10.33.0.3', payload: { phone: p, code, password: passB } }),
+    ])
+    const statuses = [ra.statusCode, rb.statusCode].sort((a, b) => a - b)
+    expect(statuses[0]).toBe(200)
+    expect(statuses[1]).toBeGreaterThanOrEqual(400)
+    expect(statuses[1]).toBeLessThan(500)
+
+    const afterUser = await prisma.user.findUniqueOrThrow({ where: { phone: p } })
+    expect(afterUser.tokenVersion).toBe(beforeUser.tokenVersion + 1)
+    expect(await prisma.auditLog.count({ where: { action: 'user.password.reset', targetId: afterUser.id } })).toBe(1)
+
+    const okPass = ra.statusCode === 200 ? passA : passB
+    const failPass = ra.statusCode === 200 ? passB : passA
+    const okLogin = await app.inject({ method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.33.0.4', payload: { phone: p, password: okPass } })
+    expect(okLogin.statusCode).toBe(200)
+    const failLogin = await app.inject({ method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.33.0.5', payload: { phone: p, password: failPass } })
+    expect(failLogin.statusCode).toBe(401)
+    const oldLogin = await app.inject({ method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.33.0.6', payload: { phone: p, password: origPass } })
+    expect(oldLogin.statusCode).toBe(401)
+  })
+
+  it('caps SMS code attempts strictly at 5 under concurrent wrong codes and blocks the real code afterwards', async () => {
+    const p = '13844440002'
+    const origPass = 'OrigPass123!'
+    await registerFreshUser(p, origPass, '10.33.1.1')
+
+    const smsRes = await app.inject({
+      method: 'POST', url: '/api/v1/auth/sms-code', remoteAddress: '10.33.1.1',
+      payload: { phone: p, scene: 'RESET_PASSWORD' },
+    })
+    expect(smsRes.statusCode).toBe(200)
+    const code = sms.lastSent.at(-1)!.code
+    const wrongCodes = Array.from({ length: 30 }, (_, i) => String((Number(code) + i + 1) % 1000000).padStart(6, '0'))
+
+    const results = await Promise.all(wrongCodes.map((c, i) => app.inject({
+      method: 'POST', url: '/api/v1/auth/reset-password', remoteAddress: `10.33.2.${i + 1}`,
+      payload: { phone: p, code: c, password: 'HackedPass999!' },
+    })))
+    for (const r of results) expect([400, 429]).toContain(r.statusCode)
+
+    const rec = await prisma.smsCode.findFirstOrThrow({
+      where: { phone: p, scene: 'RESET_PASSWORD' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    })
+    expect(rec.attempts).toBe(5)
+    expect(rec.consumedAt).toBeNull()
+
+    const withRealCode = await app.inject({
+      method: 'POST', url: '/api/v1/auth/reset-password', remoteAddress: '10.33.2.40',
+      payload: { phone: p, code, password: 'HackedPass999!' },
+    })
+    expect(withRealCode.statusCode).toBe(429)
+
+    const origLogin = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', remoteAddress: '10.33.1.2',
+      payload: { phone: p, password: origPass },
+    })
+    expect(origLogin.statusCode).toBe(200)
+  })
 })

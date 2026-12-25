@@ -31,7 +31,7 @@ function hashSmsCode(code: string, jwtSecret: string): string {
 async function verifySmsCode(prisma: FastifyInstance['prisma'], jwtSecret: string, phone: string, scene: string, code: string) {
   const record = await prisma.smsCode.findFirst({
     where: { phone, scene, consumedAt: null },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   })
   if (!record || record.expiresAt.getTime() < Date.now()) {
     throw Object.assign(new Error('验证码不存在或已过期'), { statusCode: 400 })
@@ -41,10 +41,26 @@ async function verifySmsCode(prisma: FastifyInstance['prisma'], jwtSecret: strin
   }
   const actual = hashSmsCode(code, jwtSecret)
   if (actual !== record.codeHash) {
-    await prisma.smsCode.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } })
+    const inc = await prisma.smsCode.updateMany({
+      where: { id: record.id, consumedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } },
+      data: { attempts: { increment: 1 } },
+    })
+    if (inc.count !== 1) {
+      throw Object.assign(new Error('验证码错误次数过多，请重新获取'), { statusCode: 429 })
+    }
     throw Object.assign(new Error('验证码不正确'), { statusCode: 400 })
   }
-  await prisma.smsCode.update({ where: { id: record.id }, data: { consumedAt: new Date() } })
+  const consumed = await prisma.smsCode.updateMany({
+    where: { id: record.id, consumedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } },
+    data: { consumedAt: new Date() },
+  })
+  if (consumed.count !== 1) {
+    throw Object.assign(new Error('验证码已被使用或已失效，请重新获取'), { statusCode: 400 })
+  }
+  await prisma.smsCode.updateMany({
+    where: { phone, scene, consumedAt: null, id: { not: record.id } },
+    data: { consumedAt: new Date() },
+  })
 }
 
 async function loadPublicUser(prisma: FastifyInstance['prisma'], userId: string) {
@@ -93,7 +109,7 @@ export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOp
 
     const latest = await app.prisma.smsCode.findFirst({
       where: { phone, scene },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     })
     if (latest && now.getTime() - latest.createdAt.getTime() < CODE_RESEND_INTERVAL_MS) {
       const retryAfterSec = Math.ceil((latest.createdAt.getTime() + CODE_RESEND_INTERVAL_MS - now.getTime()) / 1000)

@@ -156,3 +156,38 @@
   - 后端编译产物在服务器 `dist/src/`（无 `dist/src/scripts`），`scripts/` 源码独立位于 `/opt/crossborder-nav-server/scripts/`。部署源码覆盖前先核对服务器 `src/` 与目标基线 commit 的 sha256 一致（防服务器 `npm run build` 混入未知 `src` 差异）；覆盖后依次 `prisma migrate deploy`、`prisma migrate status`、`prisma generate`、`npm run build` 并 grep 校验 `dist` 含新逻辑，全部通过后再 `systemctl restart crossborder-nav-server`（只重启该导航服务，不碰 `yandu-app`/`yandu-db` 或 root crontab）。
   - macOS 打包必须加 `COPYFILE_DISABLE=1` 与 `tar --no-xattrs`（避免把 `._*` AppleDouble 文件带上服务器）；计算 sha256 一律用绝对路径并在写入变量后做非空断言。前端在 `dist/` 内打包 `index.html` 与本轮 hash 资产，用 `tar -xzf <pkg> -C /opt/www/crossborder-nav` 覆盖解包，**严禁 `rm -rf` `/opt/www/crossborder-nav`**（保留 `flags/`、`logos/`、`shots/` 等目录）。
   - 线上 E2E 开跑前：实跑 `backup-db.sh`、备份 `dist`/`scripts`/前端 `index.html`+`assets` 及 `role_permissions` 全量行、`audit_logs` 全量 id 到 700 权限备份目录；超管密码从 `/root/.crossborder-nav-bootstrap-credentials` 内存解析（`password=` 行 `cut -d= -f2-`），预检公网登录 200 后仅经 env 传 E2E 子进程，不打印不落盘。收尾除 guard 自报外，必须另跑独立 SQL 核查：测试前缀残留全 0、当前 `audit_logs` id 集合与开跑前**逐 id 相等**、`role_permissions` 逐行 diff 0、超管原密码未变且公网重登 200、`healthcheck.sh` PASS，并再次实跑 `backup-db.sh` 生成干净基线备份。
+
+## 10. 短信验证码原子核销、待支付订单并发防重与链接/课时排序规范（含对第 8、9 节条款与 E2E 断言数的更新）
+
+### 10.1 短信验证码原子核销与严格尝试上限（`src/modules/auth/routes.ts`）
+- `verifySmsCode` 严禁「先读后写」的非原子 `findFirst` + `update` 核销，必须用带条件的 `updateMany` 原子认领：
+  - 查询最新未消费验证码 `findFirst({ where: { phone, scene, consumedAt: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] })`；不存在或已过期返回 400；`record.attempts >= CODE_MAX_ATTEMPTS`（5）直接返回 429。
+  - 验证码错误：`updateMany({ where: { id: record.id, consumedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } }, data: { attempts: { increment: 1 } } })`；`inc.count !== 1` 返回 429「验证码错误次数过多，请重新获取」，否则返回 400「验证码不正确」。并发 30 个错码后 DB `attempts` 必须严格等于 5（不得超计）且 `consumedAt` 仍为 `null`，随后即使提交正确验证码也返回 429。
+  - 验证码正确：`updateMany({ where: { id: record.id, consumedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } }, data: { consumedAt: new Date() } })`；`consumed.count !== 1` 返回 400「验证码已被使用或已失效，请重新获取」。同一验证码并发重置密码必须且只能 1 个请求成功 200（另一个返回 4xx），`tokenVersion` 恰好 +1、`user.password.reset`（`via: 'sms'`）审计恰好 1 条，只有成功那次使用的新密码可登录。
+  - 对码认领成功后，必须紧随执行 `updateMany({ where: { phone, scene, consumedAt: null, id: { not: record.id } }, data: { consumedAt: new Date() } })` 作废同 `phone + scene` 其它未消费验证码，防一码通过后旧码继续可用。
+- `/auth/sms-code` 查询最新验证码（判断重发间隔）的 `orderBy` 同样必须为 `[{ createdAt: 'desc' }, { id: 'desc' }]`（对第 9.2 节非唯一排序补 `id` 兜底规则的适用补充）。
+- 生产未配置阿里云短信 4 参数时必须继续返回 502 且不写 `sms_codes`（严禁 DevEcho 冒充），本节核销约束只在真实产生验证码记录后生效；后台手工开号/重置密码兜底不变。
+
+### 10.2 待支付订单并发防重部分唯一索引（`orders_one_pending_per_user_plan` 与 `POST /orders`）
+- 数据库层必须有部分唯一索引兜底「同一用户同一套餐最多一笔 PENDING 订单」，由 migration SQL 维护（Prisma DSL 不表达部分唯一索引，`schema.prisma` 只加注释不改字段）：
+  - migration `20261226030000_orders_pending_unique/migration.sql`：`CREATE UNIQUE INDEX "orders_one_pending_per_user_plan" ON "orders" ("userId", "planId") WHERE "status" = 'PENDING';`。
+  - 仅限 `status = 'PENDING'`：订单取消（`CANCELLED`）、确认收款（`PAID`）、退款（`REFUNDED`）后用户可正常重新下单或续费，**严禁**把索引写成不带 `WHERE` 的全量 `@@unique([userId, planId])`。
+- `POST /orders`（`src/modules/billing/routes.ts`）采用「`existingPending` 快路径 + DB 唯一索引兜底 + `P2002` 捕获转 409」：
+  - 快路径命中或捕获 `P2002` 都必须返回 **409**，响应 `{ message, orderId }`（`P2002` 分支尽力 `findFirst` 当前 PENDING 订单回填 `orderId`，查不到时可省略 `orderId`），`message` 统一复用常量 `DUPLICATE_PENDING_MESSAGE`（含「待支付」），不得把并发唯一键冲突漏成 500 或 401。
+  - `orderCreateLimiter.hit(userId)` 限流计数位置保持在快路径之后、`create` 之前；非 `P2002` 错误必须 `throw` 交统一错误处理，不得吞错。`provider.createPayment` 只在真正 `create` 成功（201）后调用，409 不重复创建支付单。
+
+### 10.3 URL 协议白名单、课时 `sort` 规范化与 `course.update` 审计补充
+- URL 白名单（`src/modules/content/routes.ts`、`src/modules/sites/routes.ts`、前端 `src/pages/ArticlesPage.tsx`）：
+  - `isHttpUrl(v)`：`/^https?:\/\//i.test(v)` 且 `z.string().url().safeParse(v).success`；`isSafeSitePath(v)`：`v.startsWith('/') && !v.startsWith('//')`（严禁 `//evil.com` 协议相对地址绕过）。
+  - `articleWriteSchema.sourceUrl`：仅允许空串或合法 http(s) 链接（`httpSourceUrlSchema`），`javascript:`、`data:`、`ftp:`、`//...` 一律 400；POST/PATCH 空串落库为 `null`（PATCH 非法值 400 时原值不得被覆盖）。前端文章详情「查看原文来源 ↗」仅在 `article.sourceUrl && /^https?:\/\//i.test(article.sourceUrl)` 时渲染 `<a>`。
+  - 文章/课程 `coverUrl`（`optionalUrl`）、课时 `videoUrl`：允许 http(s) 或 `/` 开头且非 `//` 的站内路径（`coverUrl` 可空，`videoUrl` 必填且拒绝 `//`）；投稿 `logoSchema`（`sites/routes.ts`）同步收紧为 `v === '' || v.startsWith('./') || (v.startsWith('/') && !v.startsWith('//')) || /^https?:\/\//i.test(v)`（注意 `logoSchema` 对 http(s) 沿用正则前缀口径；导航网址 `url`/`httpUrlSchema` 仍为严格 `.url()` + http(s)）。
+- 课时 `sort` 规范化（`assignLessonSorts`）：
+  - `lessonSchema.sort` 为 `z.number().int().min(0).optional()`；服务端 `assignLessonSorts` 两轮分配：第一轮保留不重复的显式 `sort`（含 `sort: 0`，**严禁再用 `l.sort || idx` 把 `0` 吞成 `idx`**），第二轮为未填或重复项按数组顺序填充当前最小未占用的非负整数，保证同课程 `sort` 互不重复且升序确定。
+  - 对第 9.4 节「`Lesson` 有 `@@unique([courseId, sort])` 约束，单测/E2E 造课时禁止同课程 `sort` 重复」的补充：服务端现在对重复/缺省 `sort` 自动规范化兜底、不再因重复撞唯一键返回 500（如入参 `[sort:1, sort:0]` 对应课时按 sort 升序返回 `乙零,甲一` 且 sort 为 `0,1`，两个重复 `sort:0` 规范为 `0,1`）；第 9.4 节原文保留，新测试可显式覆盖 `sort:0` 与重复 `sort` 场景。
+- `course.update` 审计 `detail` 对第 8.4 节 `detail: { title: updated.title, fields: Object.keys(body) }` 的**纯增量补充**：现写入 `{ title: updated.title, fields: Object.keys(body), isFree: updated.isFree, priceCents: updated.priceCents, status: updated.status }`（改后价格、是否免费、状态直接可读，与第 9.3 节 `course.create` 对齐；原 `title`、`fields` 保留，严禁含 `passwordHash` 等秘密）。本节未新增审计 `action`，`AUDIT_ACTION_LABELS` 无需新增键。
+
+### 10.4 E2E 断言数更新为 62 项与 E2E 新增门禁（对第 7、8.5、9.4 节数字的更新）
+- 正式 `npm run test:e2e`（`scripts/e2e-portal.mjs`）现行标准升级为 **62 项运行时业务+UI 断言、14 项表计数**（静态 `assert(` 调用点 60 处，其中「后台开通测试账号」在循环内执行 3 次：`60 - 1 + 3 = 62`；若用 `grep -c "assert("` 统计会把 `function assert(` 定义多算 1 次得 61，需注意区分）。第 7 节「43 项」、第 8.5 节「51 项」、第 9.4 节「59 项」自本节起统一按 **62 项**执行（各节原文保留不改）；表计数仍为 14 项（`smsCodes` 不在 `tableCounts` 内）。截图仍为 `01`–`06` 共 6 张。
+- 第 47–49 项新增断言（位置紧接第 46 项 `/public/nav`、`/public/plans` 只读排序断言之后、`const auditTotalBeforeReads` 记录之前）及门禁注意：
+  - 并发下单断言：新建测试用户（`phoneAt(26)`，命中 `E2E_PHONE_PFX`）并登录，对同一 `planVip.id` 并发 `POST /orders` 3 笔，断言恰 1 个 201、2 个 409 且 409 的 `orderId` 均等于 201 订单 id、`message` 含「待支付」。**并发下单断言后严禁额外调用 `POST /orders/:id/cancel` 清理该 PENDING 订单**：额外 cancel 会新写一条更晚的 `order.cancel` 审计，抢占后续「筛选 `order.cancel` 后首行摘要含 `cancelOrderNo`」断言（第 55 项）的首行导致误失败；该测试 PENDING 订单留在 DB 由收尾 guard 按 `userId in userIds`（或 `planId in planIds`）统一删除即可回基线。
+  - `sourceUrl` 白名单断言：创建 `javascript:alert(1)` 必须 400；合法 `https://example.com/source-ok`（`tags: [E2E_TAG]`、`status: 'PUBLISHED'`）201，PATCH 为 `javascript:alert(1)` 必须 400 且公开详情读回仍为原合法链接。测试文章必须带 `tags: [E2E_TAG]`、课程标题必须带 `E2E_COURSE_PFX`（默认 `${E2E_TAG}课程`）前缀，确保命中 guard 清理白名单；线上 E2E 仍严禁创建 `navCategory` 或 `origin: 'ADMIN'` 的 `navSite`（单测需要分栏时只在隔离测试库内 `prisma.navCategory.create`）。

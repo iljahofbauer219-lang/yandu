@@ -153,7 +153,7 @@ export function ArticleDetailPage({ id, base, onBack, onOpenTools, onNavigate }:
         <div className="yd-panel yd-article-detail">
           <div className="yd-article-actions">
             <button type="button" className="yd-link-btn" onClick={() => onNavigate(listKey)}>← 返回{CATEGORY_META[article.category].label}</button>
-            {article.sourceUrl && (
+            {article.sourceUrl && /^https?:\/\//i.test(article.sourceUrl) && (
               <a className="yd-link" href={article.sourceUrl} target="_blank" rel="noopener noreferrer">查看原文来源 ↗</a>
             )}
           </div>

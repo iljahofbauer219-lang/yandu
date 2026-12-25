@@ -275,6 +275,7 @@ model Order {
   updatedAt       DateTime        @updatedAt
 
   @@index([userId, status])
+  // 部分唯一索引 orders_one_pending_per_user_plan ON ("userId", "planId") WHERE "status" = 'PENDING' 由 migration SQL 维护（防并发重复待支付订单）
   @@map("orders")
 }
 

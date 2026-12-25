@@ -832,6 +832,64 @@ async function main() {
       '/public/nav 分栏与栏内网址按 (sort,id) 严格有序，/public/plans 按 (sort,priceCents,id) 严格有序（纯只读断言）',
     )
 
+    const racePhone = phoneAt(26)
+    await mustApi('/admin/users', {
+      method: 'POST', token: adminToken,
+      body: { phone: racePhone, password: USER_PASSWORD, nickname: `${TAG}并发下单号`, roleIds: [] },
+    }, 201)
+    const raceToken = (await mustApi('/auth/login', { method: 'POST', body: { phone: racePhone, password: USER_PASSWORD } })).token
+    const raceOrders = await Promise.all(Array.from({ length: 3 }, () => api('/orders', {
+      method: 'POST', token: raceToken, body: { planId: planVip.id },
+    })))
+    const raceCreated = raceOrders.filter((r) => r.status === 201)
+    const raceConflicts = raceOrders.filter((r) => r.status === 409)
+    const raceOrderId = raceCreated[0]?.data?.order?.id
+    assert(
+      raceOrders.length === 3 && raceCreated.length === 1 && raceConflicts.length === 2
+      && !!raceOrderId && raceConflicts.every((r) => r.data?.orderId === raceOrderId && String(r.data?.message || '').includes('待支付')),
+      '同一用户同一套餐并发 3 笔下单严格只创建 1 笔 PENDING（其余 409 指向同单）',
+      raceOrders.map((r) => r.status).join(','),
+    )
+
+    const badSourceCreate = await api('/admin/content/articles', {
+      method: 'POST', token: adminToken,
+      body: { category: 'NEWS', title: `${TAG}非法来源`, contentHtml: '<p>正文</p>', sourceUrl: 'javascript:alert(1)', tags: [TAG] },
+    })
+    const srcArt = await mustApi('/admin/content/articles', {
+      method: 'POST', token: adminToken,
+      body: { category: 'NEWS', title: `${TAG}合法原文来源`, summary: '', contentHtml: '<p>来源测试正文</p>', sourceUrl: 'https://example.com/source-ok', tags: [TAG], status: 'PUBLISHED' },
+    }, 201)
+    const badSourcePatch = await api(`/admin/content/articles/${srcArt.article.id}`, {
+      method: 'PATCH', token: adminToken, body: { sourceUrl: 'javascript:alert(2)' },
+    })
+    const srcPub = await mustApi(`/public/articles/${srcArt.article.id}`)
+    assert(
+      badSourceCreate.status === 400 && badSourcePatch.status === 400 && srcPub.article.sourceUrl === 'https://example.com/source-ok',
+      '文章 sourceUrl 拒绝 javascript: 等非 http(s) 协议且保留合法原文链接',
+      `create=${badSourceCreate.status} patch=${badSourcePatch.status}`,
+    )
+
+    const sortCourse = await mustApi('/admin/content/courses', {
+      method: 'POST', token: adminToken,
+      body: {
+        title: `${COURSE_TITLE_PFX}零排序`, summary: '', isFree: true, priceCents: 0, status: 'DRAFT',
+        lessons: [
+          { title: '甲一', videoUrl: 'https://example.com/a1.mp4', isFree: true, sort: 1 },
+          { title: '乙零', videoUrl: 'https://example.com/b0.mp4', isFree: true, sort: 0 },
+        ],
+      },
+    }, 201)
+    await mustApi(`/admin/content/courses/${sortCourse.course.id}`, {
+      method: 'PATCH', token: adminToken, body: { priceCents: 12300, isFree: false, status: 'DRAFT' },
+    })
+    const sortCourseAudits = await mustApi('/admin/audit-logs?action=course.update&page=1&pageSize=50', { token: adminToken })
+    assert(
+      sortCourse.course.lessons.map((l) => l.title).join(',') === '乙零,甲一'
+      && sortCourse.course.lessons.map((l) => l.sort).join(',') === '0,1'
+      && sortCourseAudits.logs.some((l) => l.targetId === sortCourse.course.id && l.detail?.priceCents === 12300 && l.detail?.isFree === false && l.detail?.status === 'DRAFT'),
+      '课程课时显式 sort:0 不被吞且不撞唯一键，course.update 审计记录改后价格/收费/状态',
+    )
+
     const au1 = await mustApi('/admin/audit-logs?page=1&pageSize=20', { token: adminToken })
     const au2 = await mustApi('/admin/audit-logs?page=2&pageSize=20', { token: adminToken })
     assert(

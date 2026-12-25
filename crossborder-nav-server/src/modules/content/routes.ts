@@ -5,7 +5,15 @@ import { cleanContentHtml } from './sanitize.js'
 import { activeFeatureCodes, canAccessPaidContent } from '../billing/access.js'
 import { writeAudit } from '../audit.js'
 
-const optionalUrl = z.string().max(500).refine((v) => v === '' || /^https?:\/\//i.test(v) || v.startsWith('/'), '地址须为 http(s) 或站内路径').default('')
+const isHttpUrl = (v: string) => /^https?:\/\//i.test(v) && z.string().url().safeParse(v).success
+const isSafeSitePath = (v: string) => v.startsWith('/') && !v.startsWith('//')
+
+const optionalUrl = z.string().max(500).refine((v) => v === '' || isHttpUrl(v) || isSafeSitePath(v), '地址须为合法 http(s) 链接或 / 开头的站内路径').default('')
+
+const httpSourceUrlSchema = z.string().trim().max(500).refine(
+  (v) => v === '' || isHttpUrl(v),
+  '原文链接须为 http:// 或 https:// 开头的合法网址，或留空',
+).default('')
 
 const articleWriteSchema = z.object({
   category: z.enum(['NEWS', 'MECHANISM', 'LEARN']),
@@ -14,7 +22,7 @@ const articleWriteSchema = z.object({
   coverUrl: optionalUrl,
   contentHtml: z.string().min(1, '请填写正文内容').max(200000),
   sourceName: z.string().trim().max(80).default(''),
-  sourceUrl: z.string().trim().max(500).default(''),
+  sourceUrl: httpSourceUrlSchema,
   tags: z.array(z.string().trim().min(1).max(30)).max(10).default([]),
   isFeatured: z.boolean().default(false),
   isPremium: z.boolean().default(false),
@@ -24,12 +32,32 @@ const articleWriteSchema = z.object({
 
 const lessonSchema = z.object({
   title: z.string().trim().min(1).max(120),
-  videoUrl: z.string().trim().min(1).max(500).refine((v) => /^https?:\/\//i.test(v) || v.startsWith('/'), '课时视频地址须以 http:// 或 https:// 开头或为站内路径'),
+  videoUrl: z.string().trim().min(1).max(500).refine((v) => isHttpUrl(v) || isSafeSitePath(v), '课时视频地址须为合法 http(s) 链接或 / 开头的站内路径'),
   durationSec: z.number().int().min(0).nullable().optional(),
   content: z.string().max(20000).default(''),
   isFree: z.boolean().default(true),
-  sort: z.number().int().min(0).default(0),
+  sort: z.number().int().min(0).optional(),
 })
+
+function assignLessonSorts(lessons: Array<{ sort?: number | undefined }>): number[] {
+  const result: number[] = new Array(lessons.length).fill(-1)
+  const used = new Set<number>()
+  for (let i = 0; i < lessons.length; i++) {
+    const s = lessons[i].sort
+    if (s !== undefined && !used.has(s)) {
+      result[i] = s
+      used.add(s)
+    }
+  }
+  let next = 0
+  for (let i = 0; i < lessons.length; i++) {
+    if (result[i] !== -1) continue
+    while (used.has(next)) next++
+    result[i] = next
+    used.add(next)
+  }
+  return result
+}
 
 const courseWriteSchema = z.object({
   title: z.string().trim().min(1, '请填写课程标题').max(150),
@@ -244,11 +272,12 @@ export async function registerContentRoutes(app: FastifyInstance) {
   app.post('/admin/content/courses', { preHandler: requirePermissions('content:manage') }, async (req, reply) => {
     const body = courseWriteSchema.parse(req.body)
     const { lessons, ...courseFields } = body
+    const sorts = assignLessonSorts(lessons)
     const created = await app.prisma.course.create({
       data: {
         ...courseFields,
         coverUrl: body.coverUrl || null,
-        lessons: { create: lessons.map((l, idx) => ({ ...l, durationSec: l.durationSec ?? null, content: cleanContentHtml(l.content || ''), sort: l.sort || idx })) },
+        lessons: { create: lessons.map((l, idx) => ({ title: l.title, videoUrl: l.videoUrl, isFree: l.isFree, durationSec: l.durationSec ?? null, content: cleanContentHtml(l.content || ''), sort: sorts[idx] })) },
       },
       include: { lessons: { orderBy: [{ sort: 'asc' }, { id: 'asc' }] } },
     })
@@ -269,6 +298,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
     const existing = await app.prisma.course.findUnique({ where: { id } })
     if (!existing) return reply.code(404).send({ message: '课程不存在' })
     const { lessons, ...courseFields } = body
+    const sorts = lessons ? assignLessonSorts(lessons) : []
     const updated = await app.prisma.$transaction(async (tx) => {
       if (lessons) await tx.lesson.deleteMany({ where: { courseId: id } })
       return tx.course.update({
@@ -277,7 +307,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
           ...courseFields,
           ...(body.coverUrl !== undefined ? { coverUrl: body.coverUrl || null } : {}),
           ...(lessons
-            ? { lessons: { create: lessons.map((l, idx) => ({ ...l, durationSec: l.durationSec ?? null, content: cleanContentHtml(l.content || ''), sort: l.sort || idx })) } }
+            ? { lessons: { create: lessons.map((l, idx) => ({ title: l.title, videoUrl: l.videoUrl, isFree: l.isFree, durationSec: l.durationSec ?? null, content: cleanContentHtml(l.content || ''), sort: sorts[idx] })) } }
             : {}),
         },
         include: { lessons: { orderBy: [{ sort: 'asc' }, { id: 'asc' }] } },
@@ -288,7 +318,7 @@ export async function registerContentRoutes(app: FastifyInstance) {
       action: 'course.update',
       targetType: 'course',
       targetId: id,
-      detail: { title: updated.title, fields: Object.keys(body) },
+      detail: { title: updated.title, fields: Object.keys(body), isFree: updated.isFree, priceCents: updated.priceCents, status: updated.status },
       ip: req.ip,
     })
     return { course: updated }

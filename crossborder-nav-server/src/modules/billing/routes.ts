@@ -14,6 +14,7 @@ export const FEATURE_CATALOG = [
 ]
 
 const planOrderSelect = { id: true, name: true, code: true, durationDays: true, features: true } as const
+const DUPLICATE_PENDING_MESSAGE = '您已有该套餐的待支付订单，请在下方「我的订单」中取消旧单或联系管理员确认收款'
 
 const orderStatusSchema = z.preprocess(
   (v) => (v === '' || v === undefined || v === null ? undefined : v),
@@ -96,24 +97,39 @@ export async function registerBillingRoutes(app: FastifyInstance, provider: Paym
     })
     if (existingPending) {
       return reply.code(409).send({
-        message: '您已有该套餐的待支付订单，请在下方「我的订单」中取消旧单或联系管理员确认收款',
+        message: DUPLICATE_PENDING_MESSAGE,
         orderId: existingPending.id,
       })
     }
 
     orderCreateLimiter.hit(userId)
     const orderNo = `N${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)}${randomBytes(4).toString('hex').toUpperCase()}`
-    const order = await app.prisma.order.create({
-      data: {
-        orderNo,
-        userId,
-        planId: plan.id,
-        amountCents: plan.priceCents,
-        currency: plan.currency,
-        status: 'PENDING',
-      },
-      include: { plan: { select: planOrderSelect } },
-    })
+    let order
+    try {
+      order = await app.prisma.order.create({
+        data: {
+          orderNo,
+          userId,
+          planId: plan.id,
+          amountCents: plan.priceCents,
+          currency: plan.currency,
+          status: 'PENDING',
+        },
+        include: { plan: { select: planOrderSelect } },
+      })
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2002') {
+        const pending = await app.prisma.order.findFirst({
+          where: { userId, planId: plan.id, status: 'PENDING' },
+          select: { id: true },
+        })
+        return reply.code(409).send({
+          message: DUPLICATE_PENDING_MESSAGE,
+          ...(pending ? { orderId: pending.id } : {}),
+        })
+      }
+      throw err
+    }
     const payment = await provider.createPayment({
       orderNo,
       amountCents: order.amountCents,
