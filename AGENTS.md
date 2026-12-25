@@ -41,6 +41,16 @@
 | `system-admin-review` | 系统管理（`page='system-admin'`）→ 注册审核（`subTab='review'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-review.md` |
 | `system-admin-crawler` | 系统管理（`page='system-admin'`）→ 文章抓取（`subTab='crawler'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-crawler.md` |
 | `system-admin-org` | 系统管理（`page='system-admin'`）→ 组织信息（`subTab='org'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-org.md` |
+| `collect-eliminated` | 货盘采集 → 淘汰产品（`page='eliminated'`，优选产品/采集候选页入口） | `docs/dev-rules/collect-eliminated.md` |
+| `warehouse-inbound` | 货盘仓库（`page='ai-hub-warehouse'`）→ 入库处理（`subTab='入库处理'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-inbound.md` |
+| `warehouse-all` | 货盘仓库（`page='ai-hub-warehouse'`）→ 全部产品（`subTab='全部产品'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-all.md` |
+| `warehouse-region` | 货盘仓库（`page='ai-hub-warehouse'`）→ 地区货盘（`subTab='地区货盘'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-region.md` |
+| `warehouse-new` | 货盘仓库（`page='ai-hub-warehouse'`）→ 新品速递（`subTab='新品速递'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-new.md` |
+| `warehouse-hot` | 货盘仓库（`page='ai-hub-warehouse'`）→ 热销产品（`subTab='热销产品'`，组件内 `hubTab`，未接数据源占位） | `docs/dev-rules/warehouse-hot.md` |
+| `warehouse-seasonal` | 货盘仓库（`page='ai-hub-warehouse'`）→ 时节热品（`subTab='时节热品'`，组件内 `hubTab`，未接数据源占位） | `docs/dev-rules/warehouse-seasonal.md` |
+| `warehouse-promo` | 货盘仓库（`page='ai-hub-warehouse'`）→ 限时促销（`subTab='限时促销'`，组件内 `hubTab`，未接数据源占位） | `docs/dev-rules/warehouse-promo.md` |
+| `warehouse-arriving` | 货盘仓库（`page='ai-hub-warehouse'`）→ 即将到货（`subTab='即将到货'`，组件内 `hubTab`，未接数据源占位） | `docs/dev-rules/warehouse-arriving.md` |
+| `warehouse-delisted` | 货盘仓库（`page='ai-hub-warehouse'`）→ 下架产品（`subTab='下架产品'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-delisted.md` |
 
 ## 常用校验命令
 

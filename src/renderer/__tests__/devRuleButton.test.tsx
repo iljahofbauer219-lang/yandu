@@ -132,16 +132,18 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     }
   })
 
-  it('货盘采集/我的货盘/AI参谋/系统管理 15 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 25 行', () => {
+  it('货盘采集（含淘汰产品）/我的货盘/AI参谋/系统管理/货盘仓库 25 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 35 行', () => {
     const keys = [
-      'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review',
+      'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
       'online-advisor',
-      'system-admin-members', 'system-admin-review', 'system-admin-crawler', 'system-admin-org'
+      'system-admin-members', 'system-admin-review', 'system-admin-crawler', 'system-admin-org',
+      'warehouse-inbound', 'warehouse-all', 'warehouse-region', 'warehouse-new', 'warehouse-hot',
+      'warehouse-seasonal', 'warehouse-promo', 'warehouse-arriving', 'warehouse-delisted'
     ]
     const agents = readFileSync(agentsPath, 'utf8')
     const mappingRows = agents.split('\n').filter(line => /^\| `[a-z0-9-]+` \| .+ \| `docs\/dev-rules\/[a-z0-9-]+\.md` \|$/.test(line))
-    expect(mappingRows).toHaveLength(25)
+    expect(mappingRows).toHaveLength(35)
     for (const key of keys) {
       const entry = DEV_RULE_REGISTRY[key]
       expect(entry).toBeDefined()
@@ -169,6 +171,8 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(adminSource).toContain('onDevRuleTabChange(tab)')
     expect(adminSource).toContain('onDevRuleTabChange(null)')
     expect(appSource).toContain('onDevRuleTabChange={setMyPalletRuleTab}')
+    expect(appSource).toContain('onDevRuleTabChange={setWarehouseRuleTab}')
+    expect(appSource).toContain('warehouseRuleTab')
     expect(appSource).toContain('onDevRuleTabChange={setSystemAdminRuleTab}')
     expect(appSource).toContain('subTab:')
     const sharedSource = read('../../shared/devRules.ts')

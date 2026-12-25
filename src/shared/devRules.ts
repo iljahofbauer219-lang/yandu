@@ -157,6 +157,66 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     fileName: 'system-admin-org.md',
     relativePath: 'docs/dev-rules/system-admin-org.md',
     label: '系统管理 → 组织信息'
+  },
+  'collect-eliminated': {
+    pageKey: 'collect-eliminated',
+    fileName: 'collect-eliminated.md',
+    relativePath: 'docs/dev-rules/collect-eliminated.md',
+    label: '货盘采集 → 淘汰产品'
+  },
+  'warehouse-inbound': {
+    pageKey: 'warehouse-inbound',
+    fileName: 'warehouse-inbound.md',
+    relativePath: 'docs/dev-rules/warehouse-inbound.md',
+    label: '货盘仓库 → 入库处理'
+  },
+  'warehouse-all': {
+    pageKey: 'warehouse-all',
+    fileName: 'warehouse-all.md',
+    relativePath: 'docs/dev-rules/warehouse-all.md',
+    label: '货盘仓库 → 全部产品'
+  },
+  'warehouse-region': {
+    pageKey: 'warehouse-region',
+    fileName: 'warehouse-region.md',
+    relativePath: 'docs/dev-rules/warehouse-region.md',
+    label: '货盘仓库 → 地区货盘'
+  },
+  'warehouse-new': {
+    pageKey: 'warehouse-new',
+    fileName: 'warehouse-new.md',
+    relativePath: 'docs/dev-rules/warehouse-new.md',
+    label: '货盘仓库 → 新品速递'
+  },
+  'warehouse-hot': {
+    pageKey: 'warehouse-hot',
+    fileName: 'warehouse-hot.md',
+    relativePath: 'docs/dev-rules/warehouse-hot.md',
+    label: '货盘仓库 → 热销产品'
+  },
+  'warehouse-seasonal': {
+    pageKey: 'warehouse-seasonal',
+    fileName: 'warehouse-seasonal.md',
+    relativePath: 'docs/dev-rules/warehouse-seasonal.md',
+    label: '货盘仓库 → 时节热品'
+  },
+  'warehouse-promo': {
+    pageKey: 'warehouse-promo',
+    fileName: 'warehouse-promo.md',
+    relativePath: 'docs/dev-rules/warehouse-promo.md',
+    label: '货盘仓库 → 限时促销'
+  },
+  'warehouse-arriving': {
+    pageKey: 'warehouse-arriving',
+    fileName: 'warehouse-arriving.md',
+    relativePath: 'docs/dev-rules/warehouse-arriving.md',
+    label: '货盘仓库 → 即将到货'
+  },
+  'warehouse-delisted': {
+    pageKey: 'warehouse-delisted',
+    fileName: 'warehouse-delisted.md',
+    relativePath: 'docs/dev-rules/warehouse-delisted.md',
+    label: '货盘仓库 → 下架产品'
   }
 }
 
@@ -189,7 +249,8 @@ const COLLECT_PAGE_RULE_PAGES: Record<string, string> = {
   ozon: 'collect-candidates',
   comparison: 'collect-selection',
   sourcing: 'collect-comparison',
-  review: 'collect-review'
+  review: 'collect-review',
+  eliminated: 'collect-eliminated'
 }
 
 const MY_PALLET_TAB_RULE_PAGES: Record<string, string> = {
@@ -197,6 +258,18 @@ const MY_PALLET_TAB_RULE_PAGES: Record<string, string> = {
   地区货盘: 'my-pallet-region',
   即将到货: 'my-pallet-arriving',
   下架产品: 'my-pallet-delisted'
+}
+
+const WAREHOUSE_TAB_RULE_PAGES: Record<string, string> = {
+  入库处理: 'warehouse-inbound',
+  全部产品: 'warehouse-all',
+  地区货盘: 'warehouse-region',
+  新品速递: 'warehouse-new',
+  热销产品: 'warehouse-hot',
+  时节热品: 'warehouse-seasonal',
+  限时促销: 'warehouse-promo',
+  即将到货: 'warehouse-arriving',
+  下架产品: 'warehouse-delisted'
 }
 
 const SYSTEM_ADMIN_TAB_RULE_PAGES: Record<string, string> = {
@@ -218,6 +291,9 @@ export function resolveDevRuleKey(location: DevRuleLocation): string | null {
   if (location.page === 'online-advisor') return 'online-advisor'
   if (location.page === 'ai-hub-my-pallet') {
     return location.subTab ? MY_PALLET_TAB_RULE_PAGES[location.subTab] ?? null : null
+  }
+  if (location.page === 'ai-hub-warehouse') {
+    return location.subTab ? WAREHOUSE_TAB_RULE_PAGES[location.subTab] ?? null : null
   }
   if (location.page === 'system-admin') {
     return location.subTab ? SYSTEM_ADMIN_TAB_RULE_PAGES[location.subTab] ?? null : null

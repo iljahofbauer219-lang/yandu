@@ -1,0 +1,36 @@
+# 开发规则：货盘仓库 → 全部产品
+
+> pageKey：`warehouse-all`　对应文件：`docs/dev-rules/warehouse-all.md`
+> 本文件由主帐号在顶栏「开发规则」维护。AI 修改本页功能前必须先完整阅读本文件并逐条遵守；不得偏离本文件的流程、事实源与门禁。修改规则本身须先经用户确认。
+
+## 1. 页面定位与代码锚点
+
+- 页面定位：「货盘仓库」（`page='ai-hub-warehouse'`，`scope='warehouse'`）9 个 tab 中的第 2 个「全部产品」，展示总货盘已存放商品全集，并支持按「是否已加入我的货盘」筛选与加入/移出个人货盘。它是组件初始挂载时的默认 `hubTab`（`useState<HubTab>('全部产品')`），`subTab` 为 `'全部产品'`。
+- 代码锚点：`src/renderer/erp/PalletWarehousePage.tsx` 中 `isAllWarehouse = scope === 'warehouse' && hubTab === '全部产品'`；过滤逻辑在 `visible` 的 `scope === 'warehouse' && hubTab === '全部产品'` 分支；工具栏会员筛选按钮组在 `{isAllWarehouse && ... membership-status-filter}`；卡片共用 `renderStoredCard(item)` 非 `delisted` 分支。
+- 规则接线：`hubTab` 经 `onDevRuleTabChange(hubTab)` 上报 `App.tsx` 的 `warehouseRuleTab`（由 `ai-hub-warehouse` 实例的 `setWarehouseRuleTab` 写入），`WAREHOUSE_TAB_RULE_PAGES['全部产品'] = 'warehouse-all'`。注意与「我的货盘 → 全部产品」（`page='ai-hub-my-pallet'`、`myPalletRuleTab`、`my-pallet-all`）严格区分：两者虽同为 `subTab='全部产品'`，但 `page` 不同、规则 key 与业务动作完全不同。
+- 通用结构锚点：顶部 `.selection-module-nav.warehouse-flow-nav`（9 个 tab 按 `HUB_TABS` 顺序渲染，另有「栏目首页」按钮 `section-home-entry`），左侧产品目录库 `.catalog-panel`（可折叠，`usePanelCollapse('pallet-catalog')`），右侧 `.candidate-catalog-main` 工具栏、摘要、横幅区与 `.product-grid`。
+
+## 2. 流程框架与上下游衔接
+
+- 数据源与入选关系：总货盘商品来自 `reloadItems()` 的 `window.desktop.pallet.list()`（同时写入 `items` 与 `masterItems`）；个人货盘入选 ID 集 `myPalletIds` 来自 `window.desktop.myPallet.ids()`（挂载时拉取，加入/移出后由 `syncMyPallet` 用返回 list 的 `warehouseProductId` 重建 `Set`）。在 `warehouse` 作用域 `syncMyPallet` **不会**覆盖 `items`（总货盘全集不因加入个人货盘而减少）。
+- `visible` 过滤链（按序叠加）：`hubTab` 只认 `全部产品`/`新品速递`（本 tab 走 `items` 原序）→ 左侧目录树 `selected` 匹配 `item.category` / `item.subcategory` / `item.tertiaryCategory`（`selected !== 'ALL'` 时三者任一相等即保留）→ 搜索词 `query.trim().toLocaleLowerCase()` 匹配 `${item.title} ${item.itemCode}` → `membershipFilter`（`ADDED` 要求 `myPalletIds.has(warehouseProductId)`，`NOT_ADDED` 要求不在其中，`ALL` 不过滤）。
+- 会员筛选器交互：`membership-status-filter` 三项为 `ALL`「全部货源」、`ADDED`「已加入货盘」、`NOT_ADDED`「未加入货盘」（按钮带 `aria-pressed`）；点击时 `setMembershipFilter(filter.key)` 并清空 `checkedKeys`。切换其它 tab 再回来 `membershipFilter` 内存值保留（未随 tab 重置），但只对 `全部产品` 生效。搜索框 placeholder 为 `'搜索商品、ID'`，采用紧凑工具栏类 `pallet-toolbar inbound-toolbar-compact warehouse-toolbar-compact`，不渲染 `batchId`/`status` 下拉，也不渲染 `toolbarSummary`（`isAllWarehouse` 守卫排除）。
+- 卡片动作链（仓库非下架卡）：①「加入我的货盘」调 `addToMyPallet([warehouseProductId])` → `window.desktop.myPallet.add` → `syncMyPallet`；已加入时显示 `已加入`（类 `my-pallet-added`，title `点击移出我的货盘`），点击调 `removeFromMyPallet` 并弹成功横幅 `已打回货盘仓库待选：${warehouseProductIds.length} 个产品已移出我的货盘，可在货盘仓库·全部产品重新加入`（**只是移出个人我的货盘**，商品仍留在总货盘仓库，文案里的「打回」不等于从总货盘删除）。②`canEdit`（App 的 `erpCanEdit`）为真时额外显示「退回入库处理」→ `returnPalletItem` → App `onReturn`（`window.desktop.inbound.return(sharedOrgId, item.warehouseProductId, token)`）→ `reloadItems()`，**无 confirm 弹窗**，且只刷新存放 `items` 不立即重拉 `inboundItems`（下次进入入库处理同步后可见）。
+- 图文档案、下载页与核心词补跑：`warehouses.downloads()` 与核心词补跑 effect 生效的 tab 列表均含 `'全部产品'`。只有 `status === 'DOWNLOADED'` 的档案才生成 `downloadId` 让主图和「查看页面」可点（`window.desktop.warehouses.openDownload`），否则主图按钮 `onClick` 为 `undefined`。核心词补跑对缺 `coreTermZh` 且缺 `coreTermEn` 的 `warehouseProductId` 每次最多补 10 个（`coreTermsAttempted` ref 去重防死循环），调 `window.desktop.pallet.coreTerms` 回填并合并进各列表。
+
+## 3. 硬门禁与禁止事项
+
+- 作用域与 state 隔离门禁：仓库实例绝不能误传 `scope='mine'` 的动作（如「送eBay」「移除」或 `sentFilter` 抄送筛选），仓库卡片保持「加入我的货盘/已加入」+「退回入库处理」（仅 `canEdit`）；`App.tsx` 中仓库与我的货盘两个 `PalletWarehousePage` 实例的 `onDevRuleTabChange` 必须分别接 `setWarehouseRuleTab` 与 `setMyPalletRuleTab`，严禁合并共用同一个 state 导致切页规则串台。
+- 切 tab 与栏目首页重置契约：点击 9 个 tab 按钮或「栏目首页」按钮时，统一执行 `setBatchMode(false)`、`setCheckedKeys(new Set())`、`setActiveInboundId('')`、`setManualPick(null)`；「栏目首页」在 warehouse 作用域取 `hubTabsForScope('warehouse')[0]` 即 **`'入库处理'`**（不是初始的 `'全部产品'`），改动此跳转目标属于交互变更须先确认。
+- 批量操作语义与参数类型（易错）：批量条仓库分支有「加入我的货盘」（`addToMyPallet(checkedWarehouseIds())`，内部把 `item.id` 映射成 `warehouseProductId`）与 `canEdit` 才显示的 danger「删除已选」（`removeItems([...checkedKeys])`，传的是卡片 `item.id` 集给 `window.desktop.pallet.remove(ids, token)`）。两者均 `disabled={!checkedKeys.size}`，且当前 `removeItems` 与 `returnPalletItem` **无 window.confirm**。不得把 `checkedWarehouseIds()`（warehouseProductId 集）误传给 `pallet.remove`，也不得混淆两套 ID；若要加确认弹窗或改批量语义须先经用户确认并同步规则。
+- 个人入选与总货盘写权限区分：`加入我的货盘` / 点 `已加入` 移出个人货盘只改个人入选关系（`window.desktop.myPallet.*`），**不要求** `canEdit`，因此按钮不加 `disabled={!canEdit}`；而 `退回入库处理`、`删除已选`（移出总货盘）属于总货盘变更，必须继续受 `canEdit`（及主进程侧权限）约束。
+- 左侧目录树计数与数据一致性：`catalogTree = buildCatalogTree(masterItems)`，`countCategory`/`countSubcategory` 按 `items` 过滤计数；`removeItems` 目前只 `setItems(list)` 和清空勾选、未同步 `setMasterItems(list)`（`masterItems` 在下次 `reloadItems` 时刷新）——修改删除/退回逻辑时若要优化应同步两处列表，避免目录树节点还在但卡片已消失的半截状态。
+- 目录树点击行为：非手动分类态下点一级类目切换 `selected` 并展开/收起，点二级设 `selected` 与 `selectedSubcategory`（可能弹出三级浮层 `tertiaryOptions`），点三级设 `selected` 并收起浮层；「全部产品」按钮（`catalog-all`）重置 `selected='ALL'` 与 `selectedSubcategory=''`。手动分类 `manualPick` 期间树点击只写草稿不得改筛选。
+
+## 4. 错误文案与持久化边界
+
+- 错误文案与重试链路：加载失败 `reloadItems().catch(reason => failNotice(reason, '货盘仓库加载', retryLoad))`，下架无关但核心词失败另设 `notice`。`failNotice(reason, context, retry?)` 统一用 `describeDesktopError` 生成中文全文写入 `notice` 并清空 `inboundOk`；带 `retry`（如 `retryLoad`）时错误横幅右侧渲染「重试」按钮，点击执行 `noticeRetry()`（重拉 `pallet.list` 与 `myPallet.ids()`）。`removeItems`/`addToMyPallet`/`returnPalletItem` 失败分别以 `'删除'`、`'加入我的货盘'`、`'退回入库处理'` 为 context 调 `failNotice`（无重试按钮时 `noticeRetry` 为 null）。
+- 空态文案（仓库口径）：`visible.length === 0` 时显示 `<h2>暂无货盘商品</h2>` 与 `<p>当前栏目或筛选条件下没有商品。产品经“入库处理”审核确认后转入这里。</p>`，**严禁**错用 mine 作用域的 `暂无我的货盘产品` / 「到「货盘仓库」在产品卡点击「加入我的货盘」…」说明（本页本身就是货盘仓库）。
+- 成功与状态文案：移出个人货盘成功 `okNotice` 为 ``已打回货盘仓库待选：${n} 个产品已移出我的货盘，可在货盘仓库·全部产品重新加入``，并同时 `setNotice(''); setNoticeRetry(null)`；`加入我的货盘` 当前**没有**成功横幅（只更新 `myPalletIds` 使按钮变成 `已加入`），不要谎报不存在的成功 toast。评分徽标按 `gigaIndex ?? score` 四舍五入显示 `${Math.round(scoreValue)}分 · ${grade}级`（≥80 `A`、≥65 `B`、其余 `C`），无分显示 `'待评分'`；价格空显示 `'价格待核验'`，库存/物流/预估总额缺值显示 `'待补采'`，中文/英文产品缺值显示 `'—'`。
+- 持久化真值源：总货盘存放数据持久化于货盘总表（`pallet.list` / `pallet.remove` / `inbound.return`），个人入选关系持久化于 `myPallet` 存储（`myPallet.add`/`remove`/`ids`），核心商品词经 `pallet.coreTerms` 由主进程落库。渲染层 `items`、`myPalletIds`、`membershipFilter`、`query`、`checkedKeys` 均为内存态，刷新/重启后以重新拉取结果为准，禁止用 `localStorage` 伪造已加入或已删除状态。
+- 页面停留刷新边界：`App.tsx` 在 `page` 为 `'ai-hub-warehouse'` 或 `'ai-hub-my-pallet'` 时另有 30 秒定时器刷新 `ebaySentPalletIds`（送 eBay 标记），但那只用于 mine 卡片的 `已送eBay` 展示，仓库卡不读它；总货盘 `items` 只在挂载（`scope` 变化）、确认入库、退回、重试时重新拉取，不要误以为有定时全量刷新。

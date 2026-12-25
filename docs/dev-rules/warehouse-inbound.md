@@ -1,0 +1,36 @@
+# 开发规则：货盘仓库 → 入库处理
+
+> pageKey：`warehouse-inbound`　对应文件：`docs/dev-rules/warehouse-inbound.md`
+> 本文件由主帐号在顶栏「开发规则」维护。AI 修改本页功能前必须先完整阅读本文件并逐条遵守；不得偏离本文件的流程、事实源与门禁。修改规则本身须先经用户确认。
+
+## 1. 页面定位与代码锚点
+
+- 页面定位：「货盘仓库」（`page='ai-hub-warehouse'`，组件 `scope='warehouse'` 默认值）顶部 9 个 tab 中的第 1 个「入库处理」，是正式货盘存放前的待确认队列（本地 `inbound_processing_items`），承接选品审批通过与服务器采集池 `COLLECTED` 双 intake，确认入库后双写正式入库与货盘存放。组件内 `hubTab = '入库处理'`，规则 `subTab` 同为 `'入库处理'`。
+- 代码锚点：`src/renderer/erp/PalletWarehousePage.tsx` 中 `HUB_TABS[0]`（`'入库处理'`）与 `DATA_READY_TABS` 成员；渲染主体在 `hubTab === '入库处理'` 分支（含状态切换 `INBOUND_FILTERS`、权限空态与 `inboundVisible` 卡片流），数据逻辑在同文件 `reloadInbound`、采集池同步 `useEffect`、`confirmInbound`、`rejectInbound`、`saveInboundEdit`、`patchSnapshot`、`assignCatalog`、`runAutoClassify` 及手动分类 `manualPick` 系列函数。
+- 权限与双 gate 锚点：外层菜单权限由 `App.tsx` 的 `pageAllowed('ai-hub-warehouse')` 控制（`menu.warehouse.hub`，兼容 `menu.warehouse`）；内部编辑能力看 `fetchErpCapabilities()` 返回的 `caps.canEdit`（对应 `erp.warehouse.edit`），而卡片上的「退回入库处理」等存放卡按钮另看 props `canEdit`（来自 App 的 `erpCanEdit`），两者来源不同不可混为一谈。
+- 规则接线：组件 `useEffect(() => { onDevRuleTabChange(hubTab) }, [hubTab, onDevRuleTabChange])`（prop 默认 `= () => undefined`）上报到 `App.tsx` 独立的 `warehouseRuleTab` state（`setWarehouseRuleTab` 只传给 `ai-hub-warehouse` 实例，与 `myPalletRuleTab` 分离），`resolveDevRuleKey` 经 `WAREHOUSE_TAB_RULE_PAGES['入库处理']` 解析为 `warehouse-inbound`。
+
+## 2. 流程框架与上下游衔接
+
+- 能力加载与采集池同步：进入 `入库处理` 且 `!capsLoaded` 时调 `fetchErpCapabilities()`（`finally` 置 `capsLoaded=true`）。仅当 `caps?.canEdit` 为真才执行 ERP intake effect：`fetchErpProducts({ status: 'COLLECTED', pageSize: 100 })` → 映射为快照（`platformCode: product.supplier?.code ?? '1688'`，`warehouseCode` 非 GIGACLOUD 归 `'1688'`、`itemCode: sourceProductId`、`title: titleOriginal || '（无标题）'` 等）→ `window.desktop.inbound.erpIntake(orgId, items, token)` → `setInboundItems(list)`。
+- 队列加载真实现状：`reloadInbound`（调 `window.desktop.inbound.list`）当前**只在 `erpIntake` 失败兜底**时被调用；`caps.canEdit` 为假时直接渲染无权限空态、不发队列请求；`inboundFilter`（`PENDING` 待确认 / `CONFIRMED` 已确认 / `REJECTED` 已驳回，初值 `PENDING`）切换只是在内存 `inboundItems` 上按 `item.status` 过滤并叠加 `query`（匹配 `snapshot.title` 与 `snapshot.itemCode`），不触发重新请求。
+- 确认入库链路：`confirmInbound(id)` 调 `window.desktop.inbound.confirm(orgId, id, token)`（服务端/队列先写）成功后 `reloadItems()`（重拉 `pallet.list` 刷新存放商品 `items` 与 `masterItems`）→ 清空 `inboundNotice` 并设 `inboundOk = '已确认转入正式入库与货盘仓库'`；**当前无 window.confirm 弹窗**。确认后商品进入货盘总表，供「全部产品/新品速递」展示。
+- 驳回链路：`rejectInbound(id)` 先 `window.confirm('确认驳回该产品？驳回后不写入正式入库与货盘仓库。')`（取消即返回）→ `window.desktop.inbound.reject(orgId, id, token)` → 更新队列并提示 `'已驳回'`；被驳回行状态 `REJECTED` 记录 `updatedAt` 作为「驳回时间」展示，且不再显示「确认入库」按钮（仅保留「重新编辑」、查看页面、自动分类、手动分类）。
+- 类目归位三条支路：①库外类目（不在 `MOCK_CATEGORIES`）按 `recommendCatalogPath` 显示「推荐：…」与「采纳推荐」；②「自动分类」调 `window.desktop.pallet.autoClassify`（需 `warehouseProductId`，缺编号时报 `'该入库商品缺少货盘编号，无法自动分类'`），建议只存内存 `autoSuggestions[item.id]`，**不自动写库**，用户点「采纳建议」才走 `assignCatalog` → `inbound.reedit`（采纳后按 `isSuggestionAdopted` 判断显示 `已采纳` 禁用态）；③「手动分类」（或点卡片非按钮空白区）进入 `manualPick` 草稿态，左侧目录树点击改写草稿而非筛选列表，`manualReady` 要求一/二级必填且存在三级类目时必须选三级，`确定` 按钮 `disabled={!manualReady}`。
+
+## 3. 硬门禁与禁止事项
+
+- 权限硬门禁不可放宽：`caps !== null && !caps.canEdit` 时必须渲染「无入库处理权限」空态并阻断卡片与同步操作，禁止为了「让成员也能看到」绕过 `caps.canEdit`；写接口（`inbound.confirm`/`reject`/`reedit`/`erpIntake`/`pallet.saveCoreTerms`）本身的会话与权限校验（`runWithSessionRetry` 包裹）不得删除或改成裸 `fetch`。
+- 确认与驳回边界：`rejectInbound` 的 confirm 文案与确认分支必须保留；`confirmInbound` 成功后必须同时刷新队列（接口返回 list）与货盘存放列表（`reloadItems`），禁止只改本地某行 status 冒充入库完成。
+- 编辑保存防覆盖铁律：`saveInboundEdit` 写回快照时只能传 `{ ...item.snapshot, title: draft.title }`（以**当前最新** `item.snapshot` 为底，仅覆盖编辑框里的标题），绝不能把打开编辑框时缓存的旧 `inboundEdit.draft` 整体传给 `inbound.reedit`（会把编辑期间手动/自动分类改过的类目冲掉）。
+- 核心商品词保存顺序与双写完整：`saveInboundEdit` 先执行 `saveTerms()`（仅当存在 `warehouseProductId` 且中/英文核心词有变化时调 `window.desktop.pallet.saveCoreTerms`）成功后再 `patchSnapshot` 保存标题；两步都成功才提示 `'已保存编辑：标题与中文产品'`。英文输入框必须保持 `readOnly`（由中文自动翻译），中文清空时英文一并清空，翻译失败保留上一版英文并展示 `reason` 或 `'英文翻译未完成'`，500ms 防抖与 `enFrom === zh` 短路判断不得删掉（防循环翻译与重复请求）。
+- 手动分类与自动建议状态隔离：`manualPick` 未点「确定」前不得写库或改动左侧目录的筛选 `selected` 语义（手动态高亮走 `treeActiveClass` 读 `manualPick.path`）；`manualNeedsTertiary` 为真时未选三级禁止启用「确定」。切换 tab 或点「栏目首页」时必须清空 `activeInboundId` 与 `manualPick`（现有重置逻辑不可删），`autoClassifyBusy` 在成功/失败回调中都必须复位为空串。
+- 批量栏与入库卡互不替代：`batchMode` 开启时通用批量条用的是存放列表 `visible`（本 tab 下为 `[]`）与 `checkedKeys`，而入库卡自身不读 `checkedKeys`、只按 `item.status === 'PENDING'` 提供单卡确认/驳回；不得把通用批量「删除已选」（调 `pallet.remove`）当成批量确认入库或批量驳回来用。
+
+## 4. 错误文案与持久化边界
+
+- 统一错误格式化：所有本 tab 异步失败经 `describeDesktopError(reason, context)` 生成中文文案（格式 `${context}失败：…` 并附重试/重启建议，自动剥离 IPC 包装前缀、区分通道未注册/会话过期/超时/网络异常/数据库约束），入库流程写入 `inboundNotice`（`failInbound`）并清空 `inboundOk`；禁止直接 `String(err)` 裸露英文堆栈或把失败写成成功横幅。
+- 既有上下文与成功文案（改动需同步守卫）：上下文前缀 `'ERP 能力摘要获取'`、`'入库处理同步'`、`'入库队列加载'`、`'确认入库'`、`'驳回'`、`'保存'`、`'保存编辑'`、`'自动分类'`、`'打开下载图文页'`；成功/建议文案 `'已确认转入正式入库与货盘仓库'`、`'已驳回'`、`'已保存编辑：标题与中文产品'`、``已按手动选择归位类目：${catalogPathText(path)}``、``已采纳自动分类建议：${catalogPathText(suggestion)}``、``已采纳推荐类目：${catalogPathText(rec)}``、`自动分类建议：...，点「采纳建议」归位`，无建议时回落 `result.reason || '千问未匹配到目录库类目，请手动选择'`。
+- 空态与按钮文案：无权限标题 `'无入库处理权限'`、说明含 `erp.warehouse.edit`；空列表标题 ``暂无${INBOUND_FILTERS...label}产品``（即暂无待确认产品/暂无已确认产品/暂无已驳回产品），说明 `'各货盘（1688、大健云仓等）选品审批通过或服务器采集池 COLLECTED 的原始产品会集中在这里待确认。'`；`自动分类` busy 时显示 `'类目检索中…'` 并禁用该卡按钮，手动分类提示 `manualHint` 四段文案按选择进度切换。
+- 持久化真值源：`inbound_processing_items` 快照、状态、确认/驳回时间、核心商品词与类目均持久化在入库存储（主进程/服务端，经 `window.desktop.inbound.*` 与 `pallet.saveCoreTerms` 写入）；`autoSuggestions`、`inboundEdit` 草稿、`manualPick` 路径只是内存草稿，刷新/重启后丢弃。已采纳判断 `isSuggestionAdopted` 按快照一/二/三级比对，因此重启后不会重复显示未采纳。
+- 卡片展示事实口径：「查看页面」与主图点击仅在 `warehouseDownloads[wp]?.status === 'DOWNLOADED'` 时可点（`openDownload`），预估总额在 `downloadId` 存在时才取 `warehouseDownloads[downloadId]?.estimatedTotal` 并附 `(含物流费)`，否则 `'待补采'`；`inbound` 行本身不存核心商品词，卡片中/英文产品只认 `coreTermsByWp[item.warehouseProductId]`（由补跑 effect 填充），不要把 `inbound` 行字段臆造出 `coreTermZh` 直接读取。

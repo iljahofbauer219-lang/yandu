@@ -33,7 +33,7 @@ describe('devRules 页面映射与文件名白名单', () => {
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["collect-candidates","collect-comparison","collect-home","collect-review","collect-selection","collect-tasks","ebay-browser","ebay-content","ebay-image","ebay-library","ebay-local","ebay-premium","ebay-pricing","ebay-publish","ebay-title","ebay-video","my-pallet-all","my-pallet-arriving","my-pallet-delisted","my-pallet-region","online-advisor","system-admin-crawler","system-admin-members","system-admin-org","system-admin-review"])
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["collect-candidates","collect-comparison","collect-eliminated","collect-home","collect-review","collect-selection","collect-tasks","ebay-browser","ebay-content","ebay-image","ebay-library","ebay-local","ebay-premium","ebay-pricing","ebay-publish","ebay-title","ebay-video","my-pallet-all","my-pallet-arriving","my-pallet-delisted","my-pallet-region","online-advisor","system-admin-crawler","system-admin-members","system-admin-org","system-admin-review","warehouse-all","warehouse-arriving","warehouse-delisted","warehouse-hot","warehouse-inbound","warehouse-new","warehouse-promo","warehouse-region","warehouse-seasonal"])
     for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
@@ -45,22 +45,46 @@ describe('devRules 页面映射与文件名白名单', () => {
     expect(() => devRuleFileName(123)).toThrow()
   })
 
-  it('货盘采集 6 个流程页（顶层 page）各自映射到对应规则，未配置的关联页返回 null', () => {
+  it('货盘采集 7 个流程页（含淘汰产品顶层 page）各自映射到对应规则，未配置的关联页返回 null', () => {
     const cases: Array<[string, string]> = [
       ['ai-collect', 'collect-home'],
       ['tasks', 'collect-tasks'],
       ['ozon', 'collect-candidates'],
       ['comparison', 'collect-selection'],
       ['sourcing', 'collect-comparison'],
-      ['review', 'collect-review']
+      ['review', 'collect-review'],
+      ['eliminated', 'collect-eliminated']
     ]
     for (const [page, key] of cases) {
       expect(resolveDevRuleKey({ page })).toBe(key)
       expect(resolveDevRuleKey({ page, subTab: 'all' })).toBe(key)
     }
-    for (const page of ['eliminated', 'catalog', 'warehouse-dashboard', 'erp-collect', 'ozon-search', 'supply-search']) {
+    for (const page of ['catalog', 'warehouse-dashboard', 'erp-collect', 'ozon-search', 'supply-search']) {
       expect(resolveDevRuleKey({ page })).toBeNull()
     }
+  })
+
+  it('货盘仓库（ai-hub-warehouse）按 hubTab（subTab）映射 9 篇规则，空值/未知 tab 返回 null 且与我的货盘隔离', () => {
+    const cases: Array<[string, string]> = [
+      ['入库处理', 'warehouse-inbound'],
+      ['全部产品', 'warehouse-all'],
+      ['地区货盘', 'warehouse-region'],
+      ['新品速递', 'warehouse-new'],
+      ['热销产品', 'warehouse-hot'],
+      ['时节热品', 'warehouse-seasonal'],
+      ['限时促销', 'warehouse-promo'],
+      ['即将到货', 'warehouse-arriving'],
+      ['下架产品', 'warehouse-delisted']
+    ]
+    for (const [subTab, key] of cases) {
+      expect(resolveDevRuleKey({ page: 'ai-hub-warehouse', subTab })).toBe(key)
+      expect(resolveDevRuleKey({ page: 'ai-hub-warehouse', subTab, ebayTab: 'local', optimizeMode: 'title' })).toBe(key)
+    }
+    for (const subTab of [undefined, null, '', '未知栏目', 'all']) {
+      expect(resolveDevRuleKey({ page: 'ai-hub-warehouse', subTab })).toBeNull()
+    }
+    expect(resolveDevRuleKey({ page: 'ai-hub-warehouse' })).toBeNull()
+    expect(resolveDevRuleKey({ page: 'eliminated', ebayTab: 'optimize', optimizeMode: 'title' })).toBe('collect-eliminated')
   })
 
   it('我的货盘按 hubTab（subTab）映射 4 篇规则，空值/未知 tab 返回 null', () => {
