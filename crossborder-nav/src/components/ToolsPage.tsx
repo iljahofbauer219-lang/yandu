@@ -80,18 +80,20 @@ export function ToolsPage({ base, onBack, onOpenTools }: Props) {
             <li key={t.id}>
               <a className="yd-card" href={t.url} target="_blank" rel="noopener noreferrer" title={t.desc}>
                 <span className="yd-logo">
-                  <img
-                    src={asset(t.logo, base)}
-                    alt={t.name}
-                    loading="lazy"
-                    onError={(e) => {
-                      const el = e.currentTarget
-                      el.style.display = 'none'
-                      const fb = el.parentElement?.querySelector('.yd-logo-fallback')
-                      if (fb) (fb as HTMLElement).style.display = 'flex'
-                    }}
-                  />
-                  <span className="yd-logo-fallback" style={{ display: 'none' }}>
+                  {t.logo ? (
+                    <img
+                      src={asset(t.logo, base)}
+                      alt={t.name}
+                      loading="lazy"
+                      onError={(e) => {
+                        const el = e.currentTarget
+                        el.style.display = 'none'
+                        const fb = el.parentElement?.querySelector('.yd-logo-fallback')
+                        if (fb) (fb as HTMLElement).style.display = 'flex'
+                      }}
+                    />
+                  ) : null}
+                  <span className="yd-logo-fallback" style={{ display: t.logo ? 'none' : 'flex' }}>
                     {t.name.slice(0, 2)}
                   </span>
                 </span>
