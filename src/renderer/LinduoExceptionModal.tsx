@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ApiError,
   fetchAllLinduoChatModels,
   revokeLinduoException,
   setLinduoException
 } from './serverApi'
 import type { LinduoChatModelView, LinduoMemberTierView } from '../shared/contracts'
 import './linduoModelPickerModal.css'
+
+function errorText(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return err.message
+  if (err instanceof TypeError) return '无法连接服务器'
+  return fallback
+}
 
 interface Props {
   onClose: () => void
@@ -47,6 +54,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
     [member]
   )
   const [exceptions, setExceptions] = useState<ExceptionEdit[]>(initial)
+  const [baseline, setBaseline] = useState<ExceptionEdit[]>(initial)
 
   const [pickedLeft, setPickedLeft] = useState<Set<string>>(new Set())
   const [pickedRight, setPickedRight] = useState<Set<string>>(new Set())
@@ -69,6 +77,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
   )
 
   function togglePicked(side: 'left' | 'right', id: string) {
+    if (saving) return
     const setter = side === 'left' ? setPickedLeft : setPickedRight
     setter(prev => {
       const next = new Set(prev)
@@ -79,7 +88,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
   }
 
   function moveRight() {
-    if (pickedLeft.size === 0) return
+    if (saving || pickedLeft.size === 0) return
     setExceptions(prev => [
       ...prev,
       ...[...pickedLeft].map(modelId => ({ modelId, kind: 'GRANT' as const }))
@@ -87,12 +96,13 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
     setPickedLeft(new Set())
   }
   function moveLeft() {
-    if (pickedRight.size === 0) return
+    if (saving || pickedRight.size === 0) return
     const ids = pickedRight
     setExceptions(prev => prev.filter(e => !ids.has(e.modelId)))
     setPickedRight(new Set())
   }
   function moveAll(direction: 'right' | 'left') {
+    if (saving) return
     if (direction === 'right') {
       const newOnes = leftModels.map(m => ({ modelId: m.id, kind: 'GRANT' as const }))
       setExceptions(prev => [...prev, ...newOnes])
@@ -105,52 +115,68 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
   }
 
   function toggleKind(modelId: string) {
+    if (saving) return
     setExceptions(prev => prev.map(e => e.modelId === modelId
       ? { ...e, kind: e.kind === 'GRANT' ? 'REVOKE' : 'GRANT' }
       : e))
   }
 
   async function save() {
+    if (saving || !dirty) return
+    const targetList = exceptions.map(e => ({ ...e }))
+    const targetIds = new Set(targetList.map(e => e.modelId))
+    const toAdd: ExceptionEdit[] = []
+    const toUpdate: ExceptionEdit[] = []
+    for (const cur of targetList) {
+      const orig = baseline.find(e => e.modelId === cur.modelId)
+      if (!orig) toAdd.push(cur)
+      else if (orig.kind !== cur.kind) toUpdate.push(cur)
+    }
+    const toDelete: string[] = []
+    for (const orig of baseline) {
+      if (!targetIds.has(orig.modelId)) toDelete.push(orig.modelId)
+    }
+    let committed = baseline.map(e => ({ ...e }))
+    let appliedCount = 0
     setSaving(true)
     setError(null)
     setInfo(null)
     try {
-      // diff:新增的 + 改 kind 的 + 删除的
-      const toAdd: ExceptionEdit[] = []
-      const toUpdate: ExceptionEdit[] = []
-      for (const cur of exceptions) {
-        const orig = initial.find(e => e.modelId === cur.modelId)
-        if (!orig) toAdd.push(cur)
-        else if (orig.kind !== cur.kind) toUpdate.push(cur)
-      }
-      const toDelete: string[] = []
-      for (const orig of initial) {
-        if (!currentIds.has(orig.modelId)) toDelete.push(orig.modelId)
-      }
       for (const e of [...toAdd, ...toUpdate]) {
         await setLinduoException(targetUserId, e.modelId, e.kind)
+        committed = [...committed.filter(item => item.modelId !== e.modelId), { ...e }]
+        appliedCount += 1
       }
       for (const modelId of toDelete) {
         await revokeLinduoException(targetUserId, modelId)
+        committed = committed.filter(item => item.modelId !== modelId)
+        appliedCount += 1
       }
-      setInfo(`已保存 ${exceptions.length} 个例外`)
+      setBaseline(committed)
+      setInfo(`已保存 ${targetList.length} 个例外`)
       onSaved?.()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败')
+      setBaseline(committed)
+      if (appliedCount > 0) {
+        setError(`${errorText(err, '保存失败')}（已部分写入 ${appliedCount} 项，其余未保存项保留在草稿中，可直接重试）`)
+        onSaved?.()
+      } else {
+        setError(errorText(err, '保存失败'))
+      }
     } finally {
       setSaving(false)
     }
   }
 
-  // 是否有未保存的变更
+  // 是否有未保存的变更（对比最近一次服务端已确认基线）
   const dirty = useMemo(() => {
-    if (exceptions.length !== initial.length) return true
+    if (exceptions.length !== baseline.length) return true
     for (const cur of exceptions) {
-      const orig = initial.find(e => e.modelId === cur.modelId)
+      const orig = baseline.find(e => e.modelId === cur.modelId)
       if (!orig || orig.kind !== cur.kind) return true
     }
     return false
-  }, [exceptions, initial])
+  }, [exceptions, baseline])
 
   return <div className="settings-backdrop linduo-picker-backdrop" role="dialog" aria-modal="true">
     <div className="linduo-picker-card linduo-assignment-card">
@@ -163,7 +189,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
             {' '}· 这里可以额外开/关模型(优先级高于等级)
           </small>
         </div>
-        <button type="button" className="linduo-picker-close" onClick={onClose} aria-label="关闭">✕</button>
+        <button type="button" className="linduo-picker-close" onClick={onClose} disabled={saving} aria-label="关闭">✕</button>
       </header>
       <div className="linduo-picker-body linduo-assignment-body">
         {error && <div className="linduo-picker-error" role="status">{error}</div>}
@@ -177,7 +203,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
                 type="button"
                 className="linduo-assignment-move-all"
                 onClick={() => moveAll('right')}
-                disabled={leftModels.length === 0}
+                disabled={saving || leftModels.length === 0}
               >
                 全部 &raquo;
               </button>
@@ -196,6 +222,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
                     <input
                       type="checkbox"
                       checked={picked}
+                      disabled={saving}
                       onChange={() => togglePicked('left', m.id)}
                       onClick={event => event.stopPropagation()}
                       aria-label={`选择 ${m.displayName}`}
@@ -216,7 +243,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
             <button
               type="button"
               onClick={moveRight}
-              disabled={pickedLeft.size === 0}
+              disabled={saving || pickedLeft.size === 0}
               aria-label="添加为例外(GRANT)"
               title="添加为例外(GRANT)"
             >
@@ -225,7 +252,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
             <button
               type="button"
               onClick={moveLeft}
-              disabled={pickedRight.size === 0}
+              disabled={saving || pickedRight.size === 0}
               aria-label="删除例外"
               title="删除例外"
             >
@@ -240,7 +267,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
                 type="button"
                 className="linduo-assignment-move-all"
                 onClick={() => moveAll('left')}
-                disabled={rightModels.length === 0}
+                disabled={saving || rightModels.length === 0}
               >
                 &laquo; 全部
               </button>
@@ -261,6 +288,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
                     <input
                       type="checkbox"
                       checked={picked}
+                      disabled={saving}
                       onChange={() => togglePicked('right', m.id)}
                       onClick={event => event.stopPropagation()}
                       aria-label={`选择 ${m.displayName}`}
@@ -271,6 +299,7 @@ export function LinduoExceptionModal({ onClose, onSaved, member, allModels, targ
                     <button
                       type="button"
                       className={`linduo-exception-kind kind-${kind.toLowerCase()}`}
+                      disabled={saving}
                       onClick={event => { event.stopPropagation(); toggleKind(m.id) }}
                       title={kind === 'GRANT' ? 'GRANT(额外开) — 点击切换为 REVOKE' : 'REVOKE(额外关) — 点击切换为 GRANT'}
                     >
