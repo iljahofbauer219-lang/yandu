@@ -132,7 +132,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     }
   })
 
-  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 66 行', () => {
+  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 67 行', () => {
     const keys = [
       'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
@@ -145,7 +145,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     ]
     const agents = readFileSync(agentsPath, 'utf8')
     const mappingRows = agents.split('\n').filter(line => /^\| `[a-z0-9-]+` \| .+ \| `docs\/dev-rules\/[a-z0-9-]+\.md` \|$/.test(line))
-    expect(mappingRows).toHaveLength(66)
+    expect(mappingRows).toHaveLength(67)
     for (const key of keys) {
       const entry = DEV_RULE_REGISTRY[key]
       expect(entry).toBeDefined()
@@ -305,5 +305,60 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(appSource).toContain('subTab:')
     const sharedSource = read('../../shared/devRules.ts')
     expect(sharedSource).toContain('subTab?: string | null')
+  })
+
+  it('跨境导航站独立门户规则 crossborder-nav-portal 已落盘、注册映射并经 IE浏览活动网址真实可达', () => {
+    const key = 'crossborder-nav-portal'
+    const entry = DEV_RULE_REGISTRY[key]
+    expect(entry).toBeDefined()
+    expect(entry.label).toBe('跨境导航站（独立门户）')
+    expect(entry.fileName).toBe(`${key}.md`)
+    expect(entry.relativePath).toBe(`docs/dev-rules/${key}.md`)
+    expect(resolveDevRuleKey({ page: 'ie-browser', subTab: 'nav-portal' })).toBe(key)
+    expect(resolveDevRuleKey({ page: 'ie-browser' })).toBe('ie-browser')
+    expect(resolveDevRuleKey({ page: 'ai-hq' })).toBe('ai-hq-home')
+
+    const agents = readFileSync(agentsPath, 'utf8')
+    const row = agents.split('\n').find(line => line.startsWith(`| \`${key}\` |`))
+    expect(row).toBeDefined()
+    expect(row).toMatch(/^\| `[a-z0-9-]+` \| .+ \| `docs\/dev-rules\/[a-z0-9-]+\.md` \|$/)
+    expect(row).toContain("page='ie-browser'")
+    expect(row).toContain("subTab='nav-portal'")
+    expect(row).toContain('crossborder-nav/RULES.md')
+
+    const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
+    expect(doc.startsWith(`# 开发规则：跨境导航站（独立门户）\n`)).toBe(true)
+    expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
+    expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
+    expect(doc.match(/^## .*$/gm)).toEqual([
+      '## 1. 页面定位与代码锚点',
+      '## 2. 流程框架与上下游衔接',
+      '## 3. 硬门禁与禁止事项',
+      '## 4. 错误文案与持久化边界'
+    ])
+    expect(doc).not.toContain('功能建设中')
+    expect(doc).not.toContain('eyJhbGciOi')
+    expect(doc.length).toBeGreaterThan(1200)
+    for (const needle of [
+      'crossborder-nav/RULES.md',
+      'tokenVersion',
+      'pg_advisory_xact_lock',
+      'ACTIVE',
+      'P2025',
+      'try/catch',
+      'attempts',
+      'origin',
+      'ADMIN',
+      'token'
+    ]) {
+      expect(doc, `${key} 缺少核心条款锚点 ${needle}`).toContain(needle)
+    }
+
+    expect(appSource).toContain('onDevRuleTabChange={setIeBrowserNavRuleTab}')
+    expect(appSource).toContain("page==='ie-browser'?ieBrowserNavRuleTab")
+    expect(appSource).not.toContain('setIeBrowserRuleTab')
+    const ieSource = readFileSync(path.resolve(__dirname, '../IEBrowserPanel.tsx'), 'utf8')
+    expect(ieSource).toContain('onDevRuleTabChange')
+    expect(ieSource).toContain("'nav-portal'")
   })
 })

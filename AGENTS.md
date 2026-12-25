@@ -59,6 +59,7 @@
 | `video-watch-skill` | AI视频 → Watch Skill 视频解析（`page='ai-video-watch'`，内联组件 `WatchSkillPage`，权限 `menu.video`） | `docs/dev-rules/video-watch-skill.md` |
 | `video-resource2skill` | AI视频 → Resource2Skill Skill蒸馏（`page='ai-video-resource'`，内联组件 `Resource2SkillPage`，权限 `menu.video`） | `docs/dev-rules/video-resource2skill.md` |
 | `ie-browser` | IE浏览 → 内嵌浏览器（`page='ie-browser'`，组件 `IEBrowserPanel`，侧栏权限 `menu.ie-browser`） | `docs/dev-rules/ie-browser.md` |
+| `crossborder-nav-portal` | IE浏览（`page='ie-browser'`）→ 活动页签为砚都跨境导航站（活动网址位于 `http://114.55.149.192/nav` 下时 `IEBrowserPanel` 经 `onDevRuleTabChange` 上报 `subTab='nav-portal'`；独立门户 `crossborder-nav` / `crossborder-nav-server`，完整规则真值源 `crossborder-nav/RULES.md`） | `docs/dev-rules/crossborder-nav-portal.md` |
 | `crossborder-home` | AI跨境 → 栏目首页（`page='ai-crossborder'`，7 平台入口卡片，侧栏权限 `menu.crossborder`，不按卡片拆规则） | `docs/dev-rules/crossborder-home.md` |
 | `employee-hub` | AI员工 → 员工大全（`page='ai-employee'`，组件 `AIEmployeeHub`，侧栏权限 `menu.employee`，不按部门/内部 tab 拆规则） | `docs/dev-rules/employee-hub.md` |
 | `search-collect-home` | 搜索采集 → 栏目首页（`page='ai-search-collect'`，ebay搜索入口卡片，侧栏权限 `menu.search-collect`） | `docs/dev-rules/search-collect-home.md` |

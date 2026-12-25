@@ -272,6 +272,12 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     relativePath: 'docs/dev-rules/crossborder-home.md',
     label: 'AI跨境 → 栏目首页'
   },
+  'crossborder-nav-portal': {
+    pageKey: 'crossborder-nav-portal',
+    fileName: 'crossborder-nav-portal.md',
+    relativePath: 'docs/dev-rules/crossborder-nav-portal.md',
+    label: '跨境导航站（独立门户）'
+  },
   'employee-hub': {
     pageKey: 'employee-hub',
     fileName: 'employee-hub.md',
@@ -508,6 +514,7 @@ export function resolveDevRuleKey(location: DevRuleLocation): string | null {
     return EBAY_TAB_RULE_PAGES[location.ebayTab] ?? null
   }
   if (COLLECT_PAGE_RULE_PAGES[location.page]) return COLLECT_PAGE_RULE_PAGES[location.page]
+  if (location.page === 'ie-browser' && location.subTab === 'nav-portal') return 'crossborder-nav-portal'
   if (DIRECT_PAGE_RULE_PAGES[location.page]) return DIRECT_PAGE_RULE_PAGES[location.page]
   if (location.page === 'online-advisor') return 'online-advisor'
   if (location.page === 'ai-hub-my-pallet') {

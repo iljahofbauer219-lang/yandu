@@ -33,7 +33,7 @@ describe('devRules 页面映射与文件名白名单', () => {
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "ai-support", "ai-tasks", "ai-video-home", "art-image-studio", "art-realshift", "article-crawler", "catalog", "cb-news", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-review", "collect-selection", "collect-tasks", "compliance-knowledge", "crossborder-home", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "feishu", "finance", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "ops-knowledge", "procurement", "publishing", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "ai-support", "ai-tasks", "ai-video-home", "art-image-studio", "art-realshift", "article-crawler", "catalog", "cb-news", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-review", "collect-selection", "collect-tasks", "compliance-knowledge", "crossborder-home", "crossborder-nav-portal", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "feishu", "finance", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "ops-knowledge", "procurement", "publishing", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
     for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
@@ -202,5 +202,22 @@ describe('devRules 页面映射与文件名白名单', () => {
     expect(resolveDevRuleKey({ page: 'online-advisor', ebayTab: 'optimize', optimizeMode: 'title' })).toBe('online-advisor')
     expect(resolveDevRuleKey({ page: 'ai-hub-my-pallet', subTab: '全部产品', ebayTab: 'local' })).toBe('my-pallet-all')
     expect(resolveDevRuleKey({ page: 'dashboard', ebayTab: 'local', optimizeMode: 'title' })).toBeNull()
+  })
+
+  it('独立跨境导航站规则 crossborder-nav-portal 经 ie-browser + subTab=nav-portal 精确映射且不抢占既有页面规则', () => {
+    expect(DEV_RULE_REGISTRY['crossborder-nav-portal']).toBeDefined()
+    expect(DEV_RULE_REGISTRY['crossborder-nav-portal'].label).toBe('跨境导航站（独立门户）')
+    expect(DEV_RULE_REGISTRY['crossborder-nav-portal'].fileName).toBe('crossborder-nav-portal.md')
+    expect(DEV_RULE_REGISTRY['crossborder-nav-portal'].relativePath).toBe('docs/dev-rules/crossborder-nav-portal.md')
+    expect(devRuleFileName('crossborder-nav-portal')).toBe('crossborder-nav-portal.md')
+    expect(resolveDevRuleKey({ page: 'ie-browser', subTab: 'nav-portal' })).toBe('crossborder-nav-portal')
+    expect(resolveDevRuleKey({ page: 'ie-browser', subTab: 'nav-portal', ebayTab: 'optimize', optimizeMode: 'title' })).toBe('crossborder-nav-portal')
+    for (const subTab of [undefined, null, '', 'browser', 'home', '其它']) {
+      expect(resolveDevRuleKey({ page: 'ie-browser', subTab })).toBe('ie-browser')
+      expect(resolveDevRuleKey({ page: 'ie-browser', subTab, ebayTab: 'optimize', optimizeMode: 'title' })).toBe('ie-browser')
+    }
+    expect(resolveDevRuleKey({ page: 'ai-hq' })).toBe('ai-hq-home')
+    expect(resolveDevRuleKey({ page: 'ai-hq', subTab: 'nav-portal' })).toBe('ai-hq-home')
+    expect(resolveDevRuleKey({ page: 'crossborder-nav', subTab: 'nav-portal' })).toBeNull()
   })
 })

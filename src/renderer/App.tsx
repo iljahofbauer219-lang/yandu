@@ -1438,10 +1438,11 @@ export function App() {
   const [myPalletRuleTab,setMyPalletRuleTab]=useState<string|null>('全部产品')
   const [warehouseRuleTab,setWarehouseRuleTab]=useState<string|null>('全部产品')
   const [systemAdminRuleTab,setSystemAdminRuleTab]=useState<string|null>('members')
+  const [ieBrowserNavRuleTab,setIeBrowserNavRuleTab]=useState<string|null>(null)
   const [devRuleContent,setDevRuleContent]=useState('')
   const [devRuleLoading,setDevRuleLoading]=useState(false)
   const [devRuleError,setDevRuleError]=useState('')
-  const activeDevRuleKey=resolveDevRuleKey({page,ebayTab:ebayRuleLocation.activeTab,optimizeMode:ebayRuleLocation.optimizeMode,subTab:page==='ai-hub-my-pallet'?myPalletRuleTab:page==='ai-hub-warehouse'?warehouseRuleTab:page==='system-admin'?systemAdminRuleTab:undefined})
+  const activeDevRuleKey=resolveDevRuleKey({page,ebayTab:ebayRuleLocation.activeTab,optimizeMode:ebayRuleLocation.optimizeMode,subTab:page==='ai-hub-my-pallet'?myPalletRuleTab:page==='ai-hub-warehouse'?warehouseRuleTab:page==='system-admin'?systemAdminRuleTab:page==='ie-browser'?ieBrowserNavRuleTab:undefined})
   const loadDevRule=useCallback(async(pageKey:string)=>{
     setDevRuleLoading(true);setDevRuleError('')
     try{
@@ -2720,7 +2721,7 @@ export function App() {
       {/* 导航功能统一直接渲染工作区，不使用占用顶部空间的全局页面头部。 */}
       {alive('ebay')&&<PageFrame show={page==='ebay'}>{pageAllowed('ebay')&&<EbayPlatformWorkspace active={page==='ebay'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface} initialTab={ebayEntryTab} onOpenMyPallet={()=>setPage('ai-hub-my-pallet')} onOpenAmazonDataSource={()=>setPage('amazon-data-source')} onOpenLlmKeys={()=>setPage('llm-keys')} onDevRuleContextChange={setEbayRuleLocation}/>}</PageFrame>}
       {alive('ebay-search-collect')&&<PageFrame show={page==='ebay-search-collect'}>{pageAllowed('ebay-search-collect')&&<EbayPlatformWorkspace browserOnly workspace="search-collect" active={page==='ebay-search-collect'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface} initialTab="browser"/>}</PageFrame>}
-      {alive('ie-browser')&&<PageFrame show={page==='ie-browser'}>{canMenu('menu.ie-browser')&&<IEBrowserPanel active={page==='ie-browser'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface}/>}</PageFrame>}
+      {alive('ie-browser')&&<PageFrame show={page==='ie-browser'}>{canMenu('menu.ie-browser')&&<IEBrowserPanel active={page==='ie-browser'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface} onDevRuleTabChange={setIeBrowserNavRuleTab}/>}</PageFrame>}
       {page==='ai-crossborder'&&canMenu('menu.crossborder')&&<section className="ai-crossborder-page">
         <div className="ai-crossborder-header"><h2>AI跨境</h2><p>7大跨境电商平台智能运营中心</p></div>
         <div className="ai-crossborder-grid">

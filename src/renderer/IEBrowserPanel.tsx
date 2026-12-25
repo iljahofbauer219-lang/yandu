@@ -21,7 +21,17 @@ const initialAddress = ''
 //   避免 React StrictMode 双调用 + App.tsx IIFE 路由 remount 导致 renderer 端 useEffect 重跑问题。
 // - 本组件只负责：tab 订阅渲染、地址栏、采集插件、翻译、主动关闭兜底。
 
-export function IEBrowserPanel({active,browserFullscreen,onBrowserSurface}:{active:boolean;browserFullscreen:boolean;onBrowserSurface: (next: BrowserSurface | null) => void }) {
+export function isNavPortalUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl)
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname !== '114.55.149.192' || url.port) return false
+    return url.pathname === '/nav' || url.pathname.startsWith('/nav/')
+  } catch {
+    return false
+  }
+}
+
+export function IEBrowserPanel({active,browserFullscreen,onBrowserSurface,onDevRuleTabChange}:{active:boolean;browserFullscreen:boolean;onBrowserSurface: (next: BrowserSurface | null) => void;onDevRuleTabChange?: (subTab: string | null) => void }) {
   const [browserState, setBrowserState] = useState<BrowserState | null>(null)
   const [tabs, setTabs] = useState<BrowserTab[]>([])
   const [address, setAddress] = useState(initialAddress)
@@ -132,6 +142,12 @@ export function IEBrowserPanel({active,browserFullscreen,onBrowserSurface}:{acti
   // 顶栏「全屏」在本页可见期间接管本页浏览器
   useBrowserSurfaceRegistration(active ? 'ie' : null, onBrowserSurface)
   useBrowserFullscreenBounds(slotRef, active && tabs.length > 0, browserFullscreen)
+
+  const activeBrowserUrl = browserState?.platform === 'ie' ? browserState.url : ''
+  useEffect(() => {
+    onDevRuleTabChange?.(active && isNavPortalUrl(activeBrowserUrl) ? 'nav-portal' : null)
+  }, [active, activeBrowserUrl, onDevRuleTabChange])
+  useEffect(() => () => { onDevRuleTabChange?.(null) }, [onDevRuleTabChange])
 
   const navigate = async (event: FormEvent) => {
     event.preventDefault()
