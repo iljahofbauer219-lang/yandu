@@ -1,5 +1,5 @@
 import type { SemanticFallbackMark } from './semanticFallback'
-import type { EbayTitleCandidates } from './ebayOriginalTitle'
+import type { EbayTitleCandidates, EbayGridTitleCandidates } from './ebayOriginalTitle'
 import type { EbayItemSpecificsSection, EbaySuggestedSpecificsCard } from './ebayItemSpecificsModel'
 import type { EbayPublishRef } from './ebayListingTarget'
 import type {
@@ -1257,6 +1257,7 @@ export interface EbayCollectedProduct {
   originalTitleVerified?: boolean
   titleSource?: EbayTitleSource
   titleCandidates?: EbayTitleCandidates
+  gridCandidates?: EbayGridTitleCandidates
   machineTranslated?: boolean
   imageUrl: string
   price: string
