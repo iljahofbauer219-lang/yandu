@@ -1639,6 +1639,15 @@ export class AppDatabase {
     }
   }
 
+  /** 本地为缓存表：selection_id 跨缓存引用净化——服务端 selection id 不在本地 selection_records 时落 NULL，
+   *  防物化撞 FK（梁宇皓 1.0.39 图1）；保留 FK ON DELETE SET NULL 的「删选品自动解绑仓副本」既有语义。 */
+  private localSelectionIdOrNull(selectionId: string | null | undefined): string | null {
+    const id = (selectionId || '').trim()
+    if (!id) return null
+    const row = this.database.prepare(`SELECT 1 FROM selection_records WHERE id = ?`).get(id)
+    return row ? id : null
+  }
+
   private migrateInboundProcessingQueue() {
     const columns = this.database.prepare(`PRAGMA table_info(inbound_processing_items)`).all() as Array<{ name: string }>
     if (!columns.some(item => item.name === 'snapshot_json')) {
@@ -3885,7 +3894,7 @@ export class AppDatabase {
     this.database.prepare(`INSERT INTO supply_warehouse_products (id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, payload, created_at, updated_at, collected_at, collected_by, region, delisted_reason, delisted_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET warehouse_code=excluded.warehouse_code, selection_id=excluded.selection_id, source_url=excluded.source_url, product_id=excluded.product_id, title=excluded.title, image_url=excluded.image_url, price_text=excluded.price_text, supplier_name=excluded.supplier_name, category=excluded.category, subcategory=excluded.subcategory, tertiary_category=excluded.tertiary_category, status=excluded.status, payload=excluded.payload, updated_at=excluded.updated_at, collected_at=excluded.collected_at, collected_by=excluded.collected_by, region=excluded.region, delisted_reason=excluded.delisted_reason, delisted_at=excluded.delisted_at`)
-      .run(product.id, product.warehouseCode, product.selectionId || null, product.sourceUrl, product.productId, product.title, product.imageUrl, product.priceText, product.supplierName || '', product.category, product.subcategory, product.tertiaryCategory, product.status, JSON.stringify(product), product.updatedAt, product.updatedAt, product.collectedAt || '', product.collectedBy || '', product.region || '', product.delistedReason || '', product.delistedAt ?? null)
+      .run(product.id, product.warehouseCode, this.localSelectionIdOrNull(product.selectionId), product.sourceUrl, product.productId, product.title, product.imageUrl, product.priceText, product.supplierName || '', product.category, product.subcategory, product.tertiaryCategory, product.status, JSON.stringify(product), product.updatedAt, product.updatedAt, product.collectedAt || '', product.collectedBy || '', product.region || '', product.delistedReason || '', product.delistedAt ?? null)
   }
 
   /** 退回时清除本地货盘存放行（服务端已 ARCHIVED，本地缓存对齐） */
@@ -4181,11 +4190,11 @@ export class AppDatabase {
       const payload = JSON.stringify(snapshot)
       if (existingWarehouse) {
         this.database.prepare(`UPDATE supply_warehouse_products SET warehouse_code = ?, selection_id = ?, source_url = ?, product_id = ?, title = ?, image_url = ?, price_text = ?, category = ?, subcategory = ?, tertiary_category = ?, status = 'ACTIVE', delisted_reason = '', delisted_at = NULL, payload = ?, updated_at = ? WHERE id = ?`)
-          .run(snapshot.warehouseCode, item.selectionId || null, snapshot.sourceUrl, snapshot.itemCode, snapshot.title, snapshot.imageUrl, snapshot.priceText, snapshot.category, snapshot.subcategory, snapshot.tertiaryCategory, payload, now, warehouseId)
+          .run(snapshot.warehouseCode, this.localSelectionIdOrNull(item.selectionId), snapshot.sourceUrl, snapshot.itemCode, snapshot.title, snapshot.imageUrl, snapshot.priceText, snapshot.category, snapshot.subcategory, snapshot.tertiaryCategory, payload, now, warehouseId)
       } else {
         this.database.prepare(`INSERT INTO supply_warehouse_products (id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, payload, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'ACTIVE', ?, ?, ?)`)
-          .run(warehouseId, snapshot.warehouseCode, item.selectionId || null, snapshot.sourceUrl, snapshot.itemCode, snapshot.title, snapshot.imageUrl, snapshot.priceText, snapshot.category, snapshot.subcategory, snapshot.tertiaryCategory, payload, now, now)
+          .run(warehouseId, snapshot.warehouseCode, this.localSelectionIdOrNull(item.selectionId), snapshot.sourceUrl, snapshot.itemCode, snapshot.title, snapshot.imageUrl, snapshot.priceText, snapshot.category, snapshot.subcategory, snapshot.tertiaryCategory, payload, now, now)
       }
       const palletExists = this.database.prepare(`SELECT 1 FROM pallet_warehouse_items WHERE warehouse_product_id = ? LIMIT 1`).get(warehouseId)
       // 存放行与入库快照同口径带入货架要素/地区/来源，供存放卡 100% 复刻入库卡红框区

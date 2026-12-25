@@ -71,6 +71,8 @@ import { ArticleCrawlerService } from './services/ArticleCrawlerService'
 import type { GuardianSkillInput } from '../shared/kbGuardian'
 import type { AmazonDataSourceSearchResult } from '../shared/amazonScraper'
 import { describeOmkarCloudError } from '../shared/omkarCloud'
+import { isAlreadyConfirmedInboundError } from '../shared/inboundConfirmRecovery'
+import type { InboundConfirmResult } from '../shared/contracts'
 import { palletItemToEbayLocalInput } from '../shared/palletToEbayLocal'
 import { buildEbayPremiumLocalSeed } from '../shared/ebayPremiumLocalSeed'
 import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayProductPageAssets'
@@ -3712,7 +3714,18 @@ ipcMain.handle('inbound:confirm', async (_event, orgId: string, id: string, acce
   await requireInboundEditPermission(accessToken)
   // 服务端先写：解析＋闸门＋正式仓落定＋队列 CONFIRMED 全在组织真值上完成；
   // 本地仅物化缓存：先补服务端仓行，再以 PENDING 态喂本地双写引擎（货盘存放/货架要素/核心词），闸门已由服务端裁决。
-  const result = await workflowOf().confirmInbound(orgId, accessToken, id)
+  let result: InboundConfirmResult
+  try {
+    result = await workflowOf().confirmInbound(orgId, accessToken, id)
+  } catch (error) {
+    if (!isAlreadyConfirmedInboundError(error)) throw error
+    // 自愈：服务端已 CONFIRMED 但上次本地物化中断（如缓存外键缺陷）→ 取服务端真值物化，不再向用户报错
+    const items = await workflowOf().listInbound(orgId, accessToken)
+    const row = items.find(item => item.id === id)
+    if (!row || row.status !== 'CONFIRMED' || !row.warehouseProductId) throw error
+    const warehouseProduct = await workflowOf().getWarehouseProduct(orgId, accessToken, row.warehouseProductId)
+    result = { items, warehouseProduct }
+  }
   database.upsertWarehouseProductFromServer(result.warehouseProduct)
   database.syncInboundCache(result.items.map(item => item.id === id ? { ...item, status: 'PENDING' as const } : item))
   return database.confirmInbound(id)

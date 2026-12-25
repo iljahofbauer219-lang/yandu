@@ -39,6 +39,19 @@ describe('IPC 错误中文化', () => {
     expect(text).toContain('重试')
   })
 
+  it('SQLite 约束裸英文串中文化，不直出 FOREIGN KEY/NOT NULL/UNIQUE（梁宇皓 1.0.39 图1）', () => {
+    const fk = describeDesktopError(new Error("Error invoking remote method 'inbound:confirm': Error: FOREIGN KEY constraint failed."), '确认入库')
+    expect(fk).toContain('确认入库失败')
+    expect(fk).toContain('本地缓存与组织共享数据关联不一致')
+    expect(fk).not.toContain('FOREIGN KEY')
+    const nn = describeDesktopError(new Error('NOT NULL constraint failed: supply_warehouse_products.selection_id'), '确认入库')
+    expect(nn).toContain('本地缓存记录缺少必填字段')
+    expect(nn).not.toContain('NOT NULL')
+    const uq = describeDesktopError(new Error('UNIQUE constraint failed: supply_warehouse_products.warehouse_code'), '抄送货盘')
+    expect(uq).toContain('本地缓存记录重复')
+    expect(uq).not.toContain('UNIQUE')
+  })
+
   it('空错误走未知错误兜底', () => {
     expect(describeDesktopError({}, '我的货盘加载')).toContain('未知错误')
   })

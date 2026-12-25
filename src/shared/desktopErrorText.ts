@@ -25,6 +25,14 @@ export function unwrapIpcError(raw: string): string {
   return text
 }
 
+/** SQLite 约束裸英文串→中文语义（本地缓存与组织真值不一致类），不直出技术串 */
+export function describeDbConstraint(text: string): string | null {
+  if (/FOREIGN KEY constraint failed/i.test(text)) return '本地缓存与组织共享数据关联不一致'
+  if (/NOT NULL constraint failed/i.test(text)) return '本地缓存记录缺少必填字段'
+  if (/UNIQUE constraint failed/i.test(text)) return '本地缓存记录重复'
+  return null
+}
+
 export function describeDesktopError(reason: unknown, context: string): string {
   const raw = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
   const message = raw.trim()
@@ -37,6 +45,8 @@ export function describeDesktopError(reason: unknown, context: string): string {
   if (/SERVER_SESSION_EXPIRED/.test(inner)) return `${context}失败：登录会话已过期，刷新后将自动重试一次，仍失败请重新登录`
   if (/timeout|timed out|ETIMEDOUT/i.test(inner)) return `${context}失败：服务响应超时，请检查网络或服务器状态后重试`
   if (isNetworkError(inner)) return `${context}失败：网络异常，请检查网络或服务器状态后重试`
+  const dbConstraint = describeDbConstraint(inner)
+  if (dbConstraint) return `${context}失败：${dbConstraint}。请重试，仍失败请重启应用后再试`
   if (inner && !HAS_CJK.test(inner) && EN_TECH_SIGNAL.test(inner)) return `${context}失败：服务处理异常，请重试，仍失败请重启应用后再试`
   return `${context}失败：${inner || '未知错误'}。请重试，仍失败请重启应用后再试`
 }

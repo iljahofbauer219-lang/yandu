@@ -1494,10 +1494,14 @@ export class CollectionRepository {
       const now = new Date().toISOString()
       const warehouseId = target?.id || randomUUID()
       const targetRow = target ? await repo.db.supplyWarehouseProduct.findFirst({ where: { id: target.id, orgId: repo.orgId } }) : null
+      // 队列行回联的 selectionId 可能指向他机/已删选品（迁移存量）：服务端无该行则净化为 null，防 FK 撞库
+      const selectionId = row.selectionId && await repo.db.selectionRecord.findFirst({ where: { id: row.selectionId, orgId: repo.orgId }, select: { id: true } })
+        ? row.selectionId
+        : null
       // 保留既有 payload 中的核心商品词/地区等共享事实，快照覆盖商品资料字段
       const payload = { ...parsePayload<Record<string, unknown>>(targetRow?.payload ?? {}), ...snapshot, delistedReason: '', delistedAt: null }
       const data = {
-        warehouseCode, selectionId: row.selectionId || null, sourceUrl,
+        warehouseCode, selectionId, sourceUrl,
         productId: String(snapshot.itemCode || ''), title: String(snapshot.title || ''),
         imageUrl: String(snapshot.imageUrl || ''), priceText: String(snapshot.priceText || ''),
         category: String(snapshot.category || '未分类'), subcategory: String(snapshot.subcategory || '待人工分类'),

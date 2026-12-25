@@ -870,6 +870,9 @@ try {
     && inqMigRead.data?.find((item: any) => item.id === 'inq-mig-row')?.status === 'CONFIRMED', inqMigCommit.data)
   const inqMigAgain = await api('POST', '/api/collection/workflow/migrate-history', { selections: [], warehouse: [], inbound: [inqMigRow], dryRun: false }, ownerToken)
   check('队列迁移幂等重跑全跳过', inqMigAgain.status === 200 && inqMigAgain.data?.inboundCreated === 0 && inqMigAgain.data?.inboundSkipped === 1, inqMigAgain.data)
+  await api('POST', '/api/collection/inbound/intake', { rows: [{ id: 'inq-row-badsel', origin: 'SELECTION', sourceId: 'sel-bad-1', selectionId: 'nonexistent-sel', snapshot: inqSnapshot('bad', 'https://detail.1688.com/offer/bad.html', '无效回联') }] }, ownerToken)
+  const inqBadSel = await api('POST', '/api/collection/inbound/inq-row-badsel/confirm', {}, ownerToken)
+  check('confirm 无效 selectionId 净化不撞服务端 FK', inqBadSel.status === 200 && inqBadSel.data?.warehouseProduct?.selectionId === '', inqBadSel.data)
   const inqAudit = await api('GET', '/api/audit-logs?action=collection.inbound.confirm&limit=10', undefined, ownerToken)
   check('队列确认写审计 collection.inbound.confirm', (inqAudit.data?.items ?? []).some((item: any) => item.action === 'collection.inbound.confirm'))
 
