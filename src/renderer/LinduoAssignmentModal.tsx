@@ -30,6 +30,8 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
   const [activeTierId, setActiveTierId] = useState<string | null>(null)
   /** 选中状态的"已分配"模型 id 集合(尚未保存) */
   const [assigned, setAssigned] = useState<Set<string>>(new Set())
+  const [grantsTierId, setGrantsTierId] = useState<string | null>(null)
+  const [grantsLoading, setGrantsLoading] = useState(false)
   /** 穿梭栏左右两侧的待操作选中(modelId) */
   const [pickedLeft, setPickedLeft] = useState<Set<string>>(new Set())
   const [pickedRight, setPickedRight] = useState<Set<string>>(new Set())
@@ -71,17 +73,23 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
     const tier = tiers?.find(t => t.id === activeTierId)
     if (!tier) return
     let cancelled = false
+    setGrantsLoading(true)
+    setGrantsTierId(null)
+    setAssigned(new Set())
+    setPickedLeft(new Set())
+    setPickedRight(new Set())
+    setError(null)
+    setInfo(null)
     void (async () => {
-      setError(null)
-      setInfo(null)
       try {
         const result = await fetchLinduoTierModels(activeTierId)
         if (cancelled) return
         setAssigned(new Set(result.models.map(m => m.id)))
-        setPickedLeft(new Set())
-        setPickedRight(new Set())
+        setGrantsTierId(activeTierId)
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载 tier 失败')
+      } finally {
+        if (!cancelled) setGrantsLoading(false)
       }
     })()
     return () => { cancelled = true }
@@ -92,19 +100,22 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
     [tiers, activeTierId]
   )
   const isFullReadonly = activeTier?.key === 'full'
+  // assigned 必须确实属于当前 activeTierId 且本轮请求已结束，否则上一等级的勾选不得显示或写入当前等级
+  const grantsReady = activeTierId !== null && grantsTierId === activeTierId && !grantsLoading
 
   // 左栏:未分配的 enabled 模型
   const leftModels = useMemo(
-    () => allModels.filter(m => !assigned.has(m.id)),
-    [allModels, assigned]
+    () => grantsReady ? allModels.filter(m => !assigned.has(m.id)) : [],
+    [allModels, assigned, grantsReady]
   )
   // 右栏:已分配
   const rightModels = useMemo(
-    () => allModels.filter(m => assigned.has(m.id)),
-    [allModels, assigned]
+    () => grantsReady ? allModels.filter(m => assigned.has(m.id)) : [],
+    [allModels, assigned, grantsReady]
   )
 
   function togglePicked(side: 'left' | 'right', id: string) {
+    if (!grantsReady || saving) return
     const setter = side === 'left' ? setPickedLeft : setPickedRight
     setter(prev => {
       const next = new Set(prev)
@@ -115,7 +126,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
   }
 
   function moveRight() {
-    if (pickedLeft.size === 0) return
+    if (!grantsReady || saving || pickedLeft.size === 0) return
     setAssigned(prev => {
       const next = new Set(prev)
       for (const id of pickedLeft) next.add(id)
@@ -124,7 +135,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
     setPickedLeft(new Set())
   }
   function moveLeft() {
-    if (pickedRight.size === 0) return
+    if (!grantsReady || saving || pickedRight.size === 0) return
     setAssigned(prev => {
       const next = new Set(prev)
       for (const id of pickedRight) next.delete(id)
@@ -133,6 +144,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
     setPickedRight(new Set())
   }
   function moveAll(direction: 'right' | 'left') {
+    if (!grantsReady || saving) return
     if (direction === 'right') {
       setAssigned(prev => new Set([...prev, ...leftModels.map(m => m.id)]))
     } else {
@@ -147,13 +159,16 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
   }
 
   async function save() {
-    if (activeTierId === null) return
+    if (activeTierId === null || !grantsReady || saving || isFullReadonly) return
+    const targetTierId = activeTierId
+    const targetTierName = activeTier?.name ?? ''
+    const modelIds = [...assigned]
     setSaving(true)
     setError(null)
     setInfo(null)
     try {
-      await setLinduoTierModels(activeTierId, [...assigned])
-      setInfo(`已保存「${activeTier?.name ?? ''}」的 ${assigned.size} 个模型`)
+      await setLinduoTierModels(targetTierId, modelIds)
+      setInfo(`已保存「${targetTierName}」的 ${modelIds.length} 个模型`)
       onSaved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败')
@@ -194,6 +209,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                     aria-checked={active}
                     className={`linduo-assignment-tier${active ? ' active' : ''}`}
                     onClick={() => setActiveTierId(tier.id)}
+                    disabled={saving}
                   >
                     <span className="linduo-assignment-tier-name">{tier.name}</span>
                     <small className="linduo-assignment-tier-meta">
@@ -209,7 +225,9 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
 
             {isFullReadonly ? (
               <div className="linduo-assignment-readonly">
-                <p>全部 {rightModels.length} 个已开放(随「零度API 聚合」大模型增/减而自动同步,不可手动调整)</p>
+                {grantsLoading
+                  ? <p>正在加载等级模型…</p>
+                  : <p>全部 {rightModels.length} 个已开放(随「零度API 聚合」大模型增/减而自动同步,不可手动调整)</p>}
                 <ul className="linduo-assignment-readonly-list">
                   {rightModels.map(m => (
                     <li key={m.id}>
@@ -221,7 +239,9 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                 </ul>
               </div>
             ) : (
-              <div className="linduo-assignment-transfer">
+              <>
+                {grantsLoading && <div className="linduo-picker-loading">正在加载等级模型…</div>}
+                <div className="linduo-assignment-transfer">
                 <div className="linduo-assignment-col">
                   <div className="linduo-assignment-col-head">
                     <span>可选模型({leftModels.length})</span>
@@ -229,7 +249,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                       type="button"
                       className="linduo-assignment-move-all"
                       onClick={() => moveAll('right')}
-                      disabled={leftModels.length === 0}
+                      disabled={!grantsReady || saving || leftModels.length === 0}
                     >
                       全部 &raquo;
                     </button>
@@ -248,6 +268,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                           <input
                             type="checkbox"
                             checked={picked}
+                            disabled={!grantsReady || saving}
                             onChange={() => togglePicked('left', m.id)}
                             onClick={event => event.stopPropagation()}
                             aria-label={`选择 ${m.displayName}`}
@@ -268,7 +289,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                   <button
                     type="button"
                     onClick={moveRight}
-                    disabled={pickedLeft.size === 0}
+                    disabled={!grantsReady || saving || pickedLeft.size === 0}
                     aria-label="添加到已分配"
                     title="添加到已分配"
                   >
@@ -277,7 +298,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                   <button
                     type="button"
                     onClick={moveLeft}
-                    disabled={pickedRight.size === 0}
+                    disabled={!grantsReady || saving || pickedRight.size === 0}
                     aria-label="从已分配移除"
                     title="从已分配移除"
                   >
@@ -292,7 +313,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                       type="button"
                       className="linduo-assignment-move-all"
                       onClick={() => moveAll('left')}
-                      disabled={rightModels.length === 0}
+                      disabled={!grantsReady || saving || rightModels.length === 0}
                     >
                       &laquo; 全部
                     </button>
@@ -311,6 +332,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                           <input
                             type="checkbox"
                             checked={picked}
+                            disabled={!grantsReady || saving}
                             onChange={() => togglePicked('right', m.id)}
                             onClick={event => event.stopPropagation()}
                             aria-label={`选择 ${m.displayName}`}
@@ -327,6 +349,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
                   </ul>
                 </div>
               </div>
+              </>
             )}
           </>
         )}
@@ -337,7 +360,7 @@ export function LinduoAssignmentModal({ onClose, onSaved }: Props) {
           type="button"
           className="primary"
           onClick={save}
-          disabled={saving || loading || activeTierId === null || isFullReadonly}
+          disabled={saving || loading || !grantsReady || isFullReadonly}
         >
           {saving ? '正在保存…' : '保存'}
         </button>
