@@ -261,4 +261,119 @@ describe('admin CMS, permissions and submission review', () => {
     }
     expect(gotUserIds).toEqual(expectedUserIds)
   })
+
+  it('admin manually creates user without SMS, user logs in immediately, validates input and permissions', async () => {
+    const plainToken = await registerAndLogin('13800139991', 'PlainPass123!')
+    expect((await app.inject({
+      method: 'POST', url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${plainToken}` },
+      payload: { phone: '13866660001', password: 'InitPass123!' },
+    })).statusCode).toBe(403)
+
+    const invalidPhone = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '12345', password: 'InitPass123!' },
+    })
+    expect(invalidPhone.statusCode).toBe(400)
+
+    const shortPass = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866660001', password: '123' },
+    })
+    expect(shortPass.statusCode).toBe(400)
+
+    const badRole = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866660001', password: 'InitPass123!', roleIds: ['no-such-role-id'] },
+    })
+    expect(badRole.statusCode).toBe(400)
+
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866660001', password: 'InitPass123!', nickname: '  手工开通用户  ' },
+    })
+    expect(created.statusCode).toBe(201)
+    const u = created.json().user
+    expect(u.phone).toBe('13866660001')
+    expect(u.nickname).toBe('手工开通用户')
+    expect(u.status).toBe('ACTIVE')
+    expect(u.roles.map((r: { code: string }) => r.code)).toContain('USER')
+    expect(u.passwordHash).toBeUndefined()
+
+    const dup = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866660001', password: 'InitPass123!' },
+    })
+    expect(dup.statusCode).toBe(409)
+
+    const login = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login',
+      payload: { phone: '13866660001', password: 'InitPass123!' },
+    })
+    expect(login.statusCode).toBe(200)
+    expect(login.json().user.phone).toBe('13866660001')
+
+    const audits = await db.prisma.auditLog.findMany({ where: { action: 'user.create', targetId: u.id } })
+    expect(audits.length).toBe(1)
+    expect(JSON.stringify(audits[0].detail)).not.toContain('InitPass123!')
+  })
+
+  it('admin resets user password without SMS, revokes old sessions and requires new password', async () => {
+    const plainToken = await registerAndLogin('13800139992', 'PlainPass123!')
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { phone: '13866660002', password: 'OldPass123!' },
+    })
+    expect(created.statusCode).toBe(201)
+    const targetId = created.json().user.id as string
+    expect(created.json().user.nickname).toBeTruthy()
+
+    expect((await app.inject({
+      method: 'POST', url: `/api/v1/admin/users/${targetId}/reset-password`,
+      headers: { authorization: `Bearer ${plainToken}` },
+      payload: { newPassword: 'NewPass456!' },
+    })).statusCode).toBe(403)
+
+    const loginOld = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login',
+      payload: { phone: '13866660002', password: 'OldPass123!' },
+    })
+    expect(loginOld.statusCode).toBe(200)
+    const oldToken = loginOld.json().token as string
+
+    expect((await app.inject({
+      method: 'POST', url: `/api/v1/admin/users/${targetId}/reset-password`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { newPassword: 'short' },
+    })).statusCode).toBe(400)
+
+    expect((await app.inject({
+      method: 'POST', url: '/api/v1/admin/users/nonexistent-user-id/reset-password',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { newPassword: 'NewPass456!' },
+    })).statusCode).toBe(404)
+
+    const reset = await app.inject({
+      method: 'POST', url: `/api/v1/admin/users/${targetId}/reset-password`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { newPassword: 'NewPass456!' },
+    })
+    expect(reset.statusCode).toBe(200)
+    expect(reset.json().ok).toBe(true)
+
+    expect((await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { authorization: `Bearer ${oldToken}` } })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: '13866660002', password: 'OldPass123!' } })).statusCode).toBe(401)
+    const newLogin = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { phone: '13866660002', password: 'NewPass456!' } })
+    expect(newLogin.statusCode).toBe(200)
+
+    const audits = await db.prisma.auditLog.findMany({ where: { action: 'user.password.reset', targetId } })
+    expect(audits.length).toBe(1)
+    expect(JSON.stringify(audits[0].detail)).not.toContain('NewPass456!')
+  })
 })

@@ -57,7 +57,7 @@ interface AdminUserRow {
 }
 
 export function UsersPanel() {
-  const { user: me, refresh } = useAuth()
+  const { user: me, refresh, logout } = useAuth()
   const [rows, setRows] = useState<AdminUserRow[]>([])
   const [total, setTotal] = useState(0)
   const [roles, setRoles] = useState<RoleFull[]>([])
@@ -73,6 +73,35 @@ export function UsersPanel() {
   const [editRoles, setEditRoles] = useState<Record<string, string[]>>({})
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createForm, setCreateForm] = useState({ phone: '', password: '', nickname: '', roleIds: [] as string[] })
+  const [createBusy, setCreateBusy] = useState(false)
+  const [resetTarget, setResetTarget] = useState<AdminUserRow | null>(null)
+  const [resetPassword, setResetPassword] = useState('')
+  const [resetConfirm, setResetConfirm] = useState('')
+  const [resetError, setResetError] = useState('')
+  const [resetBusy, setResetBusy] = useState(false)
+
+  const closeReset = () => {
+    if (resetBusy) return
+    setResetTarget(null)
+    setResetPassword('')
+    setResetConfirm('')
+    setResetError('')
+  }
+
+  useEffect(() => {
+    if (!resetTarget) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeReset() }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKey)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetTarget, resetBusy])
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -143,6 +172,74 @@ export function UsersPanel() {
     }
   }
 
+  const submitCreate = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(''); setNotice('')
+    const phone = createForm.phone.trim()
+    if (!/^1\d{10}$/.test(phone)) {
+      setError('请输入 11 位大陆手机号（1 开头）')
+      return
+    }
+    if (createForm.password.length < 8 || createForm.password.length > 72) {
+      setError('初始密码长度须为 8–72 位')
+      return
+    }
+    setCreateBusy(true)
+    try {
+      await apiRequest('/v1/admin/users', {
+        method: 'POST',
+        body: {
+          phone,
+          password: createForm.password,
+          nickname: createForm.nickname.trim(),
+          ...(createForm.roleIds.length > 0 ? { roleIds: createForm.roleIds } : {}),
+        },
+      })
+      setCreateForm({ phone: '', password: '', nickname: '', roleIds: [] })
+      setCreateOpen(false)
+      setNotice(`已手工开通账号 ${phone}（无需短信验证），请将初始密码线下告知本人`)
+      const needResetQuery = page !== 1 || keyword !== '' || status !== ''
+      setKeywordInput(''); setKeyword(''); setStatus(''); setPage(1)
+      if (!needResetQuery) await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '开通账号失败')
+    } finally {
+      setCreateBusy(false)
+    }
+  }
+
+  const submitReset = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!resetTarget) return
+    setResetError('')
+    if (resetPassword.length < 8 || resetPassword.length > 72) {
+      setResetError('新密码长度须为 8–72 位')
+      return
+    }
+    if (resetPassword !== resetConfirm) {
+      setResetError('两次输入的新密码不一致')
+      return
+    }
+    setResetBusy(true)
+    try {
+      await apiRequest(`/v1/admin/users/${resetTarget.id}/reset-password`, {
+        method: 'POST',
+        body: { newPassword: resetPassword },
+      })
+      const targetPhone = resetTarget.phone
+      const isSelf = resetTarget.id === me?.id
+      setResetTarget(null)
+      setResetPassword('')
+      setResetConfirm('')
+      setNotice(`已重置 ${targetPhone} 的登录密码，该账号所有旧登录状态已失效`)
+      if (isSelf) logout()
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : '重置密码失败')
+    } finally {
+      setResetBusy(false)
+    }
+  }
+
   return (
     <div>
       <Msg error={error} notice={notice} />
@@ -152,8 +249,58 @@ export function UsersPanel() {
           <option value="">全部状态</option><option value="ACTIVE">正常</option><option value="DISABLED">已停用</option>
         </select>
         <button type="button" className="yd-btn yd-btn--soft" onClick={() => { setKeyword(keywordInput.trim()); setPage(1) }}>查询</button>
+        <button type="button" className="yd-btn yd-btn--solid" onClick={() => { setCreateOpen(!createOpen); setError(''); setNotice('') }}>
+          {createOpen ? '收起开通表单' : '手工开通账号'}
+        </button>
         <span className="yd-muted">共 {total} 人</span>
       </div>
+      {createOpen && (
+        <div className="yd-panel yd-create-user-panel">
+          <h3 className="yd-panel-title">手工开通账号（无需短信验证）</h3>
+          <p className="yd-muted yd-small">适用于短信通道未配置或线下协助开号；初始密码请线下告知用户本人，不勾选角色时默认普通用户。</p>
+          <form className="yd-form" onSubmit={submitCreate}>
+            <div className="yd-form-grid">
+              <label className="yd-field">
+                <span>手机号</span>
+                <input className="yd-input" value={createForm.phone} onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })} placeholder="11 位大陆手机号" required maxLength={11} />
+              </label>
+              <label className="yd-field">
+                <span>初始密码</span>
+                <input className="yd-input" type="password" autoComplete="new-password" value={createForm.password} onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })} placeholder="8–72 位初始密码" required minLength={8} maxLength={72} />
+              </label>
+              <label className="yd-field">
+                <span>昵称（选填）</span>
+                <input className="yd-input" value={createForm.nickname} onChange={(e) => setCreateForm({ ...createForm, nickname: e.target.value })} placeholder="默认「用户+手机号后4位」" maxLength={30} />
+              </label>
+            </div>
+            {roles.length > 0 && (
+              <div className="yd-field">
+                <span>分配角色（可选）</span>
+                <div className="yd-check-group">
+                  {roles.map((r) => (
+                    <label key={r.id} className="yd-check">
+                      <input
+                        type="checkbox"
+                        checked={createForm.roleIds.includes(r.id)}
+                        onChange={(e) => {
+                          const cur = new Set(createForm.roleIds)
+                          if (e.target.checked) cur.add(r.id); else cur.delete(r.id)
+                          setCreateForm({ ...createForm, roleIds: Array.from(cur) })
+                        }}
+                      />
+                      {r.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="yd-actions-row">
+              <button type="submit" className="yd-btn yd-btn--solid" disabled={createBusy}>{createBusy ? '开通中…' : '确认开通'}</button>
+              <button type="button" className="yd-btn yd-btn--soft" disabled={createBusy} onClick={() => setCreateOpen(false)}>取消</button>
+            </div>
+          </form>
+        </div>
+      )}
       <div className="yd-table-wrap">
         <table className="yd-table">
           <thead><tr><th>手机号 / 昵称</th><th>角色分配</th><th>状态</th><th>注册时间</th><th>操作</th></tr></thead>
@@ -186,6 +333,7 @@ export function UsersPanel() {
                 <td><span className={`yd-badge ${u.status === 'ACTIVE' ? 'yd-badge--ok' : 'yd-badge--bad'}`}>{u.status === 'ACTIVE' ? '正常' : '停用'}</span></td>
                 <td className="yd-nowrap">{formatDate(u.createdAt)}</td>
                 <td>
+                  <button type="button" className="yd-link-btn" onClick={() => { setResetTarget(u); setResetPassword(''); setResetConfirm(''); setResetError('') }}>重置密码</button>
                   <button type="button" className="yd-link-btn" onClick={() => toggleStatus(u)}>{u.status === 'ACTIVE' ? '停用' : '启用'}</button>
                 </td>
               </tr>
@@ -194,6 +342,32 @@ export function UsersPanel() {
         </table>
       </div>
       <Pager page={page} pageSize={pageSize} total={total} loading={loading} onChange={setPage} />
+      {resetTarget && (
+        <div className="yd-modal-mask" onClick={closeReset}>
+          <div className="yd-modal-card" role="dialog" aria-modal="true" aria-labelledby="yd-rp-title" onClick={(e) => e.stopPropagation()}>
+            <div className="yd-modal-head">
+              <h3 className="yd-modal-title" id="yd-rp-title">重置密码：{resetTarget.phone}</h3>
+              <button type="button" className="yd-modal-close" aria-label="关闭" onClick={closeReset}>×</button>
+            </div>
+            <p className="yd-modal-tip">无需短信验证码。重置后该用户所有已登录会话立即失效，请将新密码线下告知本人。</p>
+            {resetError && <div className="yd-alert yd-alert--error" role="alert">{resetError}</div>}
+            <form className="yd-form" onSubmit={submitReset}>
+              <label className="yd-field">
+                <span>新密码（8–72 位）</span>
+                <input className="yd-input" type="password" autoComplete="new-password" required minLength={8} maxLength={72} value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} placeholder="输入新密码" />
+              </label>
+              <label className="yd-field">
+                <span>确认新密码</span>
+                <input className="yd-input" type="password" autoComplete="new-password" required value={resetConfirm} onChange={(e) => setResetConfirm(e.target.value)} placeholder="再次输入新密码" />
+              </label>
+              <div className="yd-actions-row" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="yd-btn yd-btn--soft" onClick={closeReset} disabled={resetBusy}>取消</button>
+                <button type="submit" className="yd-btn yd-btn--solid" disabled={resetBusy}>{resetBusy ? '提交中…' : '确认重置'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

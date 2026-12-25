@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requirePermissions } from '../../auth/guards.js'
-import { PERMISSIONS } from '../../rbac/permissions.js'
+import { hashPassword } from '../../auth/password.js'
+import { PERMISSIONS, PHONE_REGEX } from '../../rbac/permissions.js'
 import { writeAudit } from '../audit.js'
 import { httpUrlSchema, logoSchema } from '../sites/routes.js'
 
@@ -11,6 +12,14 @@ const pagingQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 })
+const passwordSchema = z.string().min(8, '密码至少 8 位').max(72, '密码最多 72 位')
+const createUserBody = z.object({
+  phone: z.string().regex(PHONE_REGEX, '请输入 11 位大陆手机号（1 开头）'),
+  password: passwordSchema,
+  nickname: z.string().trim().max(30, '昵称最多 30 个字').optional().default(''),
+  roleIds: z.array(z.string()).max(20).optional().default([]),
+})
+const adminResetPasswordBody = z.object({ newPassword: passwordSchema })
 
 export async function registerAdminRoutes(app: FastifyInstance) {
   // ---------- 用户管理 ----------
@@ -100,6 +109,77 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       targetType: 'user',
       targetId: id,
       detail: { roleCodes: roles.map((r) => r.code) },
+      ip: req.ip,
+    })
+    return { ok: true }
+  })
+
+  app.post('/users', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
+    const { phone, password, nickname, roleIds } = createUserBody.parse(req.body)
+    if (await app.prisma.user.findUnique({ where: { phone } })) {
+      return reply.code(409).send({ message: '该手机号已注册，可直接登录或重置密码' })
+    }
+
+    let targetRoles = await app.prisma.role.findMany({ where: { id: { in: roleIds } } })
+    if (roleIds.length > 0 && targetRoles.length !== new Set(roleIds).size) {
+      return reply.code(400).send({ message: '包含不存在的角色' })
+    }
+    if (roleIds.length === 0) {
+      const userRole = await app.prisma.role.findUnique({ where: { code: 'USER' } })
+      targetRoles = userRole ? [userRole] : []
+    }
+
+    try {
+      const created = await app.prisma.user.create({
+        data: {
+          phone,
+          passwordHash: hashPassword(password),
+          nickname: nickname || `用户${phone.slice(-4)}`,
+          roles: { create: targetRoles.map((r) => ({ roleId: r.id })) },
+        },
+        include: { roles: { include: { role: { select: { id: true, code: true, name: true } } } } },
+      })
+      await writeAudit(app.prisma, {
+        actorId: req.currentUser!.id,
+        action: 'user.create',
+        targetType: 'user',
+        targetId: created.id,
+        detail: { phone: created.phone, roleCodes: created.roles.map((r) => r.role.code) },
+        ip: req.ip,
+      })
+      return reply.code(201).send({
+        user: {
+          id: created.id,
+          phone: created.phone,
+          nickname: created.nickname,
+          status: created.status,
+          createdAt: created.createdAt,
+          lastLoginAt: created.lastLoginAt,
+          roles: created.roles.map((r) => r.role),
+        },
+      })
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2002') {
+        return reply.code(409).send({ message: '该手机号已注册，可直接登录或重置密码' })
+      }
+      throw err
+    }
+  })
+
+  app.post('/users/:id/reset-password', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const { newPassword } = adminResetPasswordBody.parse(req.body)
+    const target = await app.prisma.user.findUnique({ where: { id } })
+    if (!target) return reply.code(404).send({ message: '用户不存在' })
+    await app.prisma.user.update({
+      where: { id },
+      data: { passwordHash: hashPassword(newPassword), tokenVersion: { increment: 1 } },
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'user.password.reset',
+      targetType: 'user',
+      targetId: id,
       ip: req.ip,
     })
     return { ok: true }
