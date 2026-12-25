@@ -1448,9 +1448,14 @@ export function AuditPanel() {
   const pageSize = 20
 
   useEffect(() => {
-    const t = window.setTimeout(() => { setKeyword(keywordInput.trim()); setPage(1) }, 300)
+    const t = window.setTimeout(() => {
+      const next = keywordInput.trim()
+      if (next === keyword) return
+      setKeyword(next)
+      setPage(1)
+    }, 300)
     return () => window.clearTimeout(t)
-  }, [keywordInput])
+  }, [keywordInput, keyword])
 
   const loadLogs = useCallback(async () => {
     setLoading(true)
