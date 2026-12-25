@@ -11,12 +11,13 @@ pageKey：`advisor-sample-library`　对应文件：`docs/dev-rules/advisor-samp
 - 角色与 CRUD 边界：`SampleLibrary` 组件内部**没有任何 `isOwner` 或角色判断**，只要通过 `menu.advisor` 进入页面，就能看到并使用全部按钮（含一键入库 MaxKB、启用守卫自动同步、立即同步、一键重试）。页面**没有**样例的新增、编辑、删除、上传、导入或导出功能，也没有确认弹窗。
 - 返回路径：页头左上角 `← 返回 AI 总部` 按钮调 `onBackToHub()`，固定 `setPage('ai-hq')`。
 - 规则解析：pageKey `advisor-sample-library` 在 `DIRECT_PAGE_RULE_PAGES` 中按 `'ai-sample-library'` 纯 page 映射，`label` 为 `'AI总部 → 报告样例库'`。左侧 A/B/C/D 样例切换（`activeLetter`）与右侧 `markdown`/`docx` tab 不拆 `subTab` 规则。
+- **当前运行时必现崩溃（2026-12-26 热更包 CDP 活体实测确认）**：尽管 `resolveDevRuleKey` 映射与规则 `.md` 文件均已就绪，但只要 `page='ai-sample-library'` 实际渲染 `<SampleLibrary>`，首帧 `useMemo` 即抛 `ReferenceError: process is not defined`，触发根级防白屏兜底（`[renderer] root render failed`），用户看到整页「页面未能加载」；**当前活体无法在该页正常打开界面，也无法停留后点开顶栏「开发规则」弹窗**（规则映射本身已用单测验证返回 `advisor-sample-library`）。
 
 ## 2. 流程框架与上下游衔接
 
 - 双栏布局与本地状态：`activeLetter` 初值 `'A'`（A/B/C/D 四张卡片可选），右侧预览 tab 初值 `'markdown'`（按钮 `📄 Markdown 原文`）或 `'docx'`（按钮 `📦 .docx 二进制`）。本页没有多级分类树，左侧就是 A/B/C/D 四张样例概览卡（`usePanelCollapse('sample-list')` 控制列表折叠）。
-- 数据源与文件路径解析（`src/shared/sampleLibrary.ts`）：定义在 `SAMPLE_DEFINITIONS`（L78–133），文件位于 `artifacts/online-advisor-parity/sample-{A,B,C,D}-*.{md,docx}`，加载入口 `loadSampleLibrary()`（L179–195）。目录解析依次尝试 `process.cwd()`、`__dirname` 逐级上溯、`process.resourcesPath`（L145–171）——这决定了在开发态（项目根 cwd）能找到仓库内 `artifacts/`，而打包安装后若 `process.resourcesPath` 下未带该目录会读不到文件。
-- 渲染层直接 `node:fs` 读取（特殊现状）：`SampleLibrary.tsx`（L65、L112）在渲染进程里直接 import 并使用 `node:fs` 读目录和 markdown 文本，**没有走** preload 已暴露的 `ai-sample-library:list` IPC（`preload.ts:224`）。因此改动列表加载逻辑时不能只改 `src/main` 的 `ai-sample-library:list` handler 就以为前端生效，必须同时看 `SampleLibrary.tsx` 里的 `node:fs` 直读路径。
+- 数据源与文件路径解析（`src/shared/sampleLibrary.ts`）：定义在 `SAMPLE_DEFINITIONS`（L78–133），文件位于 `artifacts/online-advisor-parity/sample-{A,B,C,D}-*.{md,docx}`，加载入口 `loadSampleLibrary()`（L179–195）。目录解析 `resolveArtifactDir()`（L145–171）依次拼 `process.cwd()`（L149 第一行即执行）、`typeof __dirname === 'string' ? __dirname : process.cwd()`（L153）逐级上溯、`process.resourcesPath`（L161）。这套路径解析**只适用于主进程或 Node/tsx 脚本环境**（如仓库根 cwd 下的 verify 工具），**不适用于 Vite 渲染层产物**。
+- 崩溃根因（源码级真值，纠正「渲染层 Node 直读可用」的旧假设）：`src/shared/sampleLibrary.ts` L14 顶层 `import { existsSync, readFileSync, statSync } from 'node:fs'`；`SampleLibrary.tsx`（L21–32）直接从 `../shared/sampleLibrary` import `loadSampleLibrary` / `loadSampleMarkdown`，并在 L65 首行渲染 `useMemo(() => loadSampleLibrary(), [])` 同步调用 → 进入 `resolveArtifactDir()` L149 `process.cwd()`。**打包/热更后的渲染层 bundle 没有 Node `process` 全局**，因此在第一行 `process.cwd()` 就抛 `ReferenceError: process is not defined`（Vite 把 `node:fs`/`node:path` 外部化或 shim 后同样无法在浏览器上下文执行真实文件 IO），根本走不到 `existsSync`/`readFileSync`。preload 已暴露的 `ai-sample-library:list` IPC（`preload.ts:224`）目前**没有被 `SampleLibrary` 调用**，且仅有列表还不够（还缺 markdown 正文读取 IPC）。
 - 样例元数据与一致性校验：
   - 四张卡片说明（`LETTER_DESCRIPTIONS`，L38–43）：A `全部证据完整 + 利润达标`、B `合规证据偏短（< 8 字符）`、C `成本过重，定价不可行`、D `23 evidence 全未核验`。
   - 卡片还展示 letter、decision、title、毛利率%、悲观利润$、`DIRECT` 以及 `⚠️ 失败门禁：` 列表（L549–574）；4 种决策枚举见 `SAMPLE_DECISION_TOKENS`（`sampleLibrary.ts:21-43`）。
@@ -44,7 +45,7 @@ pageKey：`advisor-sample-library`　对应文件：`docs/dev-rules/advisor-samp
 ## 3. 硬门禁与禁止事项
 
 - 权限与环境边界：`pageAllowed('ai-sample-library')`（`menu.advisor`）与入口卡片 `hasPermission(..., 'menu.advisor')` 不得移除。本页的 `sample-library-kb:*`、`kbGuardian:*` IPC handler（`main.ts:3212-3233`）在主进程**没有额外做 isOwner/角色校验**，因此前端门禁是唯一拦截非授权成员触发 MaxKB 写入/守卫变更的关口——不要把入库、守卫按钮对所有人无差别开放到无 `menu.advisor` 的页面。若产品要求收紧为仅主帐号可点入库，必须前后端一起加校验并更新本规则。
-- 渲染层 `node:fs` 直读限制：本页依赖渲染进程 Node 集成直接读 `artifacts/online-advisor-parity/` 文件；修改打包配置（`electron-builder` `files`/`extraResources`/`asar`）时若不把 `artifacts/online-advisor-parity` 打进去或排除在 asar 外，安装版会出现「报告 markdown 缺失」。若要把直读改为 `ai-sample-library:list` IPC，需保持相同的 `SampleDefinition` 返回结构并处理路径解析差异。
+- 渲染层 Node 依赖崩溃硬门禁（修复方向与现状不得混淆）：**禁止**在渲染层组件或会被渲染层 import 的共享模块顶层/同步渲染路径中调用 `process.cwd()`、`process.resourcesPath`、`__dirname` 或执行 `node:fs` 文件 IO。正确修复方向是把 `artifacts/online-advisor-parity` 的目录解析、列表与 markdown 读取全部下沉到**主进程 IPC**（复用/完善 `ai-sample-library:list` 并补齐 markdown 正文读取通道，或复用 `resolveSampleLibraryArtifactDir` 的主进程侧逻辑），渲染层只通过 `window.desktop` 异步取数并渲染 loading/错误态；同时检查 `electron-builder` `files`/`extraResources`/`asar` 配置确保安装版 `process.resourcesPath/artifacts/online-advisor-parity` 真实存在（安装版若缺目录，主进程侧才返回「报告 markdown 缺失: ...」）。在完成该修复并通过活体复验前，任何文档/汇报都**不得声称本页当前可正常打开**。
 - 入库部分失败不得谎报全成功（重要已知缺陷口径）：`ingest` 遇单文件失败只往 `errors` 数组（元素为 `{ file: string; error: string }`，`SampleLibraryKbIngestor.ts:51`）塞错误而**不抛异常**，前端 `SampleLibrary.tsx:209-219` 把 `result.errors.length` 存进 `summary.errors` 数字字段，只要不抛异常就渲染 `✅ 入库完成 · 上传 … · 错误 {errors} · 耗时 …ms · 目标 …`。修改结果展示时**必须**在 `summary.errors > 0`（即 `result.errors.length > 0`）时显示为部分失败/警告态，不能把「错误 N」藏在 `✅ 入库完成` 里误导用户以为 6 个文件全部入库成功；同时不要假装实现了自动回滚（当前无回滚，已上传的文件留在 MaxKB）。
 - `preview()` 非纯本地事实：不得向用户承诺「预览绝不触网」——`preview` 会调 `ensureAgentKb('sourcing')` 访问 MaxKB。
 - 守卫 `syncMode` 被重置陷阱：在修复 `launch` / `ensure` 重置 `syncMode` 的问题前，规则事实必须写清「点『🔄 立即同步』会把硬同步重置回软同步」；若产品要求「立即同步保持当前模式」，正确改法是 `launch` 区分「首次 ensure 初始化」与「已存在技能只 runNow 不覆写 syncMode」，并同步修改本条款，而不是在前端点按钮前偷偷再发一次 `kbGuardian.update` 打补丁。
@@ -52,8 +53,9 @@ pageKey：`advisor-sample-library`　对应文件：`docs/dev-rules/advisor-samp
 
 ## 4. 错误文案与持久化边界
 
-- 加载与文档校验文案：
-  - 加载中 `加载中…`；加载失败 `加载失败：{sample.error}`（底层抛错原文为 `报告 markdown 缺失: ...`、`读取失败: ...`、`未知样例: ...`，见 `sampleLibrary.ts:212-220`）。
+- 当前首帧崩溃时的真实错误文案与行为（已实测）：渲染进程 console 报错 `ReferenceError: process is not defined` 与 `[renderer] root render failed ReferenceError: process is not defined`（附带 `resolveArtifactDir`/`loadSampleLibrary` 压缩后栈帧）；根级 ErrorBoundary 整页替换为 `页面未能加载`、说明 `已阻止界面白屏。请点击“重新加载”；若问题再次出现，系统会保留错误信息用于修复。` 与按钮 `重新加载`；崩溃重载后落回默认页 `ie-browser`（`sessionStorage['yd:last-page']` 被重置为 `'ie-browser'`）。因此**当前在活体上打不开本页顶栏开发规则弹窗不是规则未注册，而是本页组件先崩溃**。
+- 样例正文加载与文档校验文案（仅在 Node `process`/`fs` 可用的运行环境下才会走到的代码路径，当前渲染层先崩在 L65）：
+  - 加载中 `加载中…`；加载失败 `加载失败：{sample.error}`。`loadSampleMarkdown`（`sampleLibrary.ts:209-222`）对缺失/读失败**返回 `LoadError` 对象而非 throw**：`未知样例: {letter}`、`报告 markdown 缺失: {meta.markdownPath}`、`读取失败: {err.message}`（均带 `meta`）。但 `SampleLibrary.tsx` L111–116 把调用包在 `Promise.resolve().then(() => { ... })` 里且**未挂 `.catch()`**——若 `loadSampleLibrary()`（L210）在 `resolveArtifactDir()` 抛异常（例如 `process` 未定义但 L65 被绕过），会变成未处理 Promise rejection 且 `loading` 永远停在 `true`，这是修复 L65 时必须一并补 `.catch()` 的连带缺陷。
   - 一致性校验：`✅ 决策可追溯：...` / `⚠️ 决策可追溯失败：{reason}`；附录与 6 部分徽标为 `✅ 附录` / `⚠️ 附录`、`✅ 6 部分` / `⚠️ 6 部分`。
   - 页脚统计 markdown / docx 存在数量，并展示参考文档链接 `docs/选品分析师-报告样例库.md`。
 - `.docx` 打开文案真值表：`正在调起系统应用打开 .docx …`、`当前环境未注入 openDocx API（开发模式下可手动打开文件）`、`✅ 已调起系统应用打开：{docxFile}`、`⚠️ 打开失败：{err}（路径：{path}）`、`⚠️ 异常：{msg}`。主进程 `open-docx` 前置校验抛错：`filePath 缺失`、`文件不存在：{filePath}`。

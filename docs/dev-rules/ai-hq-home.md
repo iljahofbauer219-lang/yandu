@@ -11,7 +11,7 @@ pageKey：`ai-hq-home`　对应文件：`docs/dev-rules/ai-hq-home.md`
 - DOM 结构与样式：`<section className="ai-crossborder-page">`，头部 `<h2>AI总部</h2><p>管理与服务功能入口</p>`，卡片列表容器 `<div className="ai-crossborder-entries">`。共 **15 张卡片**，全部用 `ai-crossborder-card clickable` 与 `<em className="ready">进入</em>`（外链卡为「打开」类语义但同样带 `ready`），其中 **11 张**外包 `{hasPermission(profile, '<权限码>') && ...}`，**4 张不包 `hasPermission`**（仅靠外层 `menu.hq` 门禁）。
 - 栏目记忆边界：`src/renderer/sectionMemory.ts` 中 `SECTION_HOME_PAGES['ai-hq'] = 'ai-hq'`，`SECTION_MEMBER_PAGES['ai-hq'] = ['ai-hq', 'system-admin', 'finance', 'ai-support', 'feishu', 'amazon-data-source', 'llm-keys', 'article-crawler', 'ai-tasks', 'ai-sample-library', 'dashboard']`（注意：成员列表**不含** `linduo-mall`、`bailian-mall` 和 `compliance-knowledge`，从这三个页点侧栏「AI总部」会直接回 `ai-hq` 首页，而非按记忆留在原页）。侧栏 `system-admin` 另有权限/分流规则（`system-admin-*` 4 篇），本篇只覆盖 `page='ai-hq'` 入口页本身。
 
-## 2. 流程框架与上下游衔接（15 张卡全量清单）
+## 2. 流程框架与上下游衔接
 
 按源码顺序逐张列出（标题 → 权限包裹 → 点击行为与目标）：
 1. `AI财务` → `hasPermission(profile, 'menu.hq.finance')` → `setPage('finance')`。目标在 App.tsx L2883 挂载 `<section className="content-page">` 标题 `财务成本利润台账` + `<EmptyState .../>`（静态空态台账页，未接真实财务数据流）。

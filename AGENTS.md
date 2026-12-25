@@ -69,7 +69,7 @@
 | `hq-amazon-data-source` | AI总部 → Amazon 数据源（`page='amazon-data-source'`，组件 `AmazonDataSourcePage`，从 `llm-keys` 页进入） | `docs/dev-rules/hq-amazon-data-source.md` |
 | `hq-linduo-mall` | AI总部 → Linduo 模型广场（`page='linduo-mall'`，组件 `LinduoModelMallPage`，28 模型目录与分配/偏好弹窗） | `docs/dev-rules/hq-linduo-mall.md` |
 | `hq-bailian-mall` | AI总部 → 百炼模型广场（`page='bailian-mall'`，组件 `BailianModelMallPage`，24 模型静态目录浏览） | `docs/dev-rules/hq-bailian-mall.md` |
-| `advisor-sample-library` | AI总部 → 报告样例库（`page='ai-sample-library'`，组件 `SampleLibrary`，权限 `menu.advisor`，A/B/C/D 样例与 MaxKB 入库守卫） | `docs/dev-rules/advisor-sample-library.md` |
+| `advisor-sample-library` | AI总部 → 报告样例库（`page='ai-sample-library'`，组件 `SampleLibrary`，权限 `menu.advisor`，A/B/C/D 样例与 MaxKB 入库守卫；当前渲染层直调 `process.cwd()` 首帧崩溃待修） | `docs/dev-rules/advisor-sample-library.md` |
 
 ## 常用校验命令
 

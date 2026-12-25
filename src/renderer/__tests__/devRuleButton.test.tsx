@@ -222,10 +222,12 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
       expect(doc.match(/^## /gm)).toHaveLength(4)
-      expect(doc).toContain('## 1. 页面定位与代码锚点')
-      expect(doc).toContain('## 2. 流程框架与上下游衔接')
-      expect(doc).toContain('## 3. 硬门禁与禁止事项')
-      expect(doc).toContain('## 4. 错误文案与持久化边界')
+      expect(doc.match(/^## .*$/gm)).toEqual([
+        '## 1. 页面定位与代码锚点',
+        '## 2. 流程框架与上下游衔接',
+        '## 3. 硬门禁与禁止事项',
+        '## 4. 错误文案与持久化边界'
+      ])
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }
