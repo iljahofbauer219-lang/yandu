@@ -1,4 +1,5 @@
-export interface Topic { href: string; slug: string; title: string; desc: string }
+export interface TopicItem { href: string; text: string }
+export interface Topic { group: string; sdk?: string; items: TopicItem[] }
 export const TOPICS: Topic[] = [
   {
     "group": "热门站点",

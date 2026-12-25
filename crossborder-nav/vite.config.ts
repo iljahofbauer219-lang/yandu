@@ -24,5 +24,21 @@ export default defineConfig({
   server: {
     port: 5173,
     host: '0.0.0.0',
+    proxy: {
+      '/nav-api': {
+        target: 'http://127.0.0.1:8790',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/nav-api/, '/api'),
+      },
+    },
+  },
+  preview: {
+    proxy: {
+      '/nav-api': {
+        target: 'http://127.0.0.1:8790',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/nav-api/, '/api'),
+      },
+    },
   },
 })

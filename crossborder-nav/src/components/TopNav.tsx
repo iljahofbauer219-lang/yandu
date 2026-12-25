@@ -1,4 +1,5 @@
 import type { NavItem } from '../data/_topNav'
+import { useAuth } from '../auth/AuthContext'
 
 interface Props {
   items: NavItem[]
@@ -6,10 +7,23 @@ interface Props {
   base: string
   /** 当前所在专页，按钮加浅橙光环 */
   active?: 'tools'
+  /** 当前高亮的子导航 key */
+  activeKey?: string
   onOpenTools: () => void
   /** 「首页」站内 SPA 跳回首页（base 指向的部署根） */
   onHome: () => void
+  /** 子页与账户入口跳转（不传时退化为普通链接） */
+  onNavigate?: (key: string) => void
 }
+
+const SUB_LINKS: { key: string; label: string }[] = [
+  { key: 'learn', label: '学习网' },
+  { key: 'news', label: '最新跨境资讯' },
+  { key: 'mechanism', label: '平台机制' },
+  { key: 'video', label: '视频学习' },
+  { key: 'submit', label: '网址投稿' },
+  { key: 'pricing', label: '会员套餐' },
+]
 
 function ToolboxIcon() {
   return (
@@ -31,40 +45,97 @@ function SparkleIcon() {
   )
 }
 
-export function TopNav({ items, base, active, onOpenTools, onHome }: Props) {
-  const onTools = active === 'tools'
+export function TopNav({ items, base, active, activeKey, onOpenTools, onHome, onNavigate }: Props) {
+  const onTools = active === 'tools' || activeKey === 'tools'
+  const { user, logout, canAccessAdmin } = useAuth()
+
+  const go = (e: React.MouseEvent, key: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    if (key === 'home') onHome()
+    else if (key === 'tools') onOpenTools()
+    else onNavigate?.(key)
+  }
+
   return (
-    <header className="yd-top">
-      <div className="yd-top-inner">
-        <a className="yd-brand" href={base} title="砚都跨境导航">
-          <span className="yd-brand-mark" aria-hidden="true">⛵</span>
-          <b>砚都跨境导航</b>
-        </a>
-        {items.map((it) => (
-          <a key={it.label} className="yd-home" href={base} onClick={(e) => { e.preventDefault(); onHome() }}>
-            {it.label}
+    <>
+      <header className="yd-top">
+        <div className="yd-top-inner">
+          <a className="yd-brand" href={base} title="砚都跨境导航" onClick={(e) => go(e, 'home')}>
+            <span className="yd-brand-mark" aria-hidden="true">⛵</span>
+            <b>砚都跨境导航</b>
           </a>
-        ))}
-        <div className="yd-actions">
-          <a
-            className={`yd-btn yd-btn--solid${onTools ? ' is-current' : ''}`}
-            href={`${base}tools/`}
-            aria-current={onTools ? 'page' : undefined}
-            title="跨境工具"
-            onClick={(e) => {
-              e.preventDefault()
-              onOpenTools()
-            }}
-          >
-            <ToolboxIcon />
-            跨境工具
-          </a>
-          <button type="button" className="yd-btn yd-btn--soft" title="AI应用">
-            <SparkleIcon />
-            AI应用
-          </button>
+          {items.map((it) => (
+            <a key={it.label} className="yd-home" href={base} onClick={(e) => { e.preventDefault(); onHome() }}>
+              {it.label}
+            </a>
+          ))}
+          <div className="yd-actions">
+            <a
+              className={`yd-btn yd-btn--solid${onTools ? ' is-current' : ''}`}
+              href={`${base}tools/`}
+              aria-current={onTools ? 'page' : undefined}
+              title="跨境工具"
+              onClick={(e) => go(e, 'tools')}
+            >
+              <ToolboxIcon />
+              跨境工具
+            </a>
+            <button type="button" className="yd-btn yd-btn--soft yd-btn--ai" title="AI应用">
+              <SparkleIcon />
+              AI应用
+            </button>
+            {user ? (
+              <span className="yd-user-box">
+                <a
+                  className="yd-user-name"
+                  href={`${base}submit/`}
+                  title={`${user.phone}（点击查看我的投稿）`}
+                  onClick={(e) => go(e, 'submit')}
+                >
+                  {user.nickname || user.phone}
+                </a>
+                <button type="button" className="yd-logout" onClick={() => { logout(); onHome() }}>
+                  退出
+                </button>
+              </span>
+            ) : (
+              <a
+                className={`yd-btn yd-btn--soft${activeKey === 'login' ? ' is-current' : ''}`}
+                href={`${base}login/`}
+                onClick={(e) => go(e, 'login')}
+              >
+                登录 / 注册
+              </a>
+            )}
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+      <nav className="yd-subnav" aria-label="平台功能">
+        <div className="yd-subnav-inner">
+          {SUB_LINKS.map((it) => (
+            <a
+              key={it.key}
+              className={`yd-subnav-link${activeKey === it.key ? ' is-active' : ''}`}
+              href={`${base}${it.key}/`}
+              aria-current={activeKey === it.key ? 'page' : undefined}
+              onClick={(e) => go(e, it.key)}
+            >
+              {it.label}
+            </a>
+          ))}
+          {canAccessAdmin && (
+            <a
+              className={`yd-subnav-link yd-subnav-link--admin${activeKey === 'admin' ? ' is-active' : ''}`}
+              href={`${base}admin/`}
+              aria-current={activeKey === 'admin' ? 'page' : undefined}
+              onClick={(e) => go(e, 'admin')}
+            >
+              后台管理
+            </a>
+          )}
+        </div>
+      </nav>
+    </>
   )
 }

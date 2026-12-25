@@ -1,0 +1,310 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ArticleCategory {
+  NEWS
+  MECHANISM
+  LEARN
+}
+
+enum CategoryKind {
+  PLATFORM
+  TOOL
+}
+
+enum SiteOrigin {
+  SEED
+  ADMIN
+  USER
+}
+
+enum SiteStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum EntitlementStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+model User {
+  id             String          @id @default(cuid())
+  phone          String          @unique @db.VarChar(11)
+  passwordHash   String
+  nickname       String?
+  avatarUrl      String?
+  status         UserStatus      @default(ACTIVE)
+  tokenVersion   Int             @default(0)
+  lastLoginAt    DateTime?
+  roles          UserRole[]
+  reviewedSites  NavSite[]       @relation("SiteReviewer")
+  submittedSites NavSite[]       @relation("SiteSubmitter")
+  articles       Article[]
+  orders         Order[]
+  entitlements   Entitlement[]
+  auditLogs      AuditLog[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  name        String
+  description String?
+  isSystem    Boolean          @default(false)
+  users       UserRole[]
+  permissions RolePermission[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@map("roles")
+}
+
+model Permission {
+  id        String           @id @default(cuid())
+  code      String           @unique
+  name      String
+  groupName String
+  roles     RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model SmsCode {
+  id         String    @id @default(cuid())
+  phone      String    @db.VarChar(11)
+  codeHash   String
+  scene      String    @default("REGISTER")
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, scene, createdAt])
+  @@map("sms_codes")
+}
+
+model NavCategory {
+  id        String       @id @default(cuid())
+  kind      CategoryKind
+  code      String       @unique
+  name      String
+  sort      Int          @default(0)
+  enabled   Boolean      @default(true)
+  sites     NavSite[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@map("nav_categories")
+}
+
+model NavSite {
+  id          String        @id @default(cuid())
+  categoryId  String
+  category    NavCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  name        String
+  url         String        @default("")
+  href        String        @default("")
+  logo        String        @default("")
+  desc        String        @default("")
+  guide       String        @default("")
+  slug        String?
+  origin      SiteOrigin    @default(ADMIN)
+  status      SiteStatus    @default(APPROVED)
+  sort        Int           @default(0)
+  submitterId String?
+  submitter   User?         @relation("SiteSubmitter", fields: [submitterId], references: [id], onDelete: SetNull)
+  reviewedById String?
+  reviewer    User?         @relation("SiteReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewNote  String?
+  reviewedAt  DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([categoryId, name])
+  @@index([categoryId, status])
+  @@index([status])
+  @@map("nav_sites")
+}
+
+model Article {
+  id          String          @id @default(cuid())
+  category    ArticleCategory
+  title       String
+  summary     String?
+  coverUrl    String?
+  contentHtml String          @db.Text
+  sourceName  String?
+  sourceUrl   String?
+  tags        String[]        @default([])
+  isFeatured  Boolean         @default(false)
+  status      ContentStatus   @default(DRAFT)
+  publishedAt DateTime?
+  authorId    String?
+  author      User?           @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  sort        Int             @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([category, status, publishedAt])
+  @@map("articles")
+}
+
+model Course {
+  id          String        @id @default(cuid())
+  title       String
+  summary     String?
+  coverUrl    String?
+  level       String?
+  category    String?
+  isFree      Boolean       @default(true)
+  priceCents  Int           @default(0)
+  status      ContentStatus @default(DRAFT)
+  sort        Int           @default(0)
+  lessons     Lesson[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("courses")
+}
+
+model Lesson {
+  id          String   @id @default(cuid())
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  videoUrl    String
+  durationSec Int?
+  content     String?  @db.Text
+  isFree      Boolean  @default(true)
+  sort        Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([courseId, sort])
+  @@map("lessons")
+}
+
+model Plan {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  name        String
+  description String?
+  priceCents  Int
+  currency    String    @default("CNY")
+  durationDays Int
+  features    String[]  @default([])
+  active      Boolean   @default(true)
+  sort        Int       @default(0)
+  orders      Order[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("plans")
+}
+
+model Order {
+  id              String          @id @default(cuid())
+  orderNo         String          @unique
+  userId          String
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId          String
+  plan            Plan            @relation(fields: [planId], references: [id], onDelete: Restrict)
+  amountCents     Int
+  currency        String          @default("CNY")
+  status          OrderStatus     @default(PENDING)
+  channel         String?
+  channelTradeNo  String?         @unique
+  paidAt          DateTime?
+  expiresAt       DateTime?
+  entitlements    Entitlement[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([userId, status])
+  @@map("orders")
+}
+
+model Entitlement {
+  id          String            @id @default(cuid())
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId      String?
+  orderId     String?
+  order       Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  featureCode String
+  startsAt    DateTime          @default(now())
+  endsAt      DateTime?
+  status      EntitlementStatus @default(ACTIVE)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@unique([userId, featureCode])
+  @@index([userId, status])
+  @@map("entitlements")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  targetType String?
+  targetId   String?
+  detail     Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}

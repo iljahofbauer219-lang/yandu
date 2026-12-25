@@ -1,0 +1,180 @@
+import { createHash } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { hashPassword, verifyPassword } from '../../auth/password.js'
+import { authenticate } from '../../auth/guards.js'
+import { PHONE_REGEX } from '../../rbac/permissions.js'
+import type { SmsSender } from '../../sms/sender.js'
+import { SmsSendError } from '../../sms/sender.js'
+
+const phoneSchema = z.string().regex(PHONE_REGEX, '请输入 11 位大陆手机号（1 开头）')
+const passwordSchema = z.string().min(8, '密码至少 8 位').max(72, '密码最多 72 位')
+const codeSchema = z.string().regex(/^\d{6}$/, '验证码须为 6 位数字')
+const sceneSchema = z.enum(['REGISTER', 'RESET_PASSWORD'])
+
+const smsCodeBody = z.object({ phone: phoneSchema, scene: sceneSchema })
+const registerBody = z.object({ phone: phoneSchema, code: codeSchema, password: passwordSchema })
+const loginBody = z.object({ phone: phoneSchema, password: z.string().min(1, '请输入密码').max(72) })
+const resetBody = z.object({ phone: phoneSchema, code: codeSchema, password: passwordSchema })
+
+const CODE_TTL_MS = 5 * 60 * 1000
+const CODE_RESEND_INTERVAL_MS = 60 * 1000
+const CODE_DAILY_LIMIT = 10
+const CODE_MAX_ATTEMPTS = 5
+
+function hashSmsCode(code: string, jwtSecret: string): string {
+  return createHash('sha256').update(`${jwtSecret}:${code}`).digest('hex')
+}
+
+async function verifySmsCode(prisma: FastifyInstance['prisma'], jwtSecret: string, phone: string, scene: string, code: string) {
+  const record = await prisma.smsCode.findFirst({
+    where: { phone, scene, consumedAt: null },
+    orderBy: { createdAt: 'desc' },
+  })
+  if (!record || record.expiresAt.getTime() < Date.now()) {
+    throw Object.assign(new Error('验证码不存在或已过期'), { statusCode: 400 })
+  }
+  if (record.attempts >= CODE_MAX_ATTEMPTS) {
+    throw Object.assign(new Error('验证码错误次数过多，请重新获取'), { statusCode: 429 })
+  }
+  const actual = hashSmsCode(code, jwtSecret)
+  if (actual !== record.codeHash) {
+    await prisma.smsCode.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } })
+    throw Object.assign(new Error('验证码不正确'), { statusCode: 400 })
+  }
+  await prisma.smsCode.update({ where: { id: record.id }, data: { consumedAt: new Date() } })
+}
+
+async function loadPublicUser(prisma: FastifyInstance['prisma'], userId: string) {
+  const u = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    include: { roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } },
+  })
+  return {
+    id: u.id,
+    phone: u.phone,
+    nickname: u.nickname,
+    status: u.status,
+    roles: u.roles.map((r) => r.role.code),
+    permissions: Array.from(new Set(u.roles.flatMap((r) => r.role.permissions.map((p) => p.permission.code)))),
+  }
+}
+
+export interface AuthRouteOptions {
+  smsSender: SmsSender
+  jwtExpiresIn: string
+  jwtSecret: string
+}
+
+export async function registerAuthRoutes(app: FastifyInstance, opts: AuthRouteOptions) {
+  app.post('/auth/sms-code', async (req, reply) => {
+    const { phone, scene } = smsCodeBody.parse(req.body)
+    const now = new Date()
+
+    const existing = await app.prisma.user.findUnique({ where: { phone } })
+    if (scene === 'REGISTER' && existing) {
+      return reply.code(409).send({ message: '该手机号已注册，请直接登录' })
+    }
+    if (scene === 'RESET_PASSWORD' && !existing) {
+      return reply.code(400).send({ message: '该手机号尚未注册' })
+    }
+
+    const latest = await app.prisma.smsCode.findFirst({
+      where: { phone, scene },
+      orderBy: { createdAt: 'desc' },
+    })
+    if (latest && now.getTime() - latest.createdAt.getTime() < CODE_RESEND_INTERVAL_MS) {
+      const retryAfterSec = Math.ceil((latest.createdAt.getTime() + CODE_RESEND_INTERVAL_MS - now.getTime()) / 1000)
+      return reply.code(429).send({ message: `发送太频繁，请 ${retryAfterSec} 秒后再试`, retryAfterSec })
+    }
+
+    const dayStart = new Date(now)
+    dayStart.setUTCHours(0, 0, 0, 0)
+    const todayCount = await app.prisma.smsCode.count({ where: { phone, scene, createdAt: { gte: dayStart } } })
+    if (todayCount >= CODE_DAILY_LIMIT) {
+      return reply.code(429).send({ message: '今日验证码发送次数已达上限' })
+    }
+
+    const code = String(Math.floor(100000 + Math.random() * 900000))
+    try {
+      await opts.smsSender.sendVerificationCode(phone, code)
+    } catch (err) {
+      if (err instanceof SmsSendError) return reply.code(502).send({ message: err.message })
+      throw err
+    }
+
+    await app.prisma.smsCode.create({
+      data: {
+        phone,
+        scene,
+        codeHash: hashSmsCode(code, opts.jwtSecret),
+        expiresAt: new Date(now.getTime() + CODE_TTL_MS),
+      },
+    })
+    return { ok: true, expiresInSec: CODE_TTL_MS / 1000, resendIntervalSec: CODE_RESEND_INTERVAL_MS / 1000 }
+  })
+
+  app.post('/auth/register', async (req, reply) => {
+    const { phone, code, password } = registerBody.parse(req.body)
+    if (await app.prisma.user.findUnique({ where: { phone } })) {
+      return reply.code(409).send({ message: '该手机号已注册，请直接登录' })
+    }
+    await verifySmsCode(app.prisma, opts.jwtSecret, phone, 'REGISTER', code)
+
+    const userRole = await app.prisma.role.findUniqueOrThrow({ where: { code: 'USER' } })
+    try {
+      const user = await app.prisma.user.create({
+        data: {
+          phone,
+          passwordHash: hashPassword(password),
+          nickname: `用户${phone.slice(-4)}`,
+          roles: { create: [{ roleId: userRole.id }] },
+        },
+      })
+      await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
+      const token = await reply.jwtSign(
+        { sub: user.id, phone: user.phone, tokenVersion: user.tokenVersion },
+        { expiresIn: opts.jwtExpiresIn },
+      )
+      return { token, user: await loadPublicUser(app.prisma, user.id) }
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2002') {
+        return reply.code(409).send({ message: '该手机号已注册，请直接登录' })
+      }
+      throw err
+    }
+  })
+
+  app.post('/auth/login', async (req, reply) => {
+    const { phone, password } = loginBody.parse(req.body)
+    const user = await app.prisma.user.findUnique({ where: { phone } })
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return reply.code(401).send({ message: '手机号或密码错误' })
+    }
+    if (user.status !== 'ACTIVE') {
+      return reply.code(403).send({ message: '账号已被停用，请联系管理员' })
+    }
+    await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
+    const token = await reply.jwtSign(
+      { sub: user.id, phone: user.phone, tokenVersion: user.tokenVersion },
+      { expiresIn: opts.jwtExpiresIn },
+    )
+    return { token, user: await loadPublicUser(app.prisma, user.id) }
+  })
+
+  app.post('/auth/reset-password', async (req, reply) => {
+    const { phone, code, password } = resetBody.parse(req.body)
+    const user = await app.prisma.user.findUnique({ where: { phone } })
+    if (!user) return reply.code(400).send({ message: '该手机号尚未注册' })
+    await verifySmsCode(app.prisma, opts.jwtSecret, phone, 'RESET_PASSWORD', code)
+    await app.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: hashPassword(password), tokenVersion: { increment: 1 } },
+    })
+    return { ok: true }
+  })
+
+  app.get('/auth/me', { preHandler: authenticate }, async (req) => {
+    return { user: await loadPublicUser(app.prisma, req.currentUser!.id) }
+  })
+}

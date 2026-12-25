@@ -1,0 +1,418 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { requirePermissions } from '../../auth/guards.js'
+import { PERMISSIONS } from '../../rbac/permissions.js'
+import { writeAudit } from '../audit.js'
+import { httpUrlSchema, logoSchema } from '../sites/routes.js'
+
+const idParams = z.object({ id: z.string().min(1) })
+const pagingQuery = z.object({
+  keyword: z.string().trim().max(80).optional().default(''),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+})
+
+export async function registerAdminRoutes(app: FastifyInstance) {
+  // ---------- 用户管理 ----------
+  app.get('/users', { preHandler: requirePermissions('user:manage') }, async (req) => {
+    const { keyword, page, pageSize } = pagingQuery.parse(req.query)
+    const statusRaw = (req.query as { status?: string }).status
+    const where = {
+      ...(keyword ? { OR: [{ phone: { contains: keyword } }, { nickname: { contains: keyword } }] } : {}),
+      ...(statusRaw === 'ACTIVE' || statusRaw === 'DISABLED' ? { status: statusRaw as 'ACTIVE' | 'DISABLED' } : {}),
+    }
+    const [total, users] = await Promise.all([
+      app.prisma.user.count({ where }),
+      app.prisma.user.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: { roles: { include: { role: { select: { id: true, code: true, name: true } } } } },
+      }),
+    ])
+    return {
+      total,
+      page,
+      pageSize,
+      users: users.map((u) => ({
+        id: u.id,
+        phone: u.phone,
+        nickname: u.nickname,
+        status: u.status,
+        createdAt: u.createdAt,
+        lastLoginAt: u.lastLoginAt,
+        roles: u.roles.map((r) => r.role),
+      })),
+    }
+  })
+
+  app.patch('/users/:id/status', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const { status } = z.object({ status: z.enum(['ACTIVE', 'DISABLED']) }).parse(req.body)
+    if (id === req.currentUser!.id && status === 'DISABLED') {
+      return reply.code(400).send({ message: '不能停用当前登录的管理员账号' })
+    }
+    const target = await app.prisma.user.findUnique({ where: { id } })
+    if (!target) return reply.code(404).send({ message: '用户不存在' })
+    const updated = await app.prisma.user.update({
+      where: { id },
+      data: { status, tokenVersion: { increment: 1 } },
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: status === 'DISABLED' ? 'user.disable' : 'user.enable',
+      targetType: 'user',
+      targetId: id,
+      ip: req.ip,
+    })
+    return { user: { id: updated.id, phone: updated.phone, status: updated.status } }
+  })
+
+  app.put('/users/:id/roles', { preHandler: requirePermissions('user:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const { roleIds } = z.object({ roleIds: z.array(z.string()).max(20) }).parse(req.body)
+    const roles = await app.prisma.role.findMany({ where: { id: { in: roleIds } } })
+    if (roles.length !== new Set(roleIds).size) return reply.code(400).send({ message: '包含不存在的角色' })
+
+    const target = await app.prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: true } } } })
+    if (!target) return reply.code(404).send({ message: '用户不存在' })
+    const hadSuper = target.roles.some((r) => r.role.code === 'SUPER_ADMIN')
+    const willHaveSuper = roles.some((r) => r.code === 'SUPER_ADMIN')
+    if (id === req.currentUser!.id && hadSuper && !willHaveSuper) {
+      return reply.code(400).send({ message: '不能移除自己的超级管理员角色' })
+    }
+    if (hadSuper && !willHaveSuper) {
+      const superCount = await app.prisma.user.count({
+        where: { status: 'ACTIVE', roles: { some: { role: { code: 'SUPER_ADMIN' } } } },
+      })
+      if (superCount <= 1) return reply.code(400).send({ message: '系统至少保留一名超级管理员' })
+    }
+
+    await app.prisma.$transaction([
+      app.prisma.userRole.deleteMany({ where: { userId: id } }),
+      app.prisma.userRole.createMany({ data: roleIds.map((roleId) => ({ userId: id, roleId })) }),
+      app.prisma.user.update({ where: { id }, data: { tokenVersion: { increment: 1 } } }),
+    ])
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'user.roles.update',
+      targetType: 'user',
+      targetId: id,
+      detail: { roleCodes: roles.map((r) => r.code) },
+      ip: req.ip,
+    })
+    return { ok: true }
+  })
+
+  // ---------- 角色与权限管理 ----------
+  app.get('/permissions', { preHandler: requirePermissions('role:manage') }, async () => {
+    const rows = await app.prisma.permission.findMany({ orderBy: { code: 'asc' } })
+    return { permissions: rows, catalog: PERMISSIONS }
+  })
+
+  app.get('/roles', { preHandler: requirePermissions('role:manage') }, async () => {
+    const roles = await app.prisma.role.findMany({
+      orderBy: { createdAt: 'asc' },
+      include: { permissions: { include: { permission: true } }, _count: { select: { users: true } } },
+    })
+    return {
+      roles: roles.map((r) => ({
+        id: r.id,
+        code: r.code,
+        name: r.name,
+        description: r.description,
+        isSystem: r.isSystem,
+        userCount: r._count.users,
+        permissions: r.permissions.map((p) => p.permission.code),
+      })),
+    }
+  })
+
+  app.post('/roles', { preHandler: requirePermissions('role:manage') }, async (req, reply) => {
+    const body = z.object({
+      code: z.string().regex(/^[A-Z][A-Z0-9_]{1,31}$/, '角色编码须为 2-32 位大写字母/数字/下划线且以字母开头'),
+      name: z.string().trim().min(1).max(40),
+      description: z.string().trim().max(200).default(''),
+      permissionCodes: z.array(z.string()).max(50).default([]),
+    }).parse(req.body)
+    const perms = await app.prisma.permission.findMany({ where: { code: { in: body.permissionCodes } } })
+    if (perms.length !== new Set(body.permissionCodes).size) {
+      return reply.code(400).send({ message: '包含未知权限码' })
+    }
+    const role = await app.prisma.role.create({
+      data: {
+        code: body.code,
+        name: body.name,
+        description: body.description,
+        isSystem: false,
+        permissions: { create: perms.map((p) => ({ permissionId: p.id })) },
+      },
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'role.create',
+      targetType: 'role',
+      targetId: role.id,
+      detail: { code: role.code, permissionCodes: body.permissionCodes },
+      ip: req.ip,
+    })
+    return reply.code(201).send({ role: { id: role.id, code: role.code } })
+  })
+
+  app.put('/roles/:id', { preHandler: requirePermissions('role:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const body = z.object({
+      name: z.string().trim().min(1).max(40).optional(),
+      description: z.string().trim().max(200).optional(),
+      permissionCodes: z.array(z.string()).max(50).optional(),
+    }).parse(req.body)
+    const role = await app.prisma.role.findUnique({ where: { id } })
+    if (!role) return reply.code(404).send({ message: '角色不存在' })
+    if (role.code === 'SUPER_ADMIN' && body.permissionCodes !== undefined) {
+      return reply.code(400).send({ message: '超级管理员角色的权限锁定，不能修改' })
+    }
+    const perms = body.permissionCodes
+      ? await app.prisma.permission.findMany({ where: { code: { in: body.permissionCodes } } })
+      : []
+    if (body.permissionCodes && perms.length !== new Set(body.permissionCodes).size) {
+      return reply.code(400).send({ message: '包含未知权限码' })
+    }
+    await app.prisma.$transaction(async (tx) => {
+      await tx.role.update({
+        where: { id },
+        data: { ...(body.name ? { name: body.name } : {}), ...(body.description !== undefined ? { description: body.description } : {}) },
+      })
+      if (body.permissionCodes) {
+        await tx.rolePermission.deleteMany({ where: { roleId: id } })
+        await tx.rolePermission.createMany({ data: perms.map((p) => ({ roleId: id, permissionId: p.id })) })
+      }
+      await tx.user.updateMany({ where: { roles: { some: { roleId: id } } }, data: { tokenVersion: { increment: 1 } } })
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'role.update',
+      targetType: 'role',
+      targetId: id,
+      detail: body,
+      ip: req.ip,
+    })
+    return { ok: true }
+  })
+
+  app.delete('/roles/:id', { preHandler: requirePermissions('role:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const role = await app.prisma.role.findUnique({ where: { id } })
+    if (!role) return reply.code(404).send({ message: '角色不存在' })
+    if (role.isSystem) return reply.code(400).send({ message: '内置系统角色不可删除' })
+    await app.prisma.role.delete({ where: { id } })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: 'role.delete',
+      targetType: 'role',
+      targetId: id,
+      detail: { code: role.code },
+      ip: req.ip,
+    })
+    return { ok: true }
+  })
+
+  // ---------- 分栏管理 ----------
+  app.get('/categories', { preHandler: requirePermissions('category:manage') }, async () => {
+    const categories = await app.prisma.navCategory.findMany({
+      orderBy: [{ kind: 'asc' }, { sort: 'asc' }],
+      include: { _count: { select: { sites: true } } },
+    })
+    return {
+      categories: categories.map((c) => ({
+        id: c.id, code: c.code, name: c.name, kind: c.kind, sort: c.sort, enabled: c.enabled, siteCount: c._count.sites,
+      })),
+    }
+  })
+
+  app.post('/categories', { preHandler: requirePermissions('category:manage') }, async (req, reply) => {
+    const body = z.object({
+      kind: z.enum(['PLATFORM', 'TOOL']),
+      name: z.string().trim().min(1, '请填写分栏名称').max(40),
+      code: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/).optional(),
+      sort: z.number().int().min(0).default(100),
+      enabled: z.boolean().default(true),
+    }).parse(req.body)
+    const code = body.code ?? `custom-${Date.now().toString(36)}`
+    const exists = await app.prisma.navCategory.findUnique({ where: { code } })
+    if (exists) return reply.code(409).send({ message: '分栏编码已存在' })
+    const created = await app.prisma.navCategory.create({
+      data: { code, name: body.name, kind: body.kind, sort: body.sort, enabled: body.enabled },
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id, action: 'category.create', targetType: 'category', targetId: created.id, detail: { name: body.name }, ip: req.ip,
+    })
+    return reply.code(201).send({ category: created })
+  })
+
+  app.patch('/categories/:id', { preHandler: requirePermissions('category:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const body = z.object({
+      name: z.string().trim().min(1).max(40).optional(),
+      sort: z.number().int().min(0).optional(),
+      enabled: z.boolean().optional(),
+    }).parse(req.body)
+    const existing = await app.prisma.navCategory.findUnique({ where: { id } })
+    if (!existing) return reply.code(404).send({ message: '分栏不存在' })
+    const updated = await app.prisma.navCategory.update({ where: { id }, data: body })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id, action: 'category.update', targetType: 'category', targetId: id, detail: body, ip: req.ip,
+    })
+    return { category: updated }
+  })
+
+  app.delete('/categories/:id', { preHandler: requirePermissions('category:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const count = await app.prisma.navSite.count({ where: { categoryId: id } })
+    if (count > 0) return reply.code(400).send({ message: `分栏下还有 ${count} 个网址，请先移走或删除后再删分栏` })
+    await app.prisma.navCategory.delete({ where: { id } }).catch(() => null)
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id, action: 'category.delete', targetType: 'category', targetId: id, ip: req.ip,
+    })
+    return { ok: true }
+  })
+
+  // ---------- 网址内容管理（管理员手工添加，直接上架） ----------
+  const siteWriteSchema = z.object({
+    categoryId: z.string().min(1),
+    name: z.string().trim().min(1, '请填写名称').max(80),
+    url: httpUrlSchema,
+    desc: z.string().trim().max(500).default(''),
+    logo: logoSchema,
+    guide: z.string().trim().max(2000).default(''),
+    sort: z.number().int().min(0).default(0),
+  })
+
+  app.get('/sites', { preHandler: requirePermissions('site:manage') }, async (req) => {
+    const { keyword, page, pageSize } = pagingQuery.parse(req.query)
+    const q = req.query as { categoryId?: string; status?: string }
+    const where = {
+      ...(keyword ? { name: { contains: keyword } } : {}),
+      ...(q.categoryId ? { categoryId: q.categoryId } : {}),
+      ...(q.status === 'APPROVED' || q.status === 'PENDING' || q.status === 'REJECTED' ? { status: q.status as 'APPROVED' | 'PENDING' | 'REJECTED' } : {}),
+    }
+    const [total, sites] = await Promise.all([
+      app.prisma.navSite.count({ where }),
+      app.prisma.navSite.findMany({
+        where,
+        orderBy: [{ category: { sort: 'asc' } }, { sort: 'asc' }, { createdAt: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: { category: { select: { id: true, name: true } } },
+      }),
+    ])
+    return { total, page, pageSize, sites }
+  })
+
+  app.post('/sites', { preHandler: requirePermissions('site:manage') }, async (req, reply) => {
+    const body = siteWriteSchema.parse(req.body)
+    const cat = await app.prisma.navCategory.findUnique({ where: { id: body.categoryId } })
+    if (!cat) return reply.code(400).send({ message: '分栏不存在' })
+    const dup = await app.prisma.navSite.findUnique({
+      where: { categoryId_name: { categoryId: cat.id, name: body.name } },
+    })
+    if (dup) return reply.code(409).send({ message: '该分栏下已存在同名网址' })
+
+    const created = await app.prisma.navSite.create({
+      data: {
+        categoryId: cat.id,
+        name: body.name,
+        url: body.url,
+        href: body.url,
+        logo: body.logo,
+        desc: body.desc,
+        guide: body.guide,
+        sort: body.sort,
+        origin: 'ADMIN',
+        status: 'APPROVED',
+        reviewedById: req.currentUser!.id,
+        reviewedAt: new Date(),
+      },
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id, action: 'site.create', targetType: 'site', targetId: created.id, detail: { name: body.name, url: body.url }, ip: req.ip,
+    })
+    return reply.code(201).send({ site: created })
+  })
+
+  app.patch('/sites/:id', { preHandler: requirePermissions('site:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const body = siteWriteSchema.partial().parse(req.body)
+    const existing = await app.prisma.navSite.findUnique({ where: { id } })
+    if (!existing) return reply.code(404).send({ message: '网址不存在' })
+    if (body.categoryId || body.name) {
+      const dup = await app.prisma.navSite.findUnique({
+        where: { categoryId_name: { categoryId: body.categoryId ?? existing.categoryId, name: body.name ?? existing.name } },
+      })
+      if (dup && dup.id !== id) return reply.code(409).send({ message: '该分栏下已存在同名网址' })
+    }
+    const updated = await app.prisma.navSite.update({
+      where: { id },
+      data: { ...body, ...(body.url ? { href: existing.origin === 'SEED' ? existing.href : body.url } : {}) },
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id, action: 'site.update', targetType: 'site', targetId: id, detail: body, ip: req.ip,
+    })
+    return { site: updated }
+  })
+
+  app.delete('/sites/:id', { preHandler: requirePermissions('site:manage') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    await app.prisma.navSite.delete({ where: { id } }).catch(() => null)
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id, action: 'site.delete', targetType: 'site', targetId: id, ip: req.ip,
+    })
+    return { ok: true }
+  })
+
+  // ---------- 投稿审核队列 ----------
+  app.get('/submissions', { preHandler: requirePermissions('submission:review') }, async (req) => {
+    const q = req.query as { status?: string }
+    const status = q.status === 'APPROVED' || q.status === 'REJECTED' || q.status === 'ALL' ? q.status : 'PENDING'
+    const submissions = await app.prisma.navSite.findMany({
+      where: { origin: 'USER', ...(status === 'ALL' ? {} : { status }) },
+      orderBy: { createdAt: 'asc' },
+      include: {
+        category: { select: { id: true, name: true } },
+        submitter: { select: { id: true, phone: true, nickname: true } },
+      },
+    })
+    return { submissions }
+  })
+
+  app.post('/submissions/:id/review', { preHandler: requirePermissions('submission:review') }, async (req, reply) => {
+    const { id } = idParams.parse(req.params)
+    const body = z.object({
+      decision: z.enum(['APPROVED', 'REJECTED']),
+      reviewNote: z.string().trim().max(300).default(''),
+    }).parse(req.body)
+    if (body.decision === 'REJECTED' && !body.reviewNote) {
+      return reply.code(400).send({ message: '驳回投稿须填写审核意见' })
+    }
+    const target = await app.prisma.navSite.findUnique({ where: { id } })
+    if (!target || target.origin !== 'USER') return reply.code(404).send({ message: '投稿不存在' })
+    const updated = await app.prisma.navSite.update({
+      where: { id },
+      data: {
+        status: body.decision,
+        reviewNote: body.reviewNote || (body.decision === 'APPROVED' ? '审核通过' : ''),
+        reviewedById: req.currentUser!.id,
+        reviewedAt: new Date(),
+      },
+    })
+    await writeAudit(app.prisma, {
+      actorId: req.currentUser!.id,
+      action: body.decision === 'APPROVED' ? 'submission.approve' : 'submission.reject',
+      targetType: 'site',
+      targetId: id,
+      detail: { reviewNote: body.reviewNote },
+      ip: req.ip,
+    })
+    return { submission: updated }
+  })
+}

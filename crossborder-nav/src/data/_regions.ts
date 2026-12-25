@@ -1,4 +1,4 @@
-export interface Site { name: string; desc: string; logo: string; href: string }
+export interface Site { name: string; desc: string; logo: string; href: string; guide?: string }
 export interface Region { title: string; sites: Site[] }
 export const REGIONS: Region[] = [
   {

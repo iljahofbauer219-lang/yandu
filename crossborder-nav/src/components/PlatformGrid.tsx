@@ -49,7 +49,9 @@ export function PlatformGrid({ regions, query, onOpenDetail, onClearQuery }: Pro
                 <li key={s.name}>
                   <a
                     className="yd-card"
-                    href={detail ? `platform/${detail.slug}` : undefined}
+                    href={detail ? `platform/${detail.slug}` : s.href || undefined}
+                    target={!detail && s.href ? '_blank' : undefined}
+                    rel={!detail && s.href ? 'noopener noreferrer' : undefined}
                     title={s.desc || s.name}
                     onClick={detail
                       ? (e) => {
@@ -59,19 +61,21 @@ export function PlatformGrid({ regions, query, onOpenDetail, onClearQuery }: Pro
                       : undefined}
                   >
                     <span className="yd-logo">
-                      <img
-                        src={s.logo}
-                        alt={s.name}
-                        loading="lazy"
-                        onError={(e) => {
-                          // logo 加载失败 → 显示文字占位
-                          const t = e.currentTarget
-                          t.style.display = 'none'
-                          const fb = t.parentElement?.querySelector('.yd-logo-fallback')
-                          if (fb) (fb as HTMLElement).style.display = 'flex'
-                        }}
-                      />
-                      <span className="yd-logo-fallback" style={{ display: 'none' }}>
+                      {s.logo && (
+                        <img
+                          src={s.logo}
+                          alt={s.name}
+                          loading="lazy"
+                          onError={(e) => {
+                            // logo 加载失败 → 显示文字占位
+                            const t = e.currentTarget
+                            t.style.display = 'none'
+                            const fb = t.parentElement?.querySelector('.yd-logo-fallback')
+                            if (fb) (fb as HTMLElement).style.display = 'flex'
+                          }}
+                        />
+                      )}
+                      <span className="yd-logo-fallback" style={{ display: s.logo ? 'none' : 'flex' }}>
                         {s.name.slice(0, 2)}
                       </span>
                     </span>

@@ -1,0 +1,208 @@
+/* ===== 多用户平台扩展样式（依赖 global.css 的 --brand 等变量） ===== */
+
+.yd-actions { margin-left: auto; }
+.yd-subnav {
+  position: sticky; top: 64px; z-index: 25;
+  background: #fff; border-bottom: 1px solid var(--line);
+}
+.yd-subnav-inner {
+  max-width: 1240px; margin: 0 auto; padding: 0 32px;
+  display: flex; align-items: center; gap: 24px;
+  height: 40px; overflow-x: auto; scrollbar-width: none;
+}
+.yd-subnav-inner::-webkit-scrollbar { display: none; }
+.yd-subnav-link {
+  font-size: 14px; color: var(--ink-2); white-space: nowrap; flex-shrink: 0;
+  height: 40px; display: inline-flex; align-items: center;
+  border-bottom: 2px solid transparent; transition: color .15s, border-color .15s;
+}
+.yd-subnav-link:hover, .yd-subnav-link.is-active { color: var(--brand); border-color: var(--brand); }
+.yd-subnav-link.is-active { font-weight: 600; }
+.yd-subnav-link--admin { margin-left: auto; color: var(--brand); }
+
+/* 原有区域胶囊栏下移避让子导航 */
+.yd-tabs { top: 104px; }
+.yd-section { scroll-margin-top: 176px; }
+
+.yd-user-box { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px; }
+.yd-user-name { color: var(--brand); font-weight: 600; font-size: 14px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yd-logout { font-size: 12px; color: var(--ink-3); padding: 4px 6px; border-radius: 6px; }
+.yd-logout:hover { color: var(--brand); background: var(--brand-50); }
+
+/* 通用面板 / 表单 */
+.yd-panel {
+  background: var(--white); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 20px 24px; margin-bottom: 20px;
+  box-shadow: 0 2px 8px -6px rgba(0, 0, 0, .08);
+}
+.yd-panel-title { margin: 0 0 14px; font-size: 18px; font-weight: 700; color: var(--ink); }
+.yd-muted { color: var(--ink-3); font-size: 13px; }
+.yd-small { font-size: 12px; }
+.yd-strong { font-weight: 600; color: var(--ink); }
+.yd-nowrap { white-space: nowrap; }
+.yd-break { word-break: break-all; }
+.yd-link { color: var(--brand); font-size: 13px; }
+.yd-link:hover { text-decoration: underline; }
+.yd-link-btn { color: var(--brand); font-size: 13px; padding: 4px 8px; border-radius: 6px; margin-right: 4px; }
+.yd-link-btn:hover { background: var(--brand-50); }
+.yd-link-btn.yd-danger { color: #d92d20; }
+.yd-link-btn.yd-danger:hover { background: #fef3f2; }
+
+.yd-form { display: flex; flex-direction: column; gap: 16px; }
+.yd-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
+.yd-span-2 { grid-column: span 2; }
+.yd-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.yd-input {
+  height: 40px; padding: 0 12px; border: 1px solid #dcdfe6; border-radius: 8px;
+  font-size: 14px; color: var(--ink); background: #fff; font-family: inherit; width: 100%;
+}
+.yd-input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(255, 106, 0, .12); }
+.yd-textarea { height: 160px; padding: 10px 12px; resize: vertical; line-height: 1.7; }
+.yd-select-sm { width: auto; min-width: 130px; }
+.yd-sort-input { width: 84px; }
+.yd-inline-edit { height: 34px; max-width: 200px; }
+.yd-code-row { display: flex; gap: 10px; }
+.yd-code-btn { flex-shrink: 0; height: 40px; }
+.yd-code-btn:disabled, .yd-btn:disabled { opacity: .55; cursor: not-allowed; }
+.yd-submit-btn { justify-content: center; width: 100%; height: 44px; font-size: 16px; }
+.yd-inline-btn { margin-left: 12px; height: 32px; font-size: 13px; padding: 0 12px; }
+.yd-actions-row { display: flex; gap: 10px; }
+.yd-inline-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+
+.yd-alert { padding: 11px 14px; border-radius: 8px; font-size: 13.5px; margin-bottom: 14px; line-height: 1.6; }
+.yd-alert--error { background: #fef3f2; border: 1px solid #fecdca; color: #b42318; }
+.yd-alert--ok { background: #ecfdf3; border: 1px solid #abefc6; color: #067647; }
+.yd-alert--info { background: var(--brand-50); border: 1px solid var(--brand-100); color: #9a3412; }
+
+.yd-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+.yd-search-inline { max-width: 320px; }
+.yd-login-gate, .yd-empty-box { text-align: center; padding: 40px 24px; }
+.yd-login-gate h3, .yd-empty-box h3 { margin-bottom: 10px; font-size: 18px; }
+.yd-login-gate p, .yd-empty-box p { margin-bottom: 18px; }
+.yd-actions .is-current { box-shadow: 0 0 0 3px var(--brand-100); }
+
+/* 登录卡片 */
+.yd-auth-wrap { display: flex; justify-content: center; }
+.yd-auth-card { width: 100%; max-width: 440px; padding: 28px 32px; }
+.yd-auth-tabs { display: flex; gap: 8px; margin-bottom: 22px; border-bottom: 1px solid var(--line); }
+.yd-auth-tab { flex: 1; padding: 10px 0; font-size: 15px; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.yd-auth-tab.is-active { color: var(--brand); font-weight: 600; border-color: var(--brand); }
+.yd-auth-tip { margin-top: 16px; text-align: center; line-height: 1.6; }
+
+/* 徽标 */
+.yd-badge {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px;
+  font-size: 12px; background: #f2f4f7; color: var(--ink-2); white-space: nowrap;
+}
+.yd-badge--ok { background: #ecfdf3; color: #067647; }
+.yd-badge--pending { background: var(--brand-50); color: var(--brand); }
+.yd-badge--bad { background: #fef3f2; color: #b42318; }
+.yd-badge--lock { background: #fff7ed; color: #c2410c; }
+
+/* 表格 */
+.yd-table-wrap { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; }
+.yd-table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 680px; }
+.yd-table th, .yd-table td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.yd-table th { background: #fafbfc; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.yd-table tbody tr:last-child td { border-bottom: 0; }
+.yd-check-group { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.yd-check { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+
+/* 文章列表与详情 */
+.yd-article-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.yd-article-card { margin-bottom: 0; display: flex; flex-direction: column; gap: 10px; transition: box-shadow .18s, border-color .18s; }
+.yd-article-card:hover { border-color: var(--brand-100); box-shadow: 0 10px 24px -16px rgba(255, 106, 0, .4); }
+.yd-article-meta { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--ink-3); }
+.yd-article-title { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.4; }
+.yd-article-title a:hover { color: var(--brand); }
+.yd-article-summary { color: var(--ink-2); font-size: 14px; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.yd-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.yd-tag { font-size: 12px; color: var(--brand); background: var(--brand-50); padding: 2px 8px; border-radius: 4px; }
+.yd-article-detail { max-width: 900px; margin: 0 auto; padding: 28px 36px; }
+.yd-article-actions { display: flex; justify-content: space-between; margin-bottom: 18px; }
+.yd-article-lead { background: #fafbfc; border-left: 3px solid var(--brand); padding: 12px 16px; color: var(--ink-2); border-radius: 0 8px 8px 0; margin-bottom: 20px; }
+.yd-rich-text { font-size: 15.5px; line-height: 1.95; color: #2b3038; word-break: break-word; }
+.yd-rich-text h1, .yd-rich-text h2, .yd-rich-text h3 { margin: 24px 0 12px; color: var(--ink); }
+.yd-rich-text p { margin: 0 0 14px; }
+.yd-rich-text ul, .yd-rich-text ol { padding-left: 22px; margin: 0 0 16px; }
+.yd-rich-text li { list-style: disc; margin-bottom: 4px; }
+.yd-rich-text ol li { list-style: decimal; }
+.yd-rich-text img { max-width: 100%; height: auto; border-radius: 8px; }
+.yd-rich-text a { color: var(--brand); text-decoration: underline; }
+.yd-rich-text blockquote { border-left: 4px solid var(--brand-100); background: #fffaf5; padding: 10px 16px; margin: 0 0 16px; color: var(--ink-2); }
+
+/* 视频学习 */
+.yd-video-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+.yd-video-sidebar { display: flex; flex-direction: column; gap: 10px; }
+.yd-course-item {
+  text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; transition: border-color .15s, background .15s;
+}
+.yd-course-item:hover { border-color: var(--brand-100); }
+.yd-course-item.is-active { border-color: var(--brand); background: var(--brand-50); }
+.yd-course-title { font-size: 15px; font-weight: 600; color: var(--ink); }
+.yd-course-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--ink-3); }
+.yd-player-box { margin: 16px 0 20px; border-radius: 10px; overflow: hidden; background: #111; }
+.yd-player { width: 100%; max-height: 480px; display: block; background: #000; }
+.yd-now-playing { display: flex; justify-content: space-between; padding: 10px 14px; background: #1f2329; color: #fff; font-size: 13px; }
+.yd-section-subtitle { font-size: 16px; margin: 16px 0 10px; }
+.yd-lesson-list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.yd-lesson-row {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+  background: #fff; border-bottom: 1px solid var(--line); text-align: left;
+}
+.yd-lesson-list li:last-child .yd-lesson-row { border-bottom: 0; }
+.yd-lesson-row:hover { background: #fffaf5; }
+.yd-lesson-row.is-active { background: var(--brand-50); }
+.yd-lesson-idx { width: 24px; height: 24px; border-radius: 50%; background: #f2f4f7; display: grid; place-items: center; font-size: 12px; color: var(--ink-2); flex-shrink: 0; }
+.yd-lesson-name { flex: 1; min-width: 0; font-size: 14px; color: var(--ink); }
+
+/* 套餐 */
+.yd-plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; margin-bottom: 24px; }
+.yd-plan-card { display: flex; flex-direction: column; gap: 12px; margin-bottom: 0; }
+.yd-plan-card h3 { font-size: 18px; }
+.yd-plan-price { font-size: 32px; font-weight: 800; color: var(--brand); }
+.yd-plan-price small { font-size: 13px; font-weight: 400; color: var(--ink-3); }
+.yd-plan-features { display: flex; flex-direction: column; gap: 8px; color: var(--ink-2); font-size: 14px; margin: 6px 0 12px; }
+
+/* 后台布局 */
+.yd-admin-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; align-items: start; }
+.yd-admin-side {
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px;
+  display: flex; flex-direction: column; gap: 4px; position: sticky; top: 120px;
+}
+.yd-admin-menu {
+  text-align: left; padding: 11px 14px; border-radius: 8px; font-size: 14px; color: var(--ink-2);
+  transition: background .15s, color .15s;
+}
+.yd-admin-menu:hover { background: var(--brand-50); color: var(--brand); }
+.yd-admin-menu.is-active { background: var(--brand); color: #fff; font-weight: 600; }
+.yd-admin-body { min-width: 0; }
+.yd-admin-body .yd-panel { padding: 18px 20px; }
+.yd-subcards .yd-panel { padding: 16px 18px; }
+.yd-review-row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.yd-review-row .yd-input { flex: 1; min-width: 160px; }
+.yd-review-row .yd-btn { flex-shrink: 0; }
+.yd-lesson-edit-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(200px, 2fr) auto auto; gap: 10px; align-items: center; margin-bottom: 10px; }
+
+@media (max-width: 960px) {
+  .yd-video-layout, .yd-admin-layout { grid-template-columns: 1fr; }
+  .yd-admin-side { position: static; flex-direction: row; overflow-x: auto; }
+  .yd-admin-menu { white-space: nowrap; }
+}
+
+@media (max-width: 768px) {
+  .yd-btn--ai { display: none; }
+  .yd-top-inner { gap: 10px; }
+  .yd-actions { margin-left: auto; gap: 6px; }
+  .yd-subnav-inner { padding: 0 16px; gap: 18px; }
+  .yd-user-box { gap: 2px; }
+  .yd-user-name { max-width: 74px; }
+  .yd-form-grid { grid-template-columns: 1fr; }
+  .yd-span-2 { grid-column: span 1; }
+  .yd-article-grid { grid-template-columns: 1fr; }
+  .yd-panel { padding: 16px; }
+  .yd-article-detail { padding: 20px 16px; }
+  .yd-lesson-edit-row { grid-template-columns: 1fr; }
+  .yd-review-row { flex-wrap: wrap; }
+}

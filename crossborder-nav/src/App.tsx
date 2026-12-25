@@ -14,24 +14,48 @@ import { SiteFooter } from './components/SiteFooter'
 import { PlatformDetailPage } from './components/PlatformDetailPage'
 import { RouteArcs } from './components/RouteArcs'
 import { ToolsPage } from './components/ToolsPage'
+import { AuthProvider } from './auth/AuthContext'
+import { usePublicNav } from './api/usePublicNav'
+import { AuthPage } from './pages/AuthPage'
+import { SubmitPage } from './pages/SubmitPage'
+import { ArticlesPage, ArticleDetailPage } from './pages/ArticlesPage'
+import { VideoPage } from './pages/VideoPage'
+import { PricingPage } from './pages/PricingPage'
+import { AdminPage } from './pages/AdminPage'
 
-// ===== 迷你路由：/nav/platform/{slug} → 详情页，/nav/tools/ → 跨境工具专页，其余 → 首页 =====
+type FeaturePage = 'login' | 'submit' | 'learn' | 'news' | 'mechanism' | 'video' | 'pricing' | 'admin'
+
+// ===== 迷你路由：/nav/platform/{slug} → 详情页，/nav/tools/ → 工具页，/nav/<feature>/ → 平台功能页，其余 → 首页 =====
 type Route =
   | { page: 'home' }
   | { page: 'platform'; slug: string; home: string }
   | { page: 'tools'; home: string }
+  | { page: 'article'; id: string; home: string }
+  | { page: FeaturePage; home: string }
+
+const FEATURE_PAGES: FeaturePage[] = ['login', 'submit', 'learn', 'news', 'mechanism', 'video', 'pricing', 'admin']
+
+function withSlash(dir: string) {
+  return dir.endsWith('/') ? dir : `${dir}/`
+}
 
 function parseRoute(): Route {
   const path = window.location.pathname
   const m = path.match(/^(.*)\/platform\/([\w-]+)\/?$/)
   if (m && findDetailBySlug(m[2])) {
-    const home = m[1].endsWith('/') ? m[1] : `${m[1]}/`
-    return { page: 'platform', slug: m[2], home }
+    return { page: 'platform', slug: m[2], home: withSlash(m[1]) }
   }
   const t = path.match(/^(.*)\/tools\/?$/)
   if (t) {
-    const home = t[1].endsWith('/') ? t[1] : `${t[1]}/`
-    return { page: 'tools', home }
+    return { page: 'tools', home: withSlash(t[1]) }
+  }
+  const a = path.match(/^(.*)\/article\/([\w-]+)\/?$/)
+  if (a) {
+    return { page: 'article', id: a[2], home: withSlash(a[1]) }
+  }
+  const f = path.match(/^(.*)\/([\w-]+)\/?$/)
+  if (f && FEATURE_PAGES.includes(f[2] as FeaturePage)) {
+    return { page: f[2] as FeaturePage, home: withSlash(f[1]) }
   }
   return { page: 'home' }
 }
@@ -47,10 +71,11 @@ function homeBaseOf(): string {
   return p.endsWith('/') ? p : `${p}/`
 }
 
-export default function App() {
+function AppInner() {
   const [query, setQuery] = useState('')
   const [activeRegion, setActiveRegion] = useState<string>('热门平台')
   const [route, setRoute] = useState<Route>(parseRoute)
+  const dbNav = usePublicNav()
 
   useEffect(() => {
     const onPop = () => setRoute(parseRoute())
@@ -58,11 +83,45 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
+  const home = route.page === 'home' ? homeBaseOf() : route.home
+  const onOpenTools = () => navigate(`${home}tools/`)
+  const onHome = () => { navigate(home); window.scrollTo({ top: 0 }) }
+  const onNavigate = (key: string) => {
+    if (key === 'home') { onHome(); return }
+    if (key === 'tools') { onOpenTools(); return }
+    window.scrollTo({ top: 0 })
+    navigate(`${home}${key}/`)
+  }
+
+  // 合并数据库已启用的平台分栏与已过审网址（按名称去重；接口不可达或仅种子数据时与纯静态完全一致）
+  const mergedRegions = useMemo(() => {
+    if (!dbNav.length) return REGIONS
+    const list = REGIONS.map((r) => ({ title: r.title, sites: [...r.sites] }))
+    for (const dc of dbNav.filter((c) => c.kind === 'PLATFORM')) {
+      let target = list.find((r) => r.title === dc.name)
+      if (!target) {
+        target = { title: dc.name, sites: [] }
+        list.push(target)
+      }
+      for (const s of dc.sites) {
+        if (target.sites.some((x) => x.name === s.name)) continue
+        target.sites.push({
+          name: s.name,
+          desc: s.desc || '',
+          logo: s.logo || '',
+          href: s.href && s.href.startsWith('http') ? s.href : s.url,
+          guide: s.guide || '',
+        })
+      }
+    }
+    return list.filter((r) => r.sites.length > 0)
+  }, [dbNav])
+
   // 全局搜索：跨区域匹配 name / desc
   const filteredRegions = useMemo(() => {
-    if (!query.trim()) return REGIONS
+    if (!query.trim()) return mergedRegions
     const q = query.trim().toLowerCase()
-    return REGIONS.map((r) => ({
+    return mergedRegions.map((r) => ({
       ...r,
       sites: r.sites.filter(
         (s) =>
@@ -70,9 +129,10 @@ export default function App() {
           (s.desc || '').toLowerCase().includes(q),
       ),
     })).filter((r) => r.sites.length > 0)
-  }, [query])
+  }, [query, mergedRegions])
 
-  // 详情页分支：/nav/platform/{slug}
+  const shellProps = { base: home, onBack: onHome, onOpenTools, onNavigate }
+
   if (route.page === 'platform') {
     const detail = findDetailBySlug(route.slug)
     if (detail) {
@@ -80,30 +140,54 @@ export default function App() {
         <PlatformDetailPage
           detail={detail}
           base={route.home}
-          onBack={() => navigate(route.home)}
+          onBack={onHome}
         />
       )
     }
   }
 
-  // 工具专页分支：/nav/tools/
   if (route.page === 'tools') {
-    return (
-      <ToolsPage
-        base={route.home}
-        onBack={() => navigate(route.home)}
-        onOpenTools={() => navigate(`${route.home}tools/`)}
-      />
-    )
+    return <ToolsPage base={route.home} onBack={onHome} onOpenTools={onOpenTools} onNavigate={onNavigate} />
+  }
+
+  if (route.page === 'login') {
+    return <AuthPage {...shellProps} onDone={onHome} />
+  }
+
+  if (route.page === 'submit') {
+    return <SubmitPage {...shellProps} />
+  }
+
+  if (route.page === 'learn' || route.page === 'news' || route.page === 'mechanism') {
+    const category = route.page === 'learn' ? 'LEARN' : route.page === 'news' ? 'NEWS' : 'MECHANISM'
+    return <ArticlesPage {...shellProps} category={category} onOpenArticle={(id) => navigate(`${home}article/${id}`)} />
+  }
+
+  if (route.page === 'article') {
+    return <ArticleDetailPage id={route.id} {...shellProps} />
+  }
+
+  if (route.page === 'video') {
+    return <VideoPage {...shellProps} />
+  }
+
+  if (route.page === 'pricing') {
+    return <PricingPage {...shellProps} />
+  }
+
+  if (route.page === 'admin') {
+    return <AdminPage {...shellProps} />
   }
 
   return (
     <div className="app yd">
       <TopNav
         items={TOP_NAV}
-        base={homeBaseOf()}
-        onOpenTools={() => navigate(`${homeBaseOf()}tools/`)}
-        onHome={() => navigate(homeBaseOf())}
+        base={home}
+        activeKey="home"
+        onOpenTools={onOpenTools}
+        onHome={onHome}
+        onNavigate={onNavigate}
       />
 
       <header className="yd-hero">
@@ -121,7 +205,7 @@ export default function App() {
 
       <nav className="yd-tabs" aria-label="区域">
         <div className="yd-tabs-inner">
-          {REGIONS.map((r) => (
+          {mergedRegions.map((r) => (
             <button
               key={r.title}
               type="button"
@@ -146,12 +230,7 @@ export default function App() {
         <PlatformGrid
           regions={filteredRegions}
           query={query}
-          onOpenDetail={(slug) => {
-            const home = window.location.pathname.endsWith('/')
-              ? window.location.pathname
-              : `${window.location.pathname}/`
-            navigate(`${home}platform/${slug}`)
-          }}
+          onOpenDetail={(slug) => navigate(`${home}platform/${slug}`)}
           onClearQuery={() => setQuery('')}
         />
       </main>
@@ -159,5 +238,13 @@ export default function App() {
       <TopicList topics={TOPICS} />
       <SiteFooter footer={FOOTER} />
     </div>
+  )
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AppInner />
+    </AuthProvider>
   )
 }

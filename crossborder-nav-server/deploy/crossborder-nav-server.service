@@ -1,0 +1,17 @@
+[Unit]
+Description=Crossborder Nav API Server (crossborder-nav-server)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/crossborder-nav-server
+EnvironmentFile=/etc/crossborder-nav-server.env
+ExecStart=/usr/bin/node /opt/crossborder-nav-server/dist/src/server.js
+Restart=on-failure
+RestartSec=5
+User=root
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { TOP_NAV } from '../data/_topNav'
 import { FOOTER } from '../data/_footer'
-import { TOOLS, TOOL_CATS, type ToolCat } from '../data/_tools'
+import { TOOLS, TOOL_CATS } from '../data/_tools'
+import { usePublicNav } from '../api/usePublicNav'
 import { TopNav } from './TopNav'
 import { RouteArcs } from './RouteArcs'
 import { SiteFooter } from './SiteFooter'
@@ -12,22 +13,48 @@ interface Props {
   base: string
   onBack: () => void
   onOpenTools: () => void
+  onNavigate?: (key: string) => void
 }
 
-type CatKey = ToolCat | 'all'
+interface MergedTool { id: string; name: string; url: string; desc: string; cat: string; logo: string }
+
+function toolCatKey(code: string): string {
+  if (code.startsWith('tool-')) {
+    const short = code.slice(5)
+    if (TOOL_CATS.some((c) => c.key === short)) return short
+  }
+  return code
+}
+
 
 const asset = (p: string, base: string) => (p.startsWith('./') ? base + p.slice(2) : p)
 
 /** 跨境工具专页（方案1：矮头图＋胶囊分类＋首页同款卡片网格，卡片外链官网） */
-export function ToolsPage({ base, onBack, onOpenTools }: Props) {
-  const [cat, setCat] = useState<CatKey>('all')
-  const count = (k: CatKey) => (k === 'all' ? TOOLS.length : TOOLS.filter((t) => t.cat === k).length)
-  const list = useMemo(() => (cat === 'all' ? TOOLS : TOOLS.filter((t) => t.cat === cat)), [cat])
-  const title = TOOL_CATS.find((c) => c.key === cat)!.name
+export function ToolsPage({ base, onBack, onOpenTools, onNavigate }: Props) {
+  const [cat, setCat] = useState<string>('all')
+  const dbCats = usePublicNav()
+
+  const { cats, allTools } = useMemo(() => {
+    const toolCats = TOOL_CATS.map((c) => ({ key: c.key as string, name: c.name }))
+    const merged: MergedTool[] = TOOLS.map((t) => ({ ...t }))
+    for (const dc of dbCats.filter((c) => c.kind === 'TOOL')) {
+      const key = toolCatKey(dc.code)
+      if (!toolCats.some((c) => c.key === key)) toolCats.push({ key, name: dc.name })
+      for (const s of dc.sites) {
+        if (merged.some((t) => t.url === s.url || (t.cat === key && t.name === s.name))) continue
+        merged.push({ id: s.id, name: s.name, url: s.url || s.href, desc: s.desc, cat: key, logo: s.logo })
+      }
+    }
+    return { cats: toolCats, allTools: merged }
+  }, [dbCats])
+
+  const count = (k: string) => (k === 'all' ? allTools.length : allTools.filter((t) => t.cat === k).length)
+  const list = useMemo(() => (cat === 'all' ? allTools : allTools.filter((t) => t.cat === cat)), [cat, allTools])
+  const title = cats.find((c) => c.key === cat)?.name || '跨境工具'
 
   return (
     <div className="app yd">
-      <TopNav items={TOP_NAV} base={base} active="tools" onOpenTools={onOpenTools} onHome={onBack} />
+      <TopNav items={TOP_NAV} base={base} active="tools" activeKey="tools" onOpenTools={onOpenTools} onHome={onBack} onNavigate={onNavigate} />
 
       {/* 矮头图：沿用首页渐变与航线，左对齐＋面包屑 */}
       <section className="yd-hero yd-subhero">
@@ -54,7 +81,7 @@ export function ToolsPage({ base, onBack, onOpenTools }: Props) {
       {/* 分类标签：复用首页胶囊样式，页内筛选不改网址 */}
       <nav className="yd-tabs" aria-label="工具分类">
         <div className="yd-tabs-inner">
-          {TOOL_CATS.map((c) => (
+          {cats.map((c) => (
             <button
               key={c.key}
               type="button"
