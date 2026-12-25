@@ -148,3 +148,36 @@ describe('resolveEbayPluginItemTitle（采集插件物品页分支）', () => {
     expect(same.translatedTitle).toBe('')
   })
 })
+
+describe('resolveEbayPluginItemTitle 译文列补证（无包裹机翻变体）', () => {
+  const ORIGINAL = 'Running Boards For 2018-2025 Jeep Wrangler JL 20-26 Gladiator JT 4 Doors'
+  const TRANSLATED = '2018 - 2025 吉普牧马人 JL 20-26 角斗士 JT 4 门踏板-'
+
+  it('机翻态无包裹证据时译文列回落 h1 译文（domText），原文判定不受影响', () => {
+    const resolved = resolveEbayPluginItemTitle(
+      { titleNodePresent: true, documentTitle: `${ORIGINAL} | eBay`, originalOverlayText: ORIGINAL, structuredName: TRANSLATED, domText: TRANSLATED },
+      { machineTranslated: true }
+    )
+    expect(resolved.title).toBe(ORIGINAL)
+    expect(resolved.originalTitleVerified).toBe(true)
+    expect(resolved.translatedTitle).toBe(TRANSLATED)
+  })
+
+  it('包裹证据优先于 h1 回落；非机翻态不拿 domText 当译文', () => {
+    const wrapped = resolveEbayPluginItemTitle(
+      { titleNodePresent: true, originalOverlayText: ORIGINAL, domText: TRANSLATED },
+      { machineTranslated: true, translatedTitle: '包裹译文' }
+    )
+    expect(wrapped.translatedTitle).toBe('包裹译文')
+    const en = resolveEbayPluginItemTitle({ titleNodePresent: true, originalOverlayText: ORIGINAL, domText: ORIGINAL })
+    expect(en.translatedTitle).toBe('')
+  })
+
+  it('h1 与原文相同不挂译文；未验证时译文列仍保留供排查', () => {
+    const same = resolveEbayPluginItemTitle({ titleNodePresent: true, originalOverlayText: ORIGINAL, domText: ORIGINAL }, { machineTranslated: true })
+    expect(same.translatedTitle).toBe('')
+    const unverified = resolveEbayPluginItemTitle({ titleNodePresent: true, structuredName: TRANSLATED, domText: TRANSLATED }, { machineTranslated: true })
+    expect(unverified.title).toBe('')
+    expect(unverified.translatedTitle).toBe(TRANSLATED)
+  })
+})

@@ -93,7 +93,8 @@ export function resolveEbayPluginItemTitle(candidates: EbayTitleCandidates, opti
   const trusted = options.machineTranslated ? { ...candidates, structuredName: null, domText: null } : candidates
   const title = pickEbayOriginalTitle(trusted)
   const plausible = isPlausibleEbayTitle(title)
-  const translated = clean(options.translatedTitle)
+  // 无包裹机翻变体（lang=zh 但无 data-codex-translated）译文列回落 h1 译文；仅信息列，不参与原文判定
+  const translated = clean(options.translatedTitle) || (options.machineTranslated ? clean(candidates.domText) : '')
   return {
     title: plausible ? title : '',
     originalTitle: plausible ? title : '',
