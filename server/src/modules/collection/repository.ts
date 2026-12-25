@@ -4,6 +4,8 @@ import { candidateUrlKey, deriveSupplyCandidateFacts, fingerprintSharedCandidate
 import { prisma } from '../../lib/prisma.js'
 import { httpError } from '../../lib/errors.js'
 import { planCollectedMarksBackfill, type CollectedMarkBackfillItem } from './utils.js'
+import { planReturnTarget, resolveConfirmTarget, returnSnapshotFromWarehouse } from './inboundQueue.js'
+import type { InboundQueueIntakeRow, InboundQueueItemView, InboundQueueMigrationRow } from './types.js'
 import type {
   CandidateCollectionRecord,
   CandidateCollectionRun,
@@ -1100,7 +1102,7 @@ export class CollectionRepository {
   /** 历史工作流合并迁移（登录自动迁移）：把客户端本机历史优选/入库保真合并进组织共享真值。
    *  幂等跳过已存在（优选按 orgId+ozonUrl，入库按 orgId+warehouseCode+sourceUrl）；保守不覆盖既有记录；
    *  单事务先补齐缺失采集任务→优选→入库保 FK；整对象存 payload 保留 decision/status/采集人/时间/链接。 */
-  async migrateWorkflowHistory(input: { selections: WorkflowHistorySelection[]; warehouse: WorkflowHistoryWarehouse[]; dryRun: boolean }): Promise<WorkflowMigrationResult> {
+  async migrateWorkflowHistory(input: { selections: WorkflowHistorySelection[]; warehouse: WorkflowHistoryWarehouse[]; inbound?: InboundQueueMigrationRow[]; dryRun: boolean }): Promise<WorkflowMigrationResult> {
     return this.inTx(async repo => {
       await repo.db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`${repo.orgId}:migrate-history`}))::text AS locked`
       const existingSelections = await repo.db.selectionRecord.findMany({ where: { orgId: repo.orgId }, select: { id: true, ozonUrl: true } })
@@ -1108,6 +1110,8 @@ export class CollectionRepository {
       const existingSelectionIds = new Set(existingSelections.map(item => item.id))
       const existingWarehouse = await repo.db.supplyWarehouseProduct.findMany({ where: { orgId: repo.orgId }, select: { warehouseCode: true, sourceUrl: true } })
       const existingWhKeys = new Set(existingWarehouse.map(item => `${item.warehouseCode}:${item.sourceUrl}`))
+      const existingQueue = await repo.db.inboundQueueItem.findMany({ where: { orgId: repo.orgId }, select: { origin: true, sourceId: true } })
+      const existingQueueKeys = new Set(existingQueue.map(item => `${item.origin}:${item.sourceId}`))
       const seenUrls = new Set<string>()
       const selToCreate = input.selections.filter(item => {
         if (!item.sourceUrl || existingUrls.has(item.sourceUrl) || seenUrls.has(item.sourceUrl)) return false
@@ -1121,11 +1125,20 @@ export class CollectionRepository {
         seenWhKeys.add(key)
         return true
       })
+      const inboundRows = input.inbound ?? []
+      const seenQueueKeys = new Set<string>()
+      const inboundToCreate = inboundRows.filter(item => {
+        const key = `${item.origin}:${item.sourceId}`
+        if (!item.sourceId || existingQueueKeys.has(key) || seenQueueKeys.has(key)) return false
+        seenQueueKeys.add(key)
+        return true
+      })
       const result: WorkflowMigrationResult = {
         dryRun: input.dryRun,
         selToCreate: selToCreate.length, selSkipped: input.selections.length - selToCreate.length,
         whToCreate: whToCreate.length, whSkipped: input.warehouse.length - whToCreate.length,
-        selCreated: 0, whCreated: 0
+        selCreated: 0, whCreated: 0,
+        inboundToCreate: inboundToCreate.length, inboundSkipped: inboundRows.length - inboundToCreate.length, inboundCreated: 0
       }
       if (input.dryRun) return result
       const now = new Date().toISOString()
@@ -1161,6 +1174,8 @@ export class CollectionRepository {
         })
       }
       result.whCreated = whToCreate.length
+      for (const item of inboundToCreate) await repo.upsertInboundQueueRow(repo, item)
+      result.inboundCreated = inboundToCreate.length
       return result
     })
   }
@@ -1393,6 +1408,161 @@ export class CollectionRepository {
       }
       const updated = await repo.db.supplyWarehouseProduct.update({ where: { id }, data: { status: 'ARCHIVED', updatedAt: now } })
       return repo.mapWarehouseRow(updated)
+    })
+  }
+
+  // ---------------------------------------------------------------- 入库队列（组织共享真值；客户端 SQLite 仅缓存）
+
+  private mapInboundQueueRow(row: { id: string; origin: string; sourceId: string; selectionId: string; warehouseProductId: string | null; region: string; status: string; snapshotJson: string; createdAt: string; updatedAt: string; confirmedAt: string | null }): InboundQueueItemView {
+    return {
+      id: row.id, origin: row.origin, sourceId: row.sourceId, selectionId: row.selectionId,
+      warehouseProductId: row.warehouseProductId, region: row.region, status: row.status,
+      snapshot: parsePayload<Record<string, unknown>>(row.snapshotJson),
+      createdAt: row.createdAt, updatedAt: row.updatedAt, confirmedAt: row.confirmedAt
+    }
+  }
+
+  async listInboundQueue(): Promise<InboundQueueItemView[]> {
+    const rows = await this.db.inboundQueueItem.findMany({ where: { orgId: this.orgId }, orderBy: { updatedAt: 'desc' } })
+    return rows.map(row => this.mapInboundQueueRow(row))
+  }
+
+  /** 队列行 upsert：orgId+origin+sourceId 幂等；CONFIRMED 冻结除非 resetConfirmed（抄送/退回重置） */
+  private async upsertInboundQueueRow(repo: CollectionRepository, input: InboundQueueMigrationRow): Promise<void> {
+    const existing = await repo.db.inboundQueueItem.findUnique({
+      where: { orgId_origin_sourceId: { orgId: repo.orgId, origin: input.origin, sourceId: input.sourceId } }
+    })
+    if (existing && existing.status === 'CONFIRMED' && !input.resetConfirmed) return
+    const now = input.updatedAt || new Date().toISOString()
+    const data = {
+      selectionId: input.selectionId ?? '', warehouseProductId: input.warehouseProductId ?? null,
+      region: input.region ?? '', status: input.status ?? 'PENDING',
+      snapshotJson: JSON.stringify(input.snapshot ?? {}), updatedAt: now, confirmedAt: input.confirmedAt ?? null
+    }
+    if (existing) await repo.db.inboundQueueItem.update({ where: { id: existing.id }, data })
+    else await repo.db.inboundQueueItem.create({ data: { id: input.id || randomUUID(), orgId: repo.orgId, origin: input.origin, sourceId: input.sourceId, createdAt: input.createdAt || now, ...data } })
+  }
+
+  /** 队列入库（ERP intake／抄送货盘／退回共用）：客户端构建快照后服务端落真值 */
+  async intakeInboundQueue(rows: InboundQueueIntakeRow[]): Promise<InboundQueueItemView[]> {
+    return this.inTx(async repo => {
+      for (const row of rows) await repo.upsertInboundQueueRow(repo, row)
+      return repo.listInboundQueue()
+    })
+  }
+
+  async reeditInboundQueue(id: string, snapshot: Record<string, unknown>): Promise<InboundQueueItemView[]> {
+    return this.inTx(async repo => {
+      const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId } })
+      if (!row) throw httpError(404, 'INBOUND_NOT_FOUND', '待确认产品不存在')
+      if (row.status === 'CONFIRMED') throw httpError(400, 'INBOUND_CONFIRMED', '已确认商品请从正式入库退回后再修改')
+      await repo.db.inboundQueueItem.update({
+        where: { id },
+        data: { snapshotJson: JSON.stringify(snapshot ?? {}), status: 'PENDING', confirmedAt: null, updatedAt: new Date().toISOString() }
+      })
+      return repo.listInboundQueue()
+    })
+  }
+
+  /** 确认入库服务端先写：解析＋闸门＋正式仓 ACTIVE 落定＋队列 CONFIRMED，整事务原子 */
+  async confirmInboundQueue(id: string): Promise<{ items: InboundQueueItemView[]; warehouseProduct: SupplyWarehouseProduct }> {
+    return this.inTx(async repo => {
+      const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId } })
+      if (!row) throw httpError(404, 'INBOUND_NOT_FOUND', '待确认产品不存在')
+      if (row.status !== 'PENDING') throw httpError(400, 'INBOUND_NOT_PENDING', '仅待确认产品可确认入库')
+      const snapshot = parsePayload<Record<string, unknown>>(row.snapshotJson)
+      const warehouseCode = String(snapshot.warehouseCode || '')
+      const sourceUrl = String(snapshot.sourceUrl || '')
+      const byId = row.warehouseProductId
+        ? await repo.db.supplyWarehouseProduct.findFirst({ where: { id: row.warehouseProductId, orgId: repo.orgId }, select: { id: true, status: true } })
+        : null
+      const byCodeUrl = !row.warehouseProductId
+        ? await repo.db.supplyWarehouseProduct.findFirst({ where: { orgId: repo.orgId, warehouseCode, sourceUrl }, select: { id: true, status: true } })
+        : null
+      const bySelection = !row.warehouseProductId && row.origin === 'SELECTION' && row.selectionId
+        ? await repo.db.supplyWarehouseProduct.findMany({ where: { orgId: repo.orgId, selectionId: row.selectionId }, select: { id: true, status: true } })
+        : []
+      let target: { id: string; status: string } | null
+      try {
+        target = resolveConfirmTarget(
+          { warehouseProductId: row.warehouseProductId, origin: row.origin, selectionId: row.selectionId, snapshot: { warehouseCode, sourceUrl } },
+          { byId: byId ?? undefined, byCodeUrl: byCodeUrl ?? undefined, bySelection }
+        )
+      } catch (error) {
+        throw httpError(400, 'INBOUND_GATE', error instanceof Error ? error.message : '确认入库闸门失败')
+      }
+      const now = new Date().toISOString()
+      const warehouseId = target?.id || randomUUID()
+      const targetRow = target ? await repo.db.supplyWarehouseProduct.findFirst({ where: { id: target.id, orgId: repo.orgId } }) : null
+      // 保留既有 payload 中的核心商品词/地区等共享事实，快照覆盖商品资料字段
+      const payload = { ...parsePayload<Record<string, unknown>>(targetRow?.payload ?? {}), ...snapshot, delistedReason: '', delistedAt: null }
+      const data = {
+        warehouseCode, selectionId: row.selectionId || null, sourceUrl,
+        productId: String(snapshot.itemCode || ''), title: String(snapshot.title || ''),
+        imageUrl: String(snapshot.imageUrl || ''), priceText: String(snapshot.priceText || ''),
+        category: String(snapshot.category || '未分类'), subcategory: String(snapshot.subcategory || '待人工分类'),
+        tertiaryCategory: String(snapshot.tertiaryCategory || '待细分'),
+        status: 'ACTIVE', payload: payload as unknown as Prisma.JsonObject, updatedAt: now
+      }
+      if (targetRow) await repo.db.supplyWarehouseProduct.update({ where: { id: warehouseId }, data })
+      else await repo.db.supplyWarehouseProduct.create({ data: { id: warehouseId, orgId: repo.orgId, createdAt: now, ...data } })
+      await repo.db.inboundQueueItem.update({ where: { id }, data: { warehouseProductId: warehouseId, status: 'CONFIRMED', confirmedAt: now, updatedAt: now } })
+      const updated = await repo.db.supplyWarehouseProduct.findFirst({ where: { id: warehouseId, orgId: repo.orgId } })
+      const [product] = await repo.withCollectorFallback([repo.mapWarehouseRow(updated!)])
+      return { items: await repo.listInboundQueue(), warehouseProduct: product! }
+    })
+  }
+
+  async rejectInboundQueue(id: string): Promise<InboundQueueItemView[]> {
+    return this.inTx(async repo => {
+      const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId }, select: { id: true } })
+      if (!row) throw httpError(404, 'INBOUND_NOT_FOUND', '待确认产品不存在')
+      await repo.db.inboundQueueItem.update({ where: { id }, data: { status: 'REJECTED', updatedAt: new Date().toISOString() } })
+      return repo.listInboundQueue()
+    })
+  }
+
+  /** 单件退回服务端先写：正式仓 ARCHIVED＋队列回 PENDING（含 CONFIRMED 重置），闸门与本地同口径 */
+  async returnInboundQueue(warehouseProductId: string): Promise<{ items: InboundQueueItemView[]; warehouseProduct: SupplyWarehouseProduct }> {
+    return this.inTx(async repo => {
+      const row = await repo.db.supplyWarehouseProduct.findFirst({ where: { id: warehouseProductId, orgId: repo.orgId } })
+      const linked = await repo.db.inboundQueueItem.findMany({ where: { orgId: repo.orgId, warehouseProductId } })
+      let plan: { origin: 'SELECTION' | 'ERP'; sourceId: string }
+      try {
+        plan = planReturnTarget(row ? { id: row.id, status: row.status, selectionId: row.selectionId } : undefined, linked.length)
+      } catch (error) {
+        throw httpError(400, 'INBOUND_RETURN_GATE', error instanceof Error ? error.message : '退回闸门失败')
+      }
+      let existing = linked[0]
+      if (!existing) {
+        existing = await repo.db.inboundQueueItem.findUnique({ where: { orgId_origin_sourceId: { orgId: repo.orgId, origin: plan.origin, sourceId: plan.sourceId } } }) ?? undefined
+      }
+      if (!existing && plan.origin === 'ERP' && row) {
+        const candidates = await repo.db.inboundQueueItem.findMany({ where: { orgId: repo.orgId, origin: 'ERP', warehouseProductId: null } })
+        const exact = candidates.filter(item => {
+          const snapshot = parsePayload<Record<string, unknown>>(item.snapshotJson)
+          return String(snapshot.warehouseCode || '') === row.warehouseCode && String(snapshot.sourceUrl || '') === row.sourceUrl
+        })
+        if (exact.length > 1) throw httpError(400, 'INBOUND_RETURN_GATE', '正式仓商品关联到多个入库队列，请人工处理')
+        existing = exact[0]
+      }
+      const now = new Date().toISOString()
+      const inheritTags = existing ? parsePayload<{ tags?: unknown[] }>(existing.snapshotJson).tags ?? [] : []
+      const snapshot = returnSnapshotFromWarehouse(row!, inheritTags, now)
+      if (existing) {
+        // 复用既有队列行：保留其 origin/sourceId/region（与本地 returnToInbound 同口径），仅重置状态与快照
+        await repo.db.inboundQueueItem.update({
+          where: { id: existing.id },
+          data: { selectionId: row!.selectionId || '', warehouseProductId, status: 'PENDING', snapshotJson: JSON.stringify(snapshot), confirmedAt: null, updatedAt: now }
+        })
+      } else {
+        await repo.upsertInboundQueueRow(repo, {
+          origin: plan.origin, sourceId: plan.sourceId, selectionId: row!.selectionId || '',
+          warehouseProductId, region: '', snapshot, resetConfirmed: true
+        })
+      }
+      const updated = await repo.db.supplyWarehouseProduct.update({ where: { id: warehouseProductId }, data: { status: 'ARCHIVED', updatedAt: now } })
+      return { items: await repo.listInboundQueue(), warehouseProduct: repo.mapWarehouseRow(updated) }
     })
   }
 

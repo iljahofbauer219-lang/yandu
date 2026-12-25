@@ -3700,7 +3700,7 @@ export class AppDatabase {
       } as SelectionCatalogItem
     })
     const whRows = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at, payload FROM supply_warehouse_products ORDER BY updated_at DESC`).all() as unknown as Array<Record<string, unknown>>
-    return { selections, warehouse: whRows.map(row => this.mapSupplyWarehouseRow(row)) }
+    return { selections, warehouse: whRows.map(row => this.mapSupplyWarehouseRow(row)), inbound: this.listInbound() }
   }
 
   getSupplyWarehouseProducts(): SupplyWarehouseProduct[] {
@@ -3866,6 +3866,33 @@ export class AppDatabase {
     return rows.map(row => this.mapInboundRow(row))
   }
 
+  /** 服务端队列真值→本地缓存全量刷新（组织共享，跨机一致） */
+  syncInboundCache(items: InboundProcessingItem[]): void {
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      this.database.prepare(`DELETE FROM inbound_processing_items`).run()
+      const insert = this.database.prepare(`INSERT INTO inbound_processing_items (id, origin, source_id, selection_id, warehouse_product_id, region, status, snapshot_json, created_at, updated_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      for (const item of items) insert.run(item.id, item.origin, item.sourceId, item.selectionId, item.warehouseProductId, item.region, item.status, JSON.stringify(item.snapshot), item.createdAt, item.updatedAt, item.confirmedAt)
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** 服务端先写成功→正式仓行物化进本地缓存（确认入库/退回等共用，本地引擎据此完成货盘双写） */
+  upsertWarehouseProductFromServer(product: SupplyWarehouseProduct): void {
+    this.database.prepare(`INSERT INTO supply_warehouse_products (id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, payload, created_at, updated_at, collected_at, collected_by, region, delisted_reason, delisted_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET warehouse_code=excluded.warehouse_code, selection_id=excluded.selection_id, source_url=excluded.source_url, product_id=excluded.product_id, title=excluded.title, image_url=excluded.image_url, price_text=excluded.price_text, supplier_name=excluded.supplier_name, category=excluded.category, subcategory=excluded.subcategory, tertiary_category=excluded.tertiary_category, status=excluded.status, payload=excluded.payload, updated_at=excluded.updated_at, collected_at=excluded.collected_at, collected_by=excluded.collected_by, region=excluded.region, delisted_reason=excluded.delisted_reason, delisted_at=excluded.delisted_at`)
+      .run(product.id, product.warehouseCode, product.selectionId || null, product.sourceUrl, product.productId, product.title, product.imageUrl, product.priceText, product.supplierName || '', product.category, product.subcategory, product.tertiaryCategory, product.status, JSON.stringify(product), product.updatedAt, product.updatedAt, product.collectedAt || '', product.collectedBy || '', product.region || '', product.delistedReason || '', product.delistedAt ?? null)
+  }
+
+  /** 退回时清除本地货盘存放行（服务端已 ARCHIVED，本地缓存对齐） */
+  deletePalletByWarehouseProduct(warehouseProductId: string): void {
+    this.database.prepare(`DELETE FROM pallet_warehouse_items WHERE warehouse_product_id = ?`).run(warehouseProductId)
+  }
+
   private mapInboundRow(row: Record<string, unknown>): InboundProcessingItem {
     return {
       id: String(row.id), origin: String(row.origin) as InboundProcessingItem['origin'], sourceId: String(row.source_id), selectionId: String(row.selection_id),
@@ -3913,8 +3940,8 @@ export class AppDatabase {
     return this.getSupplyWarehouseProducts()
   }
 
-  /** 抄送货盘：正式入库商品（服务端共享真值）写入货盘仓库入库队列（origin=WAREHOUSE，带地区标识），存放仍走入库确认闸口 */
-  copyWarehouseToPallet(product: SupplyWarehouseProduct): InboundProcessingItem[] {
+  /** 抄送货盘行构建（闸门＋快照，不写库）：服务端先写与本地缓存共用 */
+  buildPalletInboundRow(product: SupplyWarehouseProduct): { origin: 'WAREHOUSE'; sourceId: string; selectionId: string; warehouseProductId: string; region: string; snapshot: InboundSnapshot } {
     const id = product.id
     if (product.status !== 'ACTIVE') throw new Error('仅正式入库商品可抄送货盘')
     // 前置二：须已成功下载图文（服务器详情页已生成），避免空素材抄送进货盘队列
@@ -3928,7 +3955,13 @@ export class AppDatabase {
       sourceUrl: product.sourceUrl, tags: [], collectedAt: now,
       ...this.shelfElements(product.sourceUrl, product.selectionId, { category: product.category, subcategory: product.subcategory, tertiaryCategory: product.tertiaryCategory })
     }
-    this.upsertInboundRow({ origin: 'WAREHOUSE', sourceId: `warehouse:${id}`, selectionId: product.selectionId, warehouseProductId: id, region: product.region, snapshot, now, resetConfirmed: true })
+    return { origin: 'WAREHOUSE', sourceId: `warehouse:${id}`, selectionId: product.selectionId, warehouseProductId: id, region: product.region, snapshot }
+  }
+
+  /** 抄送货盘：正式入库商品（服务端共享真值）写入货盘仓库入库队列（origin=WAREHOUSE，带地区标识），存放仍走入库确认闸口 */
+  copyWarehouseToPallet(product: SupplyWarehouseProduct): InboundProcessingItem[] {
+    const row = this.buildPalletInboundRow(product)
+    this.upsertInboundRow({ ...row, now: new Date().toISOString(), resetConfirmed: true })
     return this.listInbound()
   }
 

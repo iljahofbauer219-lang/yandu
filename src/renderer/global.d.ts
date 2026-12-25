@@ -371,12 +371,12 @@ declare global {
         sendToEbay(storeId: string | undefined, warehouseProductId: string): Promise<EbayLocalProduct>
       }
       inbound: {
-        list(): Promise<InboundProcessingItem[]>
-        erpIntake(rows: InboundErpIntakeInput[], accessToken: string): Promise<InboundProcessingItem[]>
-        reedit(id: string, snapshot: InboundSnapshot, accessToken: string): Promise<InboundProcessingItem[]>
-        confirm(id: string, accessToken: string): Promise<InboundProcessingItem[]>
-        reject(id: string, accessToken: string): Promise<InboundProcessingItem[]>
-        return(warehouseProductId: string, accessToken: string): Promise<InboundProcessingItem[]>
+        list(orgId: string, accessToken: string): Promise<InboundProcessingItem[]>
+        erpIntake(orgId: string, rows: InboundErpIntakeInput[], accessToken: string): Promise<InboundProcessingItem[]>
+        reedit(orgId: string, id: string, snapshot: InboundSnapshot, accessToken: string): Promise<InboundProcessingItem[]>
+        confirm(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
+        reject(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
+        return(orgId: string, warehouseProductId: string, accessToken: string): Promise<InboundProcessingItem[]>
       }
       marketplaceSelections: {
         list(marketplaceCode: MarketplacePlatformCode): Promise<MarketplaceSelectionProduct[]>

@@ -227,9 +227,28 @@ const workflowHistoryWarehouseSchema = z.object({
   createdAt: z.string().optional()
 }).passthrough()
 
+const inboundQueueSnapshotSchema = z.record(z.unknown()).default({})
+const inboundQueueIntakeRowSchema = z.object({
+  id: z.string().optional(),
+  origin: z.enum(['SELECTION', 'ERP', 'WAREHOUSE']),
+  sourceId: z.string().min(1),
+  selectionId: z.string().default(''),
+  warehouseProductId: z.string().nullable().optional(),
+  region: z.string().default(''),
+  snapshot: inboundQueueSnapshotSchema,
+  resetConfirmed: z.boolean().default(false)
+})
+const inboundQueueMigrationRowSchema = inboundQueueIntakeRowSchema.extend({
+  status: z.enum(['PENDING', 'CONFIRMED', 'REJECTED']).default('PENDING'),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  confirmedAt: z.string().nullable().optional()
+})
+
 const workflowMigrationSchema = z.object({
   selections: z.array(workflowHistorySelectionSchema).default([]),
   warehouse: z.array(workflowHistoryWarehouseSchema).default([]),
+  inbound: z.array(inboundQueueMigrationRowSchema).default([]),
   dryRun: z.boolean().default(false)
 })
 
@@ -456,7 +475,8 @@ export async function collectionRoutes(app: FastifyInstance) {
     const result = await repoOf(request.currentUser.orgId).migrateWorkflowHistory(body as Parameters<CollectionRepository['migrateWorkflowHistory']>[0])
     if (!body.dryRun) {
       await audit(request, 'collection.workflow.migrate-history', 'WORKFLOW', request.currentUser.orgId, {
-        selCreated: result.selCreated, whCreated: result.whCreated, selSkipped: result.selSkipped, whSkipped: result.whSkipped
+        selCreated: result.selCreated, whCreated: result.whCreated, selSkipped: result.selSkipped, whSkipped: result.whSkipped,
+        inboundCreated: result.inboundCreated, inboundSkipped: result.inboundSkipped
       })
     }
     return result
@@ -574,6 +594,48 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
     const body = z.object({ coreTermZh: z.string().default(''), coreTermEn: z.string().default('') }).parse(request.body)
     const result = await repoOf(request.currentUser.orgId).setWarehouseCoreTerms(id, body.coreTermZh, body.coreTermEn)
     await audit(request, 'collection.warehouse.core-terms', 'WAREHOUSE', id, { coreTermZh: body.coreTermZh, coreTermEn: body.coreTermEn })
+    return result
+  })
+
+  // ---------------- 入库队列（组织共享真值；确认/退回服务端先写，客户端 SQLite 仅缓存） ----------------
+
+  app.get('/inbound', async request => {
+    return repoOf(request.currentUser.orgId).listInboundQueue()
+  })
+
+  app.post('/inbound/intake', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const body = z.object({ rows: z.array(inboundQueueIntakeRowSchema).min(1) }).parse(request.body)
+    const items = await repoOf(request.currentUser.orgId).intakeInboundQueue(body.rows)
+    await audit(request, 'collection.inbound.intake', 'INBOUND', request.currentUser.orgId, { count: body.rows.length })
+    return items
+  })
+
+  app.post('/inbound/:id/reedit', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const body = z.object({ snapshot: inboundQueueSnapshotSchema }).parse(request.body)
+    const items = await repoOf(request.currentUser.orgId).reeditInboundQueue(id, body.snapshot)
+    await audit(request, 'collection.inbound.reedit', 'INBOUND', id, {})
+    return items
+  })
+
+  app.post('/inbound/:id/confirm', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const result = await repoOf(request.currentUser.orgId).confirmInboundQueue(id)
+    await audit(request, 'collection.inbound.confirm', 'INBOUND', id, { warehouseProductId: result.warehouseProduct.id })
+    return result
+  })
+
+  app.post('/inbound/:id/reject', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const items = await repoOf(request.currentUser.orgId).rejectInboundQueue(id)
+    await audit(request, 'collection.inbound.reject', 'INBOUND', id, {})
+    return items
+  })
+
+  app.post('/inbound/return', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const body = z.object({ warehouseProductId: z.string().min(1) }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).returnInboundQueue(body.warehouseProductId)
+    await audit(request, 'collection.inbound.return', 'INBOUND', body.warehouseProductId, {})
     return result
   })
 

@@ -22,7 +22,11 @@ const REQUEST_TIMEOUT_MS = 120_000
 export class OpenAIImageService {
   private proxyReady: Promise<void> | null = null
 
-  constructor(private readonly apiKey: string, private readonly proxyUrl: string) {}
+  constructor(private readonly fallbackApiKey: string, private readonly fallbackProxyUrl: string) {}
+
+  // 懒读 env：组织级设置登录晚于构造才写入 process.env，静态快照会让成员机永远「未配置」
+  private get apiKey(): string { return String(process.env.OPENAI_IMAGE_API_KEY || '').trim() || this.fallbackApiKey }
+  private get proxyUrl(): string { return String(process.env.IMAGE_PROXY_URL || '').trim() || this.fallbackProxyUrl }
 
   async connection(): Promise<ImageModelConnection> {
     if (!this.apiKey) return { connected: false, models: [], message: '未配置 OPENAI_IMAGE_API_KEY' }

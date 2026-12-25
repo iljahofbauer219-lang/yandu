@@ -115,10 +115,15 @@ function checkResolution(media: EbayLocalProductMedia): EbayImageVisualRuleResul
 
 export class EbayImageComplianceVisionService {
   constructor(
-    private readonly apiKey: string,
-    private readonly baseUrl: string,
-    private readonly model: string
+    private readonly fallbackApiKey: string,
+    private readonly fallbackBaseUrl: string,
+    private readonly fallbackModel: string
   ) {}
+
+  // 懒读 env：组织级设置登录晚于构造才写入 process.env，静态快照会让成员机永远「未配置」
+  private get apiKey(): string { return String(process.env.BAILIAN_API_KEY || '').trim() || this.fallbackApiKey }
+  private get baseUrl(): string { return String(process.env.BAILIAN_BASE_URL || '').trim() || this.fallbackBaseUrl }
+  private get model(): string { return String(process.env.BAILIAN_VISION_MODEL || '').trim() || this.fallbackModel }
 
   private async imageContent(media: EbayLocalProductMedia) {
     const maxBase64RawBytes = 7 * 1024 * 1024

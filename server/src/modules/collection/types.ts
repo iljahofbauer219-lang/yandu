@@ -408,4 +408,42 @@ export interface WorkflowMigrationResult {
   whSkipped: number
   selCreated: number
   whCreated: number
+  inboundToCreate: number
+  inboundSkipped: number
+  inboundCreated: number
+}
+
+/** 入库队列组织共享视图（服务端真值；客户端 SQLite 仅作缓存） */
+export interface InboundQueueItemView {
+  id: string
+  origin: string
+  sourceId: string
+  selectionId: string
+  warehouseProductId: string | null
+  region: string
+  status: string
+  snapshot: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+  confirmedAt: string | null
+}
+
+/** 队列入库行（ERP intake／抄送货盘／退回共用）：按 origin+sourceId 幂等 */
+export interface InboundQueueIntakeRow {
+  id?: string
+  origin: string
+  sourceId: string
+  selectionId?: string
+  warehouseProductId?: string | null
+  region?: string
+  snapshot: Record<string, unknown>
+  resetConfirmed?: boolean
+}
+
+/** 登录自动迁移的队列存量行（全保真：含状态/时间戳） */
+export interface InboundQueueMigrationRow extends InboundQueueIntakeRow {
+  status?: string
+  createdAt?: string
+  updatedAt?: string
+  confirmedAt?: string | null
 }

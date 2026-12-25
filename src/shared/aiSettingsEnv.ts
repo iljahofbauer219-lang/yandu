@@ -18,7 +18,10 @@ export const ORG_AI_SETTING_KEYS = [
   'ARK_API_KEY',
   'ARK_BASE_URL',
   'VOLC_TTS_APP_ID',
-  'VOLC_TTS_ACCESS_TOKEN'
+  'VOLC_TTS_ACCESS_TOKEN',
+  'OMKAR_API_KEY',
+  'OPENAI_IMAGE_API_KEY',
+  'LINDUO_API_KEY'
 ] as const
 
 export function isOrgAiSettingKey(key: string): boolean {

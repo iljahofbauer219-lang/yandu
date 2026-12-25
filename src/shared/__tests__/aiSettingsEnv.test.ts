@@ -34,4 +34,17 @@ describe('mergeOrgAiSettingsIntoEnv', () => {
     mergeOrgAiSettingsIntoEnv(env, { BAILIAN_API_KEY: 'org-key' })
     expect(env.BAILIAN_API_KEY).toBe('local-key')
   })
+
+  it('Omkar/Amazon 抓取 Key 与 OpenAI/零度大模型 Key 纳入组织级继承', () => {
+    for (const key of ['OMKAR_API_KEY', 'OPENAI_IMAGE_API_KEY', 'LINDUO_API_KEY']) {
+      expect(isOrgAiSettingKey(key)).toBe(true)
+    }
+    const merged = mergeOrgAiSettingsIntoEnv({}, {
+      OMKAR_API_KEY: 'omkar-org', OPENAI_IMAGE_API_KEY: 'openai-org', LINDUO_API_KEY: 'linduo-org', IMAGE_PROXY_URL: 'http://127.0.0.1:7890'
+    })
+    expect(merged.OMKAR_API_KEY).toBe('omkar-org')
+    expect(merged.OPENAI_IMAGE_API_KEY).toBe('openai-org')
+    expect(merged.LINDUO_API_KEY).toBe('linduo-org')
+    expect(merged.IMAGE_PROXY_URL).toBeUndefined()
+  })
 })

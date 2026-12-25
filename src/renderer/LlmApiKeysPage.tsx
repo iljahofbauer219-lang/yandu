@@ -54,11 +54,13 @@ const LLM_PROVIDERS: LlmProviderMeta[] = [
   }
 ]
 
-/** 组织级共享的提供商→env 键映射（owner 配置、成员继承）；其余提供商仍本机 .env */
+/** 组织级共享的提供商→env 键映射（owner 配置、成员继承）；IMAGE_PROXY_URL 等本机网络配置不共享 */
 const ORG_KEY_BY_PROVIDER: Record<string, string> = {
   bailian: 'BAILIAN_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
-  ark: 'ARK_API_KEY'
+  ark: 'ARK_API_KEY',
+  openai: 'OPENAI_IMAGE_API_KEY',
+  linduo: 'LINDUO_API_KEY'
 }
 
 function maskKey(value: string): string {
@@ -471,7 +473,7 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
           <em className="ready">进入</em>
         </div>
       </div>}
-    <p className="llm-keys-note">百炼/DeepSeek/方舟为组织级密钥：主帐号配置一次、全成员自动继承（服务端密文存储），保存后立即生效无需重启；其余提供商密钥仅存本机 .env.local。本页不展示完整 Key。</p>
+    <p className="llm-keys-note">百炼/DeepSeek/方舟/OpenAI/零度均为组织级密钥：主帐号配置一次、全成员自动继承（服务端密文存储），保存后立即生效无需重启；Amazon 抓取 Key 在「Amazon 数据源配置」页同样组织级共享。本页不展示完整 Key。</p>
   </section>
 }
 

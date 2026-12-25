@@ -814,9 +814,64 @@ try {
   check('org settings 写需 role.manage：采集员 403', orgPut403.status === 403, orgPut403.status)
   const orgRow = await prisma.orgSetting.findUnique({ where: { orgId_key: { orgId: orgAId, key: 'ai' } } })
   check('org settings 密文存储不含明文', Boolean(orgRow?.value) && !(orgRow?.value || '').includes('sk-test-org-key'), orgRow?.value?.slice(0, 20))
+  const orgPatch = await api('PUT', '/api/org/settings/ai', { DEEPSEEK_API_KEY: 'sk-ds-org', OMKAR_API_KEY: 'omkar-org-key' }, ownerToken)
+  const orgMerged = await api('GET', '/api/org/settings/ai', undefined, ownerToken)
+  check('org settings 单键补丁合并保留既有键（不整行覆盖）', orgPatch.status === 200
+    && orgMerged.data?.BAILIAN_API_KEY === 'sk-test-org-key' && orgMerged.data?.DEEPSEEK_API_KEY === 'sk-ds-org' && orgMerged.data?.OMKAR_API_KEY === 'omkar-org-key', orgMerged.data)
+  const orgClear = await api('PUT', '/api/org/settings/ai', { BAILIAN_API_KEY: '' }, ownerToken)
+  const orgAfterClear = await api('GET', '/api/org/settings/ai', undefined, ownerToken)
+  check('org settings 显式空串清除该键、其余保留', orgClear.status === 200
+    && !orgAfterClear.data?.BAILIAN_API_KEY && orgAfterClear.data?.DEEPSEEK_API_KEY === 'sk-ds-org', orgAfterClear.data)
   await prisma.supplyWarehouseProduct.create({ data: { id: 'mig-wh-nocollect', orgId: orgAId, warehouseCode: '1688', selectionId: 'mig-sel-a', sourceUrl: 'https://detail.1688.com/offer/mig-9004.html', productId: 'mig-9004', title: '无采集人老品', status: 'ACTIVE', payload: {}, createdAt: nowIso(), updatedAt: nowIso() } })
   const whFallback = await api('GET', '/api/collection/warehouse/products/mig-wh-nocollect', undefined, ownerToken)
   check('老品缺采集人读时回退 linked selection 采集人', whFallback.status === 200 && whFallback.data?.collectedBy === '梁宇皓', whFallback.data)
+
+  console.log('\n[14] 入库队列组织共享＋确认/退回服务端先写')
+  const inqSnapshot = (code: string, url: string, title: string) => ({
+    platformCode: '1688', warehouseCode: '1688', itemCode: code, title, imageUrl: '', priceText: '¥10',
+    category: '数码', subcategory: '音频', tertiaryCategory: '耳机', sourceUrl: url, tags: [], collectedAt: nowIso()
+  })
+  await prisma.supplyWarehouseProduct.create({ data: { id: 'inq-wh-a', orgId: orgAId, warehouseCode: '1688', selectionId: null, sourceUrl: 'https://detail.1688.com/offer/inq-9001.html', productId: 'inq-9001', title: '队列入库甲', status: 'ACTIVE', payload: {}, createdAt: nowIso(), updatedAt: nowIso() } })
+  const inqIntake = await api('POST', '/api/collection/inbound/intake', { rows: [{ id: 'inq-row-a', origin: 'WAREHOUSE', sourceId: 'warehouse:inq-wh-a', warehouseProductId: 'inq-wh-a', region: '美国货盘', snapshot: inqSnapshot('inq-9001', 'https://detail.1688.com/offer/inq-9001.html', '队列入库甲'), resetConfirmed: true }] }, ownerToken)
+  check('intake → 200 队列行 PENDING', inqIntake.status === 200 && inqIntake.data?.some((item: any) => item.id === 'inq-row-a' && item.status === 'PENDING'), inqIntake.data)
+  const inqMember = await api('GET', '/api/collection/inbound', undefined, collectorToken)
+  check('队列成员读继承（跨机一致）', inqMember.status === 200 && inqMember.data?.some((item: any) => item.id === 'inq-row-a'), inqMember.data?.length)
+  const inq403 = await api('POST', '/api/collection/inbound/inq-row-a/confirm', {}, pubToken)
+  check('confirm 需 warehouse.edit：发布员 403', inq403.status === 403, inq403.status)
+  const inqConfirm = await api('POST', '/api/collection/inbound/inq-row-a/confirm', {}, ownerToken)
+  check('confirm 共享行服务端落定 ACTIVE＋队列 CONFIRMED（根治本地查无抛错）', inqConfirm.status === 200
+    && inqConfirm.data?.warehouseProduct?.id === 'inq-wh-a' && inqConfirm.data?.warehouseProduct?.status === 'ACTIVE'
+    && inqConfirm.data?.items?.find((item: any) => item.id === 'inq-row-a')?.status === 'CONFIRMED', inqConfirm.data)
+  const inqAgain = await api('POST', '/api/collection/inbound/inq-row-a/confirm', {}, ownerToken)
+  check('confirm 非 PENDING → 400', inqAgain.status === 400, inqAgain.status)
+  const inqReeditConfirmed = await api('POST', '/api/collection/inbound/inq-row-a/reedit', { snapshot: inqSnapshot('inq-9001', 'https://detail.1688.com/offer/inq-9001.html', '改') }, ownerToken)
+  check('reedit CONFIRMED → 400（须先退回）', inqReeditConfirmed.status === 400, inqReeditConfirmed.status)
+  const inqReturn = await api('POST', '/api/collection/inbound/return', { warehouseProductId: 'inq-wh-a' }, ownerToken)
+  check('return → 仓行 ARCHIVED＋队列回 PENDING', inqReturn.status === 200
+    && inqReturn.data?.warehouseProduct?.status === 'ARCHIVED'
+    && inqReturn.data?.items?.find((item: any) => item.id === 'inq-row-a')?.status === 'PENDING', inqReturn.data)
+  const inqReedit = await api('POST', '/api/collection/inbound/inq-row-a/reedit', { snapshot: inqSnapshot('inq-9001', 'https://detail.1688.com/offer/inq-9001.html', '重编辑') }, ownerToken)
+  check('reedit PENDING → 快照覆盖', inqReedit.status === 200 && inqReedit.data?.find((item: any) => item.id === 'inq-row-a')?.snapshot?.title === '重编辑', inqReedit.data)
+  const inqReject = await api('POST', '/api/collection/inbound/inq-row-a/reject', {}, ownerToken)
+  check('reject → REJECTED', inqReject.status === 200 && inqReject.data?.find((item: any) => item.id === 'inq-row-a')?.status === 'REJECTED', inqReject.data)
+  await prisma.supplyWarehouseProduct.create({ data: { id: 'inq-wh-delisted', orgId: orgAId, warehouseCode: '1688', selectionId: null, sourceUrl: 'https://detail.1688.com/offer/inq-9002.html', productId: 'inq-9002', title: '下架队列品', status: 'DELISTED', payload: {}, createdAt: nowIso(), updatedAt: nowIso() } })
+  await api('POST', '/api/collection/inbound/intake', { rows: [{ id: 'inq-row-delisted', origin: 'WAREHOUSE', sourceId: 'warehouse:inq-wh-delisted', warehouseProductId: 'inq-wh-delisted', snapshot: inqSnapshot('inq-9002', 'https://detail.1688.com/offer/inq-9002.html', '下架队列品') }] }, ownerToken)
+  const inqDelisted = await api('POST', '/api/collection/inbound/inq-row-delisted/confirm', {}, ownerToken)
+  check('confirm DELISTED 闸门 → 400 中文', inqDelisted.status === 400 && inqDelisted.data?.error === 'INBOUND_GATE' && String(inqDelisted.data?.message).includes('已下架'), inqDelisted.data)
+  await api('POST', '/api/collection/inbound/intake', { rows: [{ id: 'inq-row-orphan', origin: 'WAREHOUSE', sourceId: 'warehouse:nonexistent', warehouseProductId: 'nonexistent', snapshot: inqSnapshot('x', 'https://detail.1688.com/offer/x.html', '孤儿') }] }, ownerToken)
+  const inqOrphan = await api('POST', '/api/collection/inbound/inq-row-orphan/confirm', {}, ownerToken)
+  check('confirm 关联仓行查无 → 400 人工处理', inqOrphan.status === 400 && String(inqOrphan.data?.message).includes('关联的正式仓商品不存在'), inqOrphan.data)
+  const inqMigRow = { id: 'inq-mig-row', origin: 'ERP', sourceId: 'erp-mig-1', status: 'CONFIRMED', snapshot: inqSnapshot('mig-erp', 'https://detail.1688.com/offer/mig-erp.html', '迁移队列'), createdAt: nowIso(), updatedAt: nowIso(), confirmedAt: nowIso() }
+  const inqMigDry = await api('POST', '/api/collection/workflow/migrate-history', { selections: [], warehouse: [], inbound: [inqMigRow], dryRun: true }, ownerToken)
+  check('队列迁移 dryRun 预算 1 新增', inqMigDry.status === 200 && inqMigDry.data?.inboundToCreate === 1, inqMigDry.data)
+  const inqMigCommit = await api('POST', '/api/collection/workflow/migrate-history', { selections: [], warehouse: [], inbound: [inqMigRow], dryRun: false }, ownerToken)
+  const inqMigRead = await api('GET', '/api/collection/inbound', undefined, ownerToken)
+  check('队列迁移保真 CONFIRMED 状态', inqMigCommit.status === 200 && inqMigCommit.data?.inboundCreated === 1
+    && inqMigRead.data?.find((item: any) => item.id === 'inq-mig-row')?.status === 'CONFIRMED', inqMigCommit.data)
+  const inqMigAgain = await api('POST', '/api/collection/workflow/migrate-history', { selections: [], warehouse: [], inbound: [inqMigRow], dryRun: false }, ownerToken)
+  check('队列迁移幂等重跑全跳过', inqMigAgain.status === 200 && inqMigAgain.data?.inboundCreated === 0 && inqMigAgain.data?.inboundSkipped === 1, inqMigAgain.data)
+  const inqAudit = await api('GET', '/api/audit-logs?action=collection.inbound.confirm&limit=10', undefined, ownerToken)
+  check('队列确认写审计 collection.inbound.confirm', (inqAudit.data?.items ?? []).some((item: any) => item.action === 'collection.inbound.confirm'))
 
   const noToken = await api('GET', '/api/collection/candidates')
   check('无令牌访问 → 401', noToken.status === 401)

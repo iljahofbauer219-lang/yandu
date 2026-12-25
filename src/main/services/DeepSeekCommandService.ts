@@ -11,10 +11,15 @@ interface DeepSeekResponse {
 
 export class DeepSeekCommandService {
   constructor(
-    private readonly apiKey: string,
-    private readonly baseUrl = 'https://api.deepseek.com',
-    private readonly model = 'deepseek-v4-flash'
+    private readonly fallbackApiKey: string,
+    private readonly fallbackBaseUrl = 'https://api.deepseek.com',
+    private readonly fallbackModel = 'deepseek-v4-flash'
   ) {}
+
+  // 懒读 env：组织级设置登录晚于构造才写入 process.env，静态快照会让成员机永远「未配置」
+  private get apiKey(): string { return String(process.env.DEEPSEEK_API_KEY || '').trim() || this.fallbackApiKey }
+  private get baseUrl(): string { return String(process.env.DEEPSEEK_BASE_URL || '').trim() || this.fallbackBaseUrl }
+  private get model(): string { return String(process.env.DEEPSEEK_MODEL || '').trim() || this.fallbackModel }
 
   get enabled() { return Boolean(this.apiKey) }
 

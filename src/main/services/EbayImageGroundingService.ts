@@ -126,10 +126,19 @@ export class EbayImageGroundingService {
   private readonly hashService = imageHashService
 
   constructor(
-    private readonly apiKey: string,
-    private readonly baseUrl: string,
-    private readonly model: string
+    private readonly fallbackApiKey: string,
+    private readonly fallbackBaseUrl: string,
+    private readonly fallbackModel: string
   ) {}
+
+  // 懒读 env：组织级设置登录晚于构造才写入 process.env，静态快照会让成员机永远「未配置」
+  private get apiKey(): string { return String(process.env.BAILIAN_API_KEY || '').trim() || this.fallbackApiKey }
+  private get baseUrl(): string { return String(process.env.BAILIAN_BASE_URL || '').trim() || this.fallbackBaseUrl }
+  private get model(): string {
+    return String(process.env.BAILIAN_IMAGE_GROUNDING_MODEL || '').trim()
+      || String(process.env.BAILIAN_VISION_MODEL || '').trim()
+      || this.fallbackModel
+  }
 
   async extractPackageText(request:ImagePackageTextExtractionRequest):Promise<ImagePackageTextExtractionResult> {
     const sourceImages=uniqueImageUrls(request.sourceImages).slice(0,12),labels=request.sourceLabels||[],analyzedAt=new Date().toISOString()

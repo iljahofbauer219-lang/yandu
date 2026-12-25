@@ -45,6 +45,7 @@ model Organization {
   candidateCollectionRuns        CandidateCollectionRun[]
   candidateCollectionRecords     CandidateCollectionRecord[]
   sharedCandidateImportOperations SharedCandidateImportOperation[]
+  inboundQueueItems InboundQueueItem[]
   productIntakeRegistries        ProductIntakeRegistry[]
   comparisonRecords              ComparisonRecord[]
   selectionRecords               SelectionRecord[]
@@ -653,6 +654,26 @@ model SharedCandidateImportOperation {
 
   @@id([orgId, operationId])
   @@map("shared_candidate_import_operations")
+}
+
+model InboundQueueItem {
+  id                 String       @id
+  orgId              String       @map("org_id")
+  origin             String
+  sourceId           String       @map("source_id")
+  selectionId        String       @default("") @map("selection_id")
+  warehouseProductId String?      @map("warehouse_product_id")
+  region             String       @default("")
+  status             String       @default("PENDING")
+  snapshotJson       String       @default("{}") @map("snapshot_json")
+  createdAt          String       @map("created_at")
+  updatedAt          String       @map("updated_at")
+  confirmedAt        String?      @map("confirmed_at")
+  org                Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, origin, sourceId])
+  @@index([orgId, status, updatedAt(sort: Desc)])
+  @@map("inbound_queue_items")
 }
 
 model CandidateCollectionRun {

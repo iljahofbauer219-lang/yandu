@@ -25,7 +25,11 @@ const supportedModels: Record<string, Omit<ImageModelProfile, 'id'>> = {
 const REQUEST_TIMEOUT_MS = 120_000
 
 export class VolcImageService {
-  constructor(private readonly apiKey: string, private readonly baseUrl: string) {}
+  constructor(private readonly fallbackApiKey: string, private readonly fallbackBaseUrl: string) {}
+
+  // 懒读 env：组织级设置登录晚于构造才写入 process.env，静态快照会让成员机永远「未配置」
+  private get apiKey(): string { return String(process.env.ARK_API_KEY || '').trim() || this.fallbackApiKey }
+  private get baseUrl(): string { return String(process.env.ARK_BASE_URL || '').trim() || this.fallbackBaseUrl }
 
   /** ARK_BASE_URL 已含 /api/v3，去掉尾部斜杠避免拼接出重复路径 */
   private resolveHost(): string {

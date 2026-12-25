@@ -9,6 +9,7 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import { z } from 'zod'
 import { writeAudit } from '../../lib/audit.js'
 import { prisma } from '../../lib/prisma.js'
+import { mergeOrgAiSettingsPatch } from './merge.js'
 
 const ALGO = 'aes-256-gcm'
 const IV_LENGTH = 12
@@ -53,7 +54,10 @@ export const ORG_AI_SETTING_KEYS = [
   'ARK_API_KEY',
   'ARK_BASE_URL',
   'VOLC_TTS_APP_ID',
-  'VOLC_TTS_ACCESS_TOKEN'
+  'VOLC_TTS_ACCESS_TOKEN',
+  'OMKAR_API_KEY',
+  'OPENAI_IMAGE_API_KEY',
+  'LINDUO_API_KEY'
 ] as const
 
 const aiSettingsSchema = z.record(z.string()).default({})
@@ -81,10 +85,15 @@ export async function orgSettingsRoutes(app: FastifyInstance) {
     }
   })
 
-  // owner/role.manage 写：密文存储，审计不含明文
+  // owner/role.manage 写：密文存储，审计不含明文；补丁合并保留未提及键（单键编辑不抹掉其余密钥）
   app.put('/settings/ai', { preHandler: [app.requirePermission('role.manage')] }, async request => {
     const body = aiSettingsSchema.parse(request.body)
-    const settings = pickAiSettings(body)
+    const row = await prisma.orgSetting.findUnique({ where: { orgId_key: { orgId: request.currentUser.orgId, key: 'ai' } } })
+    let existing: Record<string, string> = {}
+    if (row?.value) {
+      try { existing = JSON.parse(decryptSetting(row.value)) as Record<string, string> } catch { /* 密文损坏按空重建 */ }
+    }
+    const settings = mergeOrgAiSettingsPatch(existing, body, ORG_AI_SETTING_KEYS)
     const value = encryptSetting(JSON.stringify(settings))
     const now = new Date().toISOString()
     await prisma.orgSetting.upsert({
@@ -94,7 +103,7 @@ export async function orgSettingsRoutes(app: FastifyInstance) {
     })
     await writeAudit(prisma, {
       orgId: request.currentUser.orgId, userId: request.currentUser.id, action: 'org.settings.ai.update',
-      targetType: 'ORG', targetId: request.currentUser.orgId, detail: { keys: Object.keys(settings) }, ip: request.ip
+      targetType: 'ORG', targetId: request.currentUser.orgId, detail: { keys: Object.keys(pickAiSettings(body)) }, ip: request.ip
     })
     return { ok: true, keys: Object.keys(settings) }
   })

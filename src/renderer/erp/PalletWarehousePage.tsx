@@ -232,14 +232,14 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     return () => { alive = false }
   }, [hubTab, capsLoaded])
 
-  const reloadInbound = () => window.desktop.inbound.list().then(setInboundItems).catch(reason => failInbound(reason, '入库队列加载'))
+  const reloadInbound = () => runWithSessionRetry(token => window.desktop.inbound.list(orgId, token)).then(setInboundItems).catch(reason => failInbound(reason, '入库队列加载'))
 
   // 进入 tab 且具备 canEdit：先同步服务器采集池（COLLECTED）快照，再加载本地队列
   useEffect(() => {
     if (hubTab !== '入库处理' || !caps?.canEdit) return
     let alive = true
     fetchErpProducts({ status: 'COLLECTED', pageSize: 100 })
-      .then(result => runWithSessionRetry(token => window.desktop.inbound.erpIntake(result.items.map(product => ({
+      .then(result => runWithSessionRetry(token => window.desktop.inbound.erpIntake(orgId, result.items.map(product => ({
         sourceId: product.id,
         snapshot: {
           platformCode: product.supplier?.code ?? '1688',
@@ -302,7 +302,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }, [inboundItems, inboundFilter, query])
 
   const patchSnapshot = (item: InboundProcessingItem, next: InboundSnapshot, okMessage: string) => {
-    void runWithSessionRetry(token => window.desktop.inbound.reedit(item.id, next, token))
+    void runWithSessionRetry(token => window.desktop.inbound.reedit(orgId, item.id, next, token))
       .then(list => { setInboundItems(list); setInboundEdit(null); setEditTerms(null); setInboundNotice(''); setInboundOk(okMessage) })
       .catch(reason => failInbound(reason, '保存'))
   }
@@ -402,7 +402,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }
 
   const confirmInbound = (id: string) => {
-    void runWithSessionRetry(token => window.desktop.inbound.confirm(id, token))
+    void runWithSessionRetry(token => window.desktop.inbound.confirm(orgId, id, token))
       .then(list => {
         setInboundItems(list)
         return reloadItems()
@@ -413,7 +413,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
 
   const rejectInbound = (id: string) => {
     if (!window.confirm('确认驳回该产品？驳回后不写入正式入库与货盘仓库。')) return
-    void runWithSessionRetry(token => window.desktop.inbound.reject(id, token))
+    void runWithSessionRetry(token => window.desktop.inbound.reject(orgId, id, token))
       .then(list => { setInboundItems(list); setInboundNotice(''); setInboundOk('已驳回') })
       .catch(reason => failInbound(reason, '驳回'))
   }

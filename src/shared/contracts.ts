@@ -1866,12 +1866,16 @@ export interface WorkflowMigrationResult {
   whSkipped: number
   selCreated: number
   whCreated: number
+  inboundToCreate: number
+  inboundSkipped: number
+  inboundCreated: number
 }
 
-/** 客户端本机历史优选/入库导出（全状态），供登录时一次性合并进组织共享 */
+/** 客户端本机历史优选/入库/队列导出（全状态），供登录时一次性合并进组织共享 */
 export interface WorkflowHistoryExport {
   selections: SelectionCatalogItem[]
   warehouse: SupplyWarehouseProduct[]
+  inbound: InboundProcessingItem[]
 }
 
 export interface MarketplaceSelectionProduct {
@@ -1961,7 +1965,7 @@ export interface InboundSnapshot {
   shelfElementsVersion?: number
 }
 
-/** 入库处理：待确认队列行（本地持久化，唯一闸口真源） */
+/** 入库处理：待确认队列行（服务端组织共享真值，本地 SQLite 仅作缓存） */
 export interface InboundProcessingItem {
   id: string
   origin: InboundOrigin
@@ -1974,6 +1978,12 @@ export interface InboundProcessingItem {
   createdAt: string
   updatedAt: string
   confirmedAt: string | null
+}
+
+/** 确认入库服务端先写结果：队列全量＋落定的正式仓行（客户端据此物化本地缓存） */
+export interface InboundConfirmResult {
+  items: InboundProcessingItem[]
+  warehouseProduct: SupplyWarehouseProduct
 }
 
 /** erp:intake 入参：服务器采集池快照 */

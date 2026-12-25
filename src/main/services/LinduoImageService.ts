@@ -121,12 +121,16 @@ const moduleNoChannelCache = createLinduoNoChannelCache()
 
 export class LinduoImageService {
   constructor(
-    private readonly apiKey: string,
-    private readonly baseUrl: string,
+    private readonly fallbackApiKey: string,
+    private readonly fallbackBaseUrl: string,
     /** 无通道缓存（生产用模块级实例，单测注入独立实例） */
     private readonly noChannelCache: LinduoNoChannelCache = moduleNoChannelCache,
     private readonly outputDirectory = ''
   ) {}
+
+  // 懒读 env：组织级设置登录晚于构造才写入 process.env，静态快照会让成员机永远「未配置」
+  private get apiKey(): string { return String(process.env.LINDUO_API_KEY || '').trim() || this.fallbackApiKey }
+  private get baseUrl(): string { return String(process.env.LINDUO_BASE_URL || '').trim() || this.fallbackBaseUrl }
 
   /** 零度API 端点已含 /v1，去掉尾部斜杠避免拼接出重复路径 */
   private resolveHost(): string {

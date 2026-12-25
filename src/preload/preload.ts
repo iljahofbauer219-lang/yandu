@@ -430,12 +430,12 @@ contextBridge.exposeInMainWorld('desktop', {
     sendToEbay: (storeId: string | undefined, warehouseProductId: string): Promise<EbayLocalProduct> => ipcRenderer.invoke('my-pallet:send-to-ebay', storeId, warehouseProductId)
   },
   inbound: {
-    list: (): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:list'),
-    erpIntake: (rows: InboundErpIntakeInput[], accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('erp:intake', rows, accessToken),
-    reedit: (id: string, snapshot: InboundSnapshot, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:reedit', id, snapshot, accessToken),
-    confirm: (id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:confirm', id, accessToken),
-    reject: (id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:reject', id, accessToken),
-    return: (warehouseProductId: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:return', warehouseProductId, accessToken)
+    list: (orgId: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:list', orgId, accessToken),
+    erpIntake: (orgId: string, rows: InboundErpIntakeInput[], accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('erp:intake', orgId, rows, accessToken),
+    reedit: (orgId: string, id: string, snapshot: InboundSnapshot, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:reedit', orgId, id, snapshot, accessToken),
+    confirm: (orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:confirm', orgId, id, accessToken),
+    reject: (orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:reject', orgId, id, accessToken),
+    return: (orgId: string, warehouseProductId: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:return', orgId, warehouseProductId, accessToken)
   },
   marketplaceSelections: {
     list: (marketplaceCode: MarketplacePlatformCode): Promise<MarketplaceSelectionProduct[]> => ipcRenderer.invoke('marketplace-selection:list', marketplaceCode),

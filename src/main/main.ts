@@ -155,8 +155,15 @@ function readAmazonDataSource(): AmazonDataSourceSettings {
     }
   } catch { return { site: 'US', pages: 1, maxSamples: 24, cacheHours: 24 } }
 }
+/** Omkar/Amazon 抓取 Key：组织 env 优先（成员继承 owner），本机 safeStorage 密文兜底（owner 本机保存） */
+function resolveOmkarApiKey(): string {
+  const orgKey = String(process.env.OMKAR_API_KEY || '').trim()
+  if (orgKey) return orgKey
+  const settings = readAmazonDataSource()
+  return settings.encryptedApiKey && secretStorageAvailable() ? decryptSecret(settings.encryptedApiKey) : ''
+}
 function publicAmazonDataSource(value = readAmazonDataSource()) {
-  return { configured: Boolean(value.encryptedApiKey), site: value.site, pages: value.pages, maxSamples: value.maxSamples, cacheHours: value.cacheHours }
+  return { configured: Boolean(resolveOmkarApiKey()), site: value.site, pages: value.pages, maxSamples: value.maxSamples, cacheHours: value.cacheHours }
 }
 import { AiEmployeeChatService } from './services/AiEmployeeChatService'
 import type { ExecutionEvent } from '../shared/executionEvent'
@@ -1723,8 +1730,7 @@ async function researchEbayMarket(request:EbayMarketResearchRequest):Promise<Eba
   if(!listing)throw new Error('线上产品或本地产品不存在，请重新送入或同步后再检索')
   const query=request.query.replace(/\s+/g,' ').trim()
   if(!query)throw new Error('请先填写能代表当前商品的核心商品词')
-  const omkarSettings=readAmazonDataSource()
-  const omkarKey=omkarSettings.encryptedApiKey&&secretStorageAvailable()?decryptSecret(omkarSettings.encryptedApiKey):''
+  const omkarKey=resolveOmkarApiKey()
   const allowOmkarFallback=request.allowOmkarFallback===true&&Boolean(omkarKey)
   const categoryUsable=isEbayResearchCategoryUsable(listing.categoryId||'')
   // 研究页 categoryId 只认 eBay 自有类目 ID，优先级：eBay 同步类目 →「平台类目」已确定值 → 按核心商品词解析 prelist Best match
@@ -2828,16 +2834,17 @@ ipcMain.handle('amazon-data-source:save', (_event, input: { apiKey?: string; sit
   fs.mkdirSync(path.dirname(amazonDataSourcePath()), { recursive: true })
   fs.writeFileSync(amazonDataSourcePath(), JSON.stringify(next), { mode: 0o600 })
   amazonDataSourceCache.clear()
+  if (apiKey) process.env.OMKAR_API_KEY = apiKey
   return publicAmazonDataSource(next)
 })
 ipcMain.handle('amazon-data-source:clear', () => {
   try { fs.unlinkSync(amazonDataSourcePath()) } catch { /* already clear */ }
   amazonDataSourceCache.clear()
+  delete process.env.OMKAR_API_KEY
 })
 ipcMain.handle('amazon-data-source:test', async () => {
-  const settings = readAmazonDataSource()
-  if (!settings.encryptedApiKey) return { ok: false, message: '请先保存 API Key' }
-  const apiKey = secretStorageAvailable() ? decryptSecret(settings.encryptedApiKey) : ''
+  const apiKey = resolveOmkarApiKey()
+  if (!apiKey) return { ok: false, message: '请先保存 API Key' }
   try {
     const url = new URL(amazonScraperSearchEndpoint())
     url.searchParams.set('query', 'dog grooming brush')
@@ -3072,9 +3079,8 @@ ipcMain.handle('linduo-preferred:set', async (_event, accessToken: unknown, mode
 })
 ipcMain.handle('amazon-data-source:search', async (_event, keyword: string): Promise<AmazonDataSourceSearchResult> => {
   const settings = readAmazonDataSource()
-  if (!settings.encryptedApiKey) return { samples: null, error: 'Amazon API Key 未配置' }
-  if (!secretStorageAvailable()) return { samples: null, error: '系统安全存储不可用' }
-  const apiKey = decryptSecret(settings.encryptedApiKey)
+  const apiKey = resolveOmkarApiKey()
+  if (!apiKey) return { samples: null, error: 'Amazon API Key 未配置' }
   const term = String(keyword || '').trim()
   if (!term) return { samples: null, error: 'Amazon 检索词为空' }
   const cacheKey = `${settings.site}|${settings.pages}|${settings.maxSamples}|${term.toLowerCase()}`
@@ -3491,7 +3497,10 @@ ipcMain.handle('warehouse:copy-pallet', async (_event, orgId: string, id: string
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
   const product = await workflowOf().getWarehouseProduct(orgId, accessToken, id)
-  return database.copyWarehouseToPallet(product)
+  const row = database.buildPalletInboundRow(product)
+  const items = await workflowOf().intakeInbound(orgId, accessToken, [{ ...row, resetConfirmed: true }])
+  database.syncInboundCache(items)
+  return items
 })
 ipcMain.handle('warehouse:delete-product', async (_event, id: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
@@ -3580,6 +3589,10 @@ ipcMain.handle('org:migrate-local-ai-settings', async (_event, accessToken: stri
     const value = String(process.env[key] || '').trim()
     if (value) local[key] = value
   }
+  // Omkar/Amazon 抓取 Key 存本机 safeStorage（非 env），迁移时解密纳入
+  const amazonSettings = readAmazonDataSource()
+  const localOmkar = amazonSettings.encryptedApiKey && secretStorageAvailable() ? decryptSecret(amazonSettings.encryptedApiKey) : ''
+  if (localOmkar && !local.OMKAR_API_KEY) local.OMKAR_API_KEY = localOmkar
   const masked = Object.fromEntries(Object.entries(local).map(([key, value]) => [key, value.length > 8 ? `${value.slice(0, 4)}…${value.slice(-4)}` : '…']))
   if (dryRun) return { keys: Object.keys(local), masked }
   let existing: Record<string, string> = {}
@@ -3674,31 +3687,51 @@ ipcMain.handle('my-pallet:remove', (_event, warehouseProductIds: string[]) => {
   return database.removeMyPalletItems(Array.isArray(warehouseProductIds) ? warehouseProductIds : [])
 })
 ipcMain.handle('my-pallet:send-to-ebay', (_event, storeId: string | undefined, warehouseProductId: string) => sendMyPalletToEbay(storeId, warehouseProductId))
-ipcMain.handle('inbound:list', () => database?.listInbound() ?? [])
-ipcMain.handle('erp:intake', async (_event, rows: InboundErpIntakeInput[], accessToken: string) => {
+ipcMain.handle('inbound:list', async (_event, orgId: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
-  await requireInboundEditPermission(accessToken)
-  return database.erpIntake(Array.isArray(rows) ? rows : [])
+  const items = await workflowOf().listInbound(orgId, accessToken)
+  database.syncInboundCache(items)
+  return items
 })
-ipcMain.handle('inbound:reedit', async (_event, id: string, snapshot: InboundSnapshot, accessToken: string) => {
+ipcMain.handle('erp:intake', async (_event, orgId: string, rows: InboundErpIntakeInput[], accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
-  return database.reeditInbound(id, snapshot)
+  const items = await workflowOf().intakeInbound(orgId, accessToken, (Array.isArray(rows) ? rows : []).map(row => ({ origin: 'ERP', sourceId: row.sourceId, snapshot: row.snapshot })))
+  database.syncInboundCache(items)
+  return items
 })
-ipcMain.handle('inbound:confirm', async (_event, id: string, accessToken: string) => {
+ipcMain.handle('inbound:reedit', async (_event, orgId: string, id: string, snapshot: InboundSnapshot, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
+  const items = await workflowOf().reeditInbound(orgId, accessToken, id, snapshot)
+  database.syncInboundCache(items)
+  return items
+})
+ipcMain.handle('inbound:confirm', async (_event, orgId: string, id: string, accessToken: string) => {
+  if (!database) throw new Error('数据库尚未初始化')
+  await requireInboundEditPermission(accessToken)
+  // 服务端先写：解析＋闸门＋正式仓落定＋队列 CONFIRMED 全在组织真值上完成；
+  // 本地仅物化缓存：先补服务端仓行，再以 PENDING 态喂本地双写引擎（货盘存放/货架要素/核心词），闸门已由服务端裁决。
+  const result = await workflowOf().confirmInbound(orgId, accessToken, id)
+  database.upsertWarehouseProductFromServer(result.warehouseProduct)
+  database.syncInboundCache(result.items.map(item => item.id === id ? { ...item, status: 'PENDING' as const } : item))
   return database.confirmInbound(id)
 })
-ipcMain.handle('inbound:reject', async (_event, id: string, accessToken: string) => {
+ipcMain.handle('inbound:reject', async (_event, orgId: string, id: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
-  return database.rejectInbound(id)
+  const items = await workflowOf().rejectInbound(orgId, accessToken, id)
+  database.syncInboundCache(items)
+  return items
 })
-ipcMain.handle('inbound:return', async (_event, warehouseProductId: string, accessToken: string) => {
+ipcMain.handle('inbound:return', async (_event, orgId: string, warehouseProductId: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
-  return database.returnToInbound(warehouseProductId)
+  const result = await workflowOf().returnInbound(orgId, accessToken, warehouseProductId)
+  database.upsertWarehouseProductFromServer(result.warehouseProduct)
+  database.deletePalletByWarehouseProduct(warehouseProductId)
+  database.syncInboundCache(result.items)
+  return result.items
 })
 ipcMain.handle('marketplace-selection:list', (_event, marketplaceCode: MarketplacePlatformCode) => database?.getMarketplaceSelections(marketplaceCode) ?? [])
 ipcMain.handle('marketplace-selection:import', (_event, marketplaceCode: MarketplacePlatformCode, supplyProductId: string) => database?.importMarketplaceSelection(marketplaceCode, supplyProductId))
@@ -3709,7 +3742,7 @@ ipcMain.handle('marketplace-publish:list', (_event, marketplaceCode: Marketplace
 ipcMain.handle('marketplace-publish:create', (_event, marketplaceSelectionId: string, storeId: string) => database?.createMarketplacePublishDraft(marketplaceSelectionId,storeId))
 ipcMain.handle('marketplace-publish:update', (_event, request: MarketplacePublishDraftUpdate, action: string) => database?.updateMarketplacePublishDraft(request,action))
 ipcMain.handle('marketplace-publish:audits', (_event, marketplaceCode: MarketplacePlatformCode) => database?.getMarketplacePublishAudits(marketplaceCode) ?? [])
-ipcMain.handle('ebay:status', () => ({...ebayService.configuration(),marketDataConfigured:Boolean(readAmazonDataSource().encryptedApiKey)}))
+ipcMain.handle('ebay:status', () => ({...ebayService.configuration(),marketDataConfigured:Boolean(resolveOmkarApiKey())}))
 ipcMain.handle('ebay:stores:list', (_event, workspace?:string) => database?.getEbayStores(workspace) ?? [])
 ipcMain.handle('ebay:stores:create', (_event, name:string, username:string, password:string, marketplaceId:string, workspace?:string) => {
   if(!name.trim())throw new Error('请输入 eBay 店铺名称')

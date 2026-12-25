@@ -4,6 +4,9 @@ import type {
   ComparisonPromotionResult,
   ComparisonRecordView,
   ComparisonUpdateRequest,
+  InboundConfirmResult,
+  InboundProcessingItem,
+  InboundSnapshot,
   SelectionCatalogItem,
   SelectionDecision,
   SelectionImportRequest,
@@ -183,5 +186,35 @@ export class SharedWorkflowCoordinator {
 
   async setWarehouseCoreTerms(orgId: string, accessToken: string, id: string, coreTermZh: string, coreTermEn: string): Promise<{ coreTermZh: string; coreTermEn: string }> {
     return await this.api.request(`/api/collection/warehouse/products/${encodeURIComponent(id)}/core-terms`, accessToken, 'PUT', { coreTermZh, coreTermEn }) as { coreTermZh: string; coreTermEn: string }
+  }
+
+  // ---------------------------------------------------------------- 入库队列（服务端组织共享真值；本地 SQLite 仅缓存）
+
+  async listInbound(orgId: string, accessToken: string): Promise<InboundProcessingItem[]> {
+    return await this.api.request('/api/collection/inbound', accessToken) as InboundProcessingItem[]
+  }
+
+  async intakeInbound(orgId: string, accessToken: string, rows: Array<{ id?: string; origin: string; sourceId: string; selectionId?: string; warehouseProductId?: string | null; region?: string; snapshot: unknown; resetConfirmed?: boolean }>): Promise<InboundProcessingItem[]> {
+    return await this.api.request('/api/collection/inbound/intake', accessToken, 'POST', { rows }) as InboundProcessingItem[]
+  }
+
+  async reeditInbound(orgId: string, accessToken: string, id: string, snapshot: InboundSnapshot): Promise<InboundProcessingItem[]> {
+    return await this.api.request(`/api/collection/inbound/${encodeURIComponent(id)}/reedit`, accessToken, 'POST', { snapshot }) as InboundProcessingItem[]
+  }
+
+  async confirmInbound(orgId: string, accessToken: string, id: string): Promise<InboundConfirmResult> {
+    const result = await this.api.request(`/api/collection/inbound/${encodeURIComponent(id)}/confirm`, accessToken, 'POST', {}) as InboundConfirmResult
+    await this.refresh(orgId, accessToken, 'warehouse')
+    return result
+  }
+
+  async rejectInbound(orgId: string, accessToken: string, id: string): Promise<InboundProcessingItem[]> {
+    return await this.api.request(`/api/collection/inbound/${encodeURIComponent(id)}/reject`, accessToken, 'POST', {}) as InboundProcessingItem[]
+  }
+
+  async returnInbound(orgId: string, accessToken: string, warehouseProductId: string): Promise<InboundConfirmResult> {
+    const result = await this.api.request('/api/collection/inbound/return', accessToken, 'POST', { warehouseProductId }) as InboundConfirmResult
+    await this.refresh(orgId, accessToken, 'warehouse')
+    return result
   }
 }
