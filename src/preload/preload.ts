@@ -277,6 +277,7 @@ contextBridge.exposeInMainWorld('desktop', {
   browser: {
     show: (platform: Platform, tabId?: string | null) => ipcRenderer.invoke('browser:show', platform, tabId ?? undefined),
     hide: () => ipcRenderer.invoke('browser:hide'),
+    setModalSuppressed: (token: string, suppressed: boolean) => ipcRenderer.invoke('browser:set-modal-suppressed', token, suppressed),
     setBounds: (bounds: BrowserBounds) => ipcRenderer.invoke('browser:bounds', bounds),
     navigate: (platform: Platform, url: string) => ipcRenderer.invoke('browser:navigate', platform, url),
     back: (platform: Platform) => ipcRenderer.invoke('browser:back', platform),

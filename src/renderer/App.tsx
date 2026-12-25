@@ -12,6 +12,7 @@ import { PageFrame, PagePortal } from './PageFrame'
 import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from './ui/primitives'
 import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
 import DevRuleModal from './DevRuleModal'
+import { installModalBrowserSuppression } from './modalSuppression'
 import { DEV_RULE_REGISTRY, resolveDevRuleKey } from '../shared/devRules'
 import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
@@ -1442,6 +1443,7 @@ export function App() {
     }catch(reason){setDevRuleError(readableError(reason,'开发规则读取失败（仅主帐号可用）'))}finally{setDevRuleLoading(false)}
   },[])
   useEffect(()=>{if(devRuleModalOpen&&activeDevRuleKey)void loadDevRule(activeDevRuleKey)},[devRuleModalOpen,activeDevRuleKey,loadDevRule])
+  useEffect(()=>installModalBrowserSuppression(document,(token,suppressed)=>{const bridge=window.desktop.browser as {setModalSuppressed?: (id:string,flag:boolean)=>Promise<void>};if(bridge.setModalSuppressed)void bridge.setModalSuppressed(token,suppressed).catch(()=>{})}),[])
   const saveDevRuleSection=async(index:number,heading:string,body:string)=>{
     if(!activeDevRuleKey)throw new Error('本页暂未配置开发规则')
     const saved=await window.desktop.devRules.saveSection(activeDevRuleKey,index,heading,body,getTokens()?.accessToken??'')

@@ -195,6 +195,12 @@ export class BrowserWorkspace {
   private active: Platform = '1688'
   private activeTabId = 'home-1688'
   private attached: WebContentsView | null = null
+  private modalSuppressionIds = new Set<string>()
+  private modalPreAttachedView: WebContentsView | null = null
+  private modalPreBrowserVisible = false
+  private modalPreAiEmployeeAttached = false
+  private modalRestoreCancelled = false
+  private lastAiEmployeeBounds: BrowserBounds | null = null
   private ebayDeliveryPostalSnapshots=new Map<Session,{postal:string;cookie:Cookie}>()
   private browserVisible = false
   // renderer 页签权限位：非店铺浏览页签时 renderer hide 置 false，主进程内部 show/attach 不得越权附着（重叠乱态根因）
@@ -4901,6 +4907,63 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       this.window.contentView.removeChildView(this.attached)
       this.attached = null
     }
+    if ((this.modalSuppressionIds?.size ?? 0) > 0) {
+      this.modalRestoreCancelled = true
+      this.modalPreAttachedView = null
+    }
+  }
+
+  setModalSuppression(id: string, suppressed: boolean) {
+    if (typeof id !== 'string' || !id) return
+    if (suppressed) {
+      if (this.modalSuppressionIds.has(id)) return
+      if (this.modalSuppressionIds.size === 0) {
+        this.modalPreAttachedView = this.attached
+        this.modalPreBrowserVisible = this.browserVisible
+        this.modalPreAiEmployeeAttached = this.aiEmployeeAttached
+        this.modalRestoreCancelled = false
+        if (this.attached) {
+          this.window.contentView.removeChildView(this.attached)
+          this.attached = null
+        }
+      }
+      this.modalSuppressionIds.add(id)
+      return
+    }
+    if (!this.modalSuppressionIds.delete(id)) return
+    if (this.modalSuppressionIds.size === 0) this.releaseModalSuppression()
+  }
+
+  resetModalSuppression() {
+    if (this.modalSuppressionIds.size === 0) return
+    this.modalSuppressionIds.clear()
+    this.releaseModalSuppression()
+  }
+
+  getModalSuppressionCount() {
+    return this.modalSuppressionIds.size
+  }
+
+  private releaseModalSuppression() {
+    const restoreView = this.modalPreAttachedView
+    const preBrowserVisible = this.modalPreBrowserVisible
+    const preAiAttached = this.modalPreAiEmployeeAttached
+    const cancelled = this.modalRestoreCancelled
+    this.modalPreAttachedView = null
+    this.modalPreBrowserVisible = false
+    this.modalPreAiEmployeeAttached = false
+    this.modalRestoreCancelled = false
+    if (cancelled || !restoreView || this.attached) return
+    if (restoreView.webContents.isDestroyed()) return
+    if (restoreView === this.aiEmployeeView) {
+      if (preAiAttached && this.lastAiEmployeeBounds) this.showAiEmployeeBrowser(this.lastAiEmployeeBounds)
+      return
+    }
+    const alive = [...this.detailTabs.values()].some(tab => tab.view === restoreView)
+      || [...this.views.values()].includes(restoreView)
+    if (!alive) return
+    this.browserVisible = preBrowserVisible
+    this.attachView(restoreView)
   }
 
   allowRendererBrowser() {
@@ -5650,6 +5713,7 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   }
 
   private attachView(view: WebContentsView) {
+    if ((this.modalSuppressionIds?.size ?? 0) > 0) return
     if (!this.browserVisible || !this.rendererAllowsBrowser) return
     if (this.attached === view) {
       view.setBounds(this.bounds)
@@ -5759,6 +5823,8 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   }
 
   showAiEmployeeBrowser(bounds: BrowserBounds) {
+    this.lastAiEmployeeBounds = { ...bounds }
+    if ((this.modalSuppressionIds?.size ?? 0) > 0) return
     const view = this.ensureAiEmployeeView()
     if (this.attached && this.attached !== view) {
       this.window.contentView.removeChildView(this.attached)

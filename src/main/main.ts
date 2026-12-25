@@ -2372,6 +2372,8 @@ function createWindow() {
 
   workspace = new BrowserWorkspace(mainWindow, shell.webContents)
   startEbayBackgroundScheduler()
+  shell.webContents.on('did-navigate', () => workspace?.resetModalSuppression())
+  shell.webContents.on('render-process-gone', () => workspace?.resetModalSuppression())
   // 市场补齐依赖浏览器 workspace，必须等它初始化后再跑，否则启动即静默跳过
   void backfillEbayMarketSnapshots()
   void backfillEbayMarketTermTranslations()
@@ -2498,6 +2500,9 @@ function startFeishuBot() {
 
 ipcMain.handle('browser:show', (_event, platform: Platform, tabId?: string) => { workspace?.allowRendererBrowser(); return workspace?.show(platform, tabId) })
 ipcMain.handle('browser:hide', () => workspace?.hide())
+ipcMain.handle('browser:set-modal-suppressed', (_event, token: unknown, suppressed: unknown) => {
+  if (typeof token === 'string' && token) workspace?.setModalSuppression(token, suppressed === true)
+})
 ipcMain.handle('browser:bounds', (_event, bounds: BrowserBounds) => workspace?.setBounds(bounds))
 // 站点会话失效后的凭据恢复：复用供应登录流程（会话仍在则原样返回，确已失效才按已存凭据重登一次）
 async function restoreGigaSession(): Promise<boolean> {
