@@ -1,0 +1,189 @@
+# 开发规则：AI总部 → 文章抓取
+
+pageKey：`article-crawler`　对应文件：`docs/dev-rules/article-crawler.md`
+
+> 本文件由主帐号在顶栏「开发规则」维护。AI 修改本页功能前必须先完整阅读本文件并逐条遵守；不得偏离本文件的流程、事实源与门禁。修改规则本身须先经用户确认。
+
+## 1. 页面定位与代码锚点
+
+- 页面定位与路由：AI总部下的「文章抓取」工具页，`location.page === 'article-crawler'`，label `AI总部 → 文章抓取`。规则键 `article-crawler`（`src/shared/devRules.ts` `DIRECT_PAGE_RULE_PAGES['article-crawler'] = 'article-crawler'`，优先于 `subTab` 等映射）。
+  - 与「系统管理 → 文章抓取」配置页区分：后者是 `page='system-admin'` + `subTab='crawler'`，经 `SYSTEM_ADMIN_TAB_RULE_PAGES['crawler']` 映射到 `system-admin-crawler`（规则文件 `docs/dev-rules/system-admin-crawler.md`，**仅作交叉引用，两页职责不同**）。
+- 挂载锚点（`src/renderer/App.tsx` L2735 逐字）：
+  `{alive('article-crawler')&&<PageFrame show={page==='article-crawler'}>{<ArticleCrawlerPanel active={page==='article-crawler'} browserFullscreen={browserFullscreen} onBrowserSurface={setBrowserSurface} onBack={()=>setPage('ai-hq')} />}</PageFrame>}`
+  - 组件文件：`src/renderer/ArticleCrawlerPanel.tsx`（约 436 行，导出 `ArticleCrawlerPanel`）。props 定义于 L93：
+    `{ active: boolean; onBack: () => void; browserFullscreen: boolean; onBrowserSurface: (next: BrowserSurface | null) => void }`
+    其中 `onBrowserSurface` 由 App 传 `setBrowserSurface`（App 根 state，字面变量名 `onBrowserSurface` 出现在 L2735 挂载 props 中）。
+  - 本页不在 `aiModuleNav`（L122–136）中 → L2732 通用栏目 IIFE `!current` 返回 `null`。
+  - L2735 **不包 `pageAllowed`**（中间是大括号 `<...>` 直写 `{<ArticleCrawlerPanel .../>}`），与 `ai-support`/`feishu` 的 `{ pageAllowed(...) && ...}` 写法不同。
+- 权限门禁精确口径（页面、入口卡、接口三层不一致）：
+  - `'article-crawler'` **不在 `PAGE_PERM`**（`App.tsx` L1383–1406）→ `pageAllowed('article-crawler')` **恒为 `true`**。
+  - 不在 `aiModuleNav` → `pageReachable('article-crawler')` 也**恒为 `true`**。本组件内部也不调用 `useSession()` 做权限检查。
+  - 入口卡权限：`ai-hq` 里「文章抓取」卡用 `hasPermission(profile, 'menu.hq.crawler')`（精确子卡码），所在 `ai-hq` 页外层要 `canMenu('menu.hq')`。
+  - 推论（三种角色场景）：
+    - 只持 `menu.hq` 一级码、无 `menu.hq.crawler`（例如预设角色 `OPERATOR`，`server/src/modules/rbac/permissions.ts`）：侧栏可见「AI总部」并进 `ai-hq`，但看不到「文章抓取」卡；然而直接 `setPage('article-crawler')` 或刷新恢复 `yd:last-page='article-crawler'` 都能完整进入本页并执行启停 Docker/抓取/上传知识库操作。
+    - 只持 `menu.hq.crawler` 卡码、无 `menu.hq` 一级码：`menu.hq.crawler` 属于 `menu.hq.cards`，`canMenu('menu.hq')` 因 `hasMenuAccess`（`menuPermissionTree.ts`）认二级卡为 true → 侧栏显示「AI总部」，进 `ai-hq` 也能看到「文章抓取」卡，可正常从 UI 进入本页。
+    - 主进程 `article-crawler:*` IPC handler（`src/main/main.ts` L3189–3205）与 `kb:list`（L3175）**全部没有权限码/session/登录态校验**——`menu.hq.crawler` 只是 `ai-hq` 卡片显隐门禁，不是页面路由门禁，更不是接口门禁。
+- 保活与可见性三层结构：
+  - `'article-crawler'` 在 `KEEP_ALIVE_PAGES`（`src/renderer/pageKeepAlive.ts` L7；受 `pageKeepAlive.test.ts` 对 `{alive('article-crawler')` 与 `show={page==='article-crawler'}` 字面守卫约束）。
+  - `alive('article-crawler')` 一旦 true 永不回 false（`App.tsx` L1428–1430）；`PageFrame` 切走只 `display:none` 隐藏并传 `PageVisibilityContext=false`；无 `pageAllowed` 内层卸载 → **组件永远不会因切页或权限变化而卸载（除非整个 App 卸载）**。
+  - `ArticleCrawlerPanel` 自己接收 `active={page==='article-crawler'}` prop 来判断是否在前台，并按 `active` 启停轮询、显示原生视图、注册浏览器 surface。
+  - 组件内 state 跨页保留：`status`、`articles`、`extractUrl`、`drawerOpen`、`kbList`、`selectedKb`、`importCategory`、`importedArticle`、`message`、`previewing`（预览弹窗虽渲染在普通 DOM 而非 `PagePortal`，切走时随保活祖先留在 `display:none` 容器里，`isVisibleInTree` 为 false 不触发 modal 抑制；**切回本页时若 `previewing` 非 null 预览弹窗会原样重新出现**）。
+
+## 2. 流程框架与上下游衔接
+
+- 上游入口（唯一 UI 卡片入口）：`ai-hq` 栏目首页（`App.tsx` L2732 `page==='ai-hq'` 分支，外层 `canMenu('menu.hq')`）第 13 张卡「文章抓取」：
+  - 权限：`hasPermission(profile, 'menu.hq.crawler')`。
+  - 点击：`setPage('article-crawler')`。卡片副标 `<small>NewsCrawler · 12 平台一键抓取</small>`。
+  - 上游规则见 `docs/dev-rules/ai-hq-home.md`（规则键 `ai-hq-home`）。
+  - 其它进入路径：侧栏「AI总部」栏目记忆（本页属 `'ai-hq'` 栏目，见下）与刷新恢复 `yd:last-page='article-crawler'`（`pageAllowed` 恒 true 所以必恢复）。
+- 下游与离开本页路径：
+  - 返回按钮：`ArticleCrawlerPanel` L295 `<button type="button" className="crawler-back" onClick={onBack}>← 返回 AI总部</button>` → `onBack` = `() => setPage('ai-hq')`（L2735 绑定）。
+  - 外部原文链接：卡片 L399 `<a onClick={() => void window.desktop.system.openExternal(article.url)}>🔗 原文</a>`（**无 `href` 属性**，仅当 `article.url` 非空时渲染）→ 调系统默认外部浏览器打开，不在应用内嵌视图打开。
+  - 无其它 `setPage` 跳转；页面里的提示文案写「请到「系统管理 → 文章抓取」配置安装路径」，但**提示条本身不可点击**，不会自动跳 `system-admin`。
+- 侧栏高亮与栏目记忆：
+  - `SECTION_MEMBER_PAGES['ai-hq']` 包含 `'article-crawler'`（`src/renderer/sectionMemory.ts`）→ `sectionOfPage('article-crawler') === 'ai-hq'` → 侧栏「AI总部」按钮（若 `canMenu('menu.hq')` 通过而渲染）带 `nav-active`。
+  - 访问本页记录内存 `sectionMemory['ai-hq'] = 'article-crawler'`；点侧栏「AI总部」时 `pageAllowed('article-crawler')` 恒 true → **留在本页而不回 `ai-hq` 卡片首页**（返回 `ai-hq` 要用页面自己的 `← 返回 AI总部` 按钮或先切到其它栏目再回来）。
+- 刷新恢复与浏览器表面联动：
+  - `sessionStorage['yd:last-page'] = 'article-crawler'`（L1509）刷新恢复：`pageAllowed` 恒 true → 即使无 `menu.hq.crawler` 也会恢复本页（首帧 `'ie-browser'` `pageReachable` 通过的前提下）。
+  - App 全局浏览器 effect（`App.tsx` L1897–1909）：L1900 白名单 `if (page === 'ebay' || page === 'ie-browser' || page === 'ebay-search-collect' || page === 'article-crawler') return` **包含 `article-crawler`** → 进入本页 App 外壳**既不主动 `browser.hide()` 也不 `browser.show()`**，把原生浏览器视图交给本组件自我管理。
+  - 离开本页去其它普通页时（其它页不在白名单且非 `tasks`），由 App 全局 effect 统一调 `window.desktop.browser.hide()` 收起内嵌浏览器。
+- 组件状态、轮询与数据刷新时机（`ArticleCrawlerPanel.tsx`）：
+  - state 列表（L94–108 附近）：`status`（`CrawlerStatus | null`，初值 null）、`articles`（初值 `[]`）、`busy`（联合类型仅 `'start'|'stop'|'extract'|'import'|null`，**不含 `'open'`**）、`extractUrl`（`''`）、`drawerOpen`（`true`）、`kbList`（null）、`selectedKb`（`''`）、`importCategory`（默认 `'crawler'`）、`importedArticle`、`message`（`{tone:'info'|'success'|'danger', text:string} | null`，初值 null）、`previewing`（null）、`slotRef`。
+  - 单一视图 + 可开关右侧抽屉（`.crawler-drawer`）+ 预览弹窗（`.crawler-preview-backdrop`），**没有 tab 页签状态**。组件**不订阅任何 IPC 事件推送**（`window.desktop.articleCrawler.on...` 无订阅）。
+  - L136–143 effect（deps `[active, refreshStatus, refreshArticles, refreshKbs]`）：`if (!active) return` → 立即并发执行 `refreshStatus()`、`refreshArticles()`、`refreshKbs()`，并启动 **`setInterval(refreshStatus, 5000)`（5s 轮询，仅轮询 `status` 状态）**，cleanup `clearInterval`（组件保活下切走 `active` 变 false 触发 cleanup 停止轮询，切回重新立即拉取 + 重启定时器）。
+    - `articles`（抓取记录列表）与 `kbList`（知识库下拉）**只在进入 `active=true` 时拉一次**，之后不会随 5s 定时器刷新——在 Web UI 里抓了新文章，必须手动点抽屉 `↻ 刷新` 或切走再切回本页才会出现在列表里。
+    - 三个 refresh 的 `catch` 全部只 `console.warn`（前缀 `[article-crawler] status 失败：` / `list 失败：` / `kb.list 失败：`），**不设置 `message` 横幅**（后台状态/列表拉取失败界面静默）。
+- 两条抓取路径与数据真值源：
+  1. 内嵌 Web UI 路径：NewsCrawler 官方前端跑在原生 `WebContentsView`（platform `'web'`）中，由它自己向后端提交抓取，产物写进 `dataDir`（默认 `~/NewsCrawler/data`）。本面板只在用户点 `↻ 刷新` 或重进页面时通过 `article-crawler:list` 重新扫描磁盘目录。
+  2. 顶部 URL 表单 `handleExtract`（L216–232）：
+     - `e.preventDefault()`，`if (!extractUrl.trim()) return`（前端只查非空、**不查协议**），设 `busy='extract'` → `window.desktop.articleCrawler.extract(url)` → IPC `article-crawler:extract`（`main.ts` L3198–3201 校验 `/^https?:\/\//`，否则抛 `'请输入 http(s) 链接'`）→ `ArticleCrawlerService.extractByUrl`（L482–536）。
+     - `extractByUrl`：`apiUrl = webUiUrl.replace(':3021', ':8000').replace(/\/$/, '')` —— **硬编码把 `:3021` 替换成 `:8000`**（如果用户在系统管理里把 `webUiUrl` 改成其它端口如 `http://localhost:3022`，`.replace(':3021', ':8000')` 不匹配原样保留，会把 `/extract` 请求发到 3022 端口的后端 API 路径导致失败）；常量 `DEFAULT_WEB_API_URL = 'http://localhost:8000'` 虽定义但未被引用。
+     - 请求：`POST ${apiUrl}/extract`，body `{url, format:'both'}`，超时 60s，非 2xx 抛 `` `NewsCrawler 后端响应异常（HTTP ${resp.status}）` ``。
+     - 落盘：写到 `path.join(dataDir, platform || 'unknown')/${safeSlug}.md`（`safeSlug` 把 `[\\/:*?"<>|]+` 替换为 `_` 并截断 80 字符），文件头 YAML front matter 含 `title/platform/url/author?/publish_time?/fetched_at`；返回给前端的 `article.content` **不含 front matter**。
+     - 前端成功后：`message` 设 `tone:'success'` `` `已抓取：${article.title}` ``、清空 `extractUrl`、依次 `await refreshArticles(); await refreshStatus()`。
+  - `listArticles` 扫描逻辑（`ArticleCrawlerService.ts` L381–442）：
+    - `dataDir` 不存在 → 返回 `[]`；目录递归深度 `depth > 4` 停止，跳过 `.` 开头的隐藏文件/目录。
+    - `.md` 用 `parseFrontMatter` 解析：`platform` 取 `meta.platform || meta.source || 父目录名 || 'unknown'`，`title` 取 `meta.title` → 正文首个 `# ` 标题行 → 文件名（去扩展名）。`.json` 文件解析 JSON 中 `texts` 数组并 `join('\n\n')`。
+    - 单个文件解析失败只 `console.warn` 跳过，不中断整体列表；结果按 `publishTime` 降序排列。
+    - 每条返回带 `content`（完整正文，用于预览）、`charCount`、`sizeBytes`、`filePath`、`fileName` 等。
+    - **「12 平台」真相**：代码与组件里**没有任何 12 个平台的常量数组**——只有硬编码文案 `NewsCrawler · 12 平台`（Panel L297）和 `ai-hq` 卡片副标 `NewsCrawler · 12 平台一键抓取`。列表卡上的平台标签完全是动态的 `article.platform || 'unknown'`（来自 front matter、父目录名或 `'unknown'`）。禁止在规则、测试或新代码里编造固定 12 平台名称清单。
+- MaxKB 同步链路（`ArticleCrawlerPanel` → `article-crawler:import` → `importToKnowledge`）：
+  - 抽屉顶部选项：
+    - `目标知识库` `<select>` 选项来自 `allKbs`（由 `kbList.agents` 映射 `{id: kb?.id||'', name: kb?.name||name}` 加上 `kbList.customs` 的 `{id, name}`，过滤空 `id`），通过 `kb.list()` 加载。默认首项 `<option value="">默认（运维/合规/选品 优先）</option>`。
+    - `分类标签` `<input>` 默认值 `'crawler'`，placeholder `例如：crawler / news`。
+  - 单篇上传 `handleImportOne`（L234–257）：
+    - 先弹原生确认 `window.confirm(\`将「${truncate(article.title, 40)}」上传到知识库？\`)`（标题先截 40 字；取消直接 return）。
+    - 调 IPC `article-crawler:import` 传 `{ kbId: selectedKb || undefined, filePaths: [article.filePath], category: importCategory.trim() || undefined }`。
+    - 当前上传卡加 `importing` class 且按钮显示 `上传中…`；其它卡按钮因 `busy === 'import'` 也被禁用（但上传中样式只加在当前卡）。
+  - 批量上传 `handleImportAll`（L259–279）：
+    - `articles` 为空直接 return；先弹 `window.confirm(\`将 ${articles.length} 篇抓取记录全部上传到知识库？每篇间隔 2 秒，可能需要 ${articles.length * 2} 秒以上。\`)`（取消直接 return）。
+    - **只发一次 IPC** `article-crawler:import` 传入全部 `filePaths`（主进程循环串行处理，不是每篇一次 IPC）。
+    - 主进程入参校验（`main.ts` L3203）：`filePaths` 非数组或为空数组 → 抛 `'请选择至少一篇文章'`。
+  - 主进程 `importToKnowledge`（`ArticleCrawlerService.ts` L449–479）：
+    - 每次调用 `new MaxkbKnowledgeService()` 再 `await service.list()`。
+    - 目标库解析：若传了 `kbId`，先在 `customs` 再在 `agents` 里找 `kb.id` 匹配的项；**若传入的 `kbId` 在列表里找不到，不报错而是静默回落到默认链**：`key === 'ops'` 的 agent → `'compliance'` agent → `'sourcing'` agent → 第一个有 `kb` 的 agent → `customs[0]`。若默认链也全空，抛 `'未找到可用的 MaxKB 知识库，请先在 MaxKB Web Console 创建或检查 .env.local MAXKB_KNOWLEDGE_DATASETS'`。返回的 `kbName` 是最终实际选中库的名字。
+    - 逐文件循环调 `service.uploadDocs(targetKb.id, [filePath], input.category)`（把本地磁盘 `.md` 文件上传到 MaxKB，随后 `assignDocs` 写 `meta.category`）：
+      - `category` 只写入 `doc.meta.category`（底层 `syncDocCategoryServer` 的 try/catch 会吞掉分类写入失败只 `console.warn`），**不会在 MaxKB 自动创建同名分类**，且分类打标失败**不计入 `failed`**。上传文件读取/POST 失败才算入 `failed`（记录 `{ filePath, error }`）。
+      - **2 秒 sleep 在 `try` 内部、`uploadDocs` 成功之后**（L470–473）：失败的条目不会 sleep（连续快速失败），最后一条成功的也会先 sleep 满 2 秒再返回结果。
+      - `okCount` / `uploaded.length` 统计的是 `uploadDocs` push 进 `uploaded` 的 **MaxKB 文档 ID 条数**（`uploadDocs` 对 MaxKB 返回数组里每个 `item.id` push 一次）——如果 MaxKB 把单个大 `.md` 拆成多个文档返回多个 id，`成功 X 篇` 的 X 可能大于实际上传的文件数。
+      - **完全无幂等去重**：不查 sha256 哈希、不记录已上传 `filePath` 或 docId 映射、不写「已同步」标记——**重复点「同步到知识库」会在 MaxKB 里重复上传同一个文件产生重复文档**（与本仓 `KbGuardianService` 的哈希增量去重不同）。
+      - 同步上传只读本地磁盘文件，**不检查 `isRunning`**（NewsCrawler 容器停着也能上传已落盘文件）。
+- 内嵌原生浏览器视图 `'web'` 的挂载、几何与生命周期（本页最易踩坑的部分）：
+  - `isRunning = status?.state === 'RUNNING'`。主进程 `status()`（`ArticleCrawlerService.ts` L288）是 `webUiReachable ? 'RUNNING' : 'STOPPED'` —— **只看 `webUiUrl`（默认 `http://localhost:3021`）HTTP 是否响应，不看 docker 容器内部状态，也不返回 `STARTING`/`START_FAILED`**（`STATUS_LABEL` 里 `STARTING:'启动中'`、`START_FAILED:'启动失败'` 在运行时永远用不上；徽章文字只在无 `status` 时显示 `'检测中'`，否则 `未启动`/`运行中`）。外部手工在终端跑起来的 NewsCrawler 只要 `:3021` 响应，本页就判定 `RUNNING` 且允许点「停止」（`docker compose down`）。
+  - slot DOM（L350–360）：
+    - `!isRunning`：`.crawler-viewer-empty`（标题 `<h3>NewsCrawler 尚未启动</h3>`、说明 `<p>点击上方「启动 NewsCrawler」后，内嵌浏览器将自动打开 <code>{status?.config.webUiUrl || 'http://localhost:3021'}</code>。</p>`、`<small>抓取记录会出现在右侧抽屉，可逐篇或批量同步到 MaxKB 知识库。</small>`）。
+    - `isRunning`：`<div ref={slotRef} className="crawler-viewer-slot" />`——React 树里只有空占位 div，真正的 NewsCrawler 网页是主进程原生 `WebContentsView` 悬浮在该矩形上方（**不是 iframe**）。
+  - 显示/定位 effect（L146–162，**deps 仅 `[active]`**，注意不含 `isRunning`）：
+    - `active` 为 false 时直接 return（并执行上次 cleanup：`ResizeObserver.disconnect()` 与移除 `resize` 监听，**cleanup 里不调 `browser.hide()`**）。
+    - `active` 为 true 时：
+      - `updateBounds`：读 `slotRef.current.getBoundingClientRect()`，**仅当 `rect.width > 0` 才调 `window.desktop.browser.setBounds({...})`**（注释明确避免上报隐藏状态的 0 宽矩形，主进程 `setBounds` 也会把宽度最小钳到 320、高度最小钳到 240）；
+      - `void window.desktop.browser.show('web')`（**无条件调用且不 `.catch`**，即使当前 `!isRunning` 没渲染 `slotRef` 占位 div 也会先调 `show('web')`，由主进程/下次 geometry 更新对齐）；
+      - 注册 `ResizeObserver`（观察 `slotRef.current` 或父容器）和 window `resize` 事件监听。
+  - 浏览器表面与顶栏全屏联动：
+    - L164 `useBrowserSurfaceRegistration(active ? 'crawler' : null, onBrowserSurface)`：通过 `onBrowserSurface`（即 App 的 `setBrowserSurface`）向 App 上报当前激活的原生浏览器表面 id 为 `'crawler'`（离开本页 `active` 变 false 时上报 `null`）。
+    - App 顶栏 `BrowserFullscreenToggle`（`App.tsx` L2668，按钮文案 `全屏` / `退出全屏`）只在 `browserSurface` 非空时显示；`browserSurface` 变回 `null` 时 App 自动把 `browserFullscreen` 重置为 false（L1649 附近）。
+    - `browserFullscreen` 经 prop 传回本组件：L165 `useBrowserFullscreenBounds(slotRef, active, browserFullscreen)` 负责全屏切换后重新上报 bounds；根节点 class 变为 `crawler-page` 或 `crawler-page app-browser-fullscreen`（L292）。
+  - 自动导航 effect（L168–173，deps `[active, status?.webUiReachable, status?.config.webUiUrl]`）：当 `active && webUiReachable` 时调 `window.desktop.browser.navigate('web', webUiUrl)`（`.catch(() => undefined)` 吞错）。主进程 `BrowserWorkspace.navigate` 会自动补 `https://` 前缀，`platform === 'web'` 的 `isAllowedUrl` 恒 true，并操作 `'web'` 平台 `activeTabId` 对应的页签。
+  - 卸载隐藏 effect（L176）：`useEffect(() => () => { void window.desktop.browser.hide() }, [])` —— **只在组件卸载时执行一次**。由于本组件保活常驻，切页时它根本不卸载，真正让浏览器隐藏的是 App 全局 L1901–1903 `if (page !== 'tasks') browser.hide()`。若未来有人把本页移出保活或改 L1900 白名单，必须重新核对这条链路。
+  - 共享 `'web'` 平台页签池：`platform: 'web'` 是**通用共享分区**（`partition: 'persist:web-general'`），与货盘采集/跨境导航等使用 `'web'` 的页面共享浏览器会话和页签，并非文章抓取独占。`show('web')` 不传 `tabId` 时复用/创建未指定 tabId 的 `'web'` 活动页签并更新 `activeTabId`，因此 `navigate('web', webUiUrl)` 有可能作用到共享 `'web'` 的当前活动页签上——修改时不要假设 `'web'` 有专属独立分区。
+  - 原生视图附着与弹窗抑制（`modalSuppression`）：
+    - `attachView` 必须同时满足 `modalSuppressionIds.size === 0 && browserVisible && rendererAllowsBrowser`。
+    - 预览弹窗外层 `.crawler-preview-backdrop`（L418）含 `-backdrop` class，命中 `MODAL_SELECTOR = '[role="dialog"], [aria-modal="true"], [class*="-backdrop"]'`（尽管内层 `.crawler-preview-modal` 没有 `role="dialog"`，`titlebar-menu-backdrop` 才被排除）→ **打开预览弹窗会自动把原生 `WebContentsView` 从窗口摘除**（记下 `modalPreAttachedView`）；关闭预览弹窗、`modalSuppressionIds` 清空后，在 `!cancelled` 且视图未销毁等条件下自动恢复附着。
+    - `window.confirm` 是原生同步对话框，不触发 DOM `modalSuppression`（不会触发原生视图摘除/恢复循环）。
+
+## 3. 硬门禁与禁止事项
+
+- 权限门禁边界不可臆造：
+  - 不要把 L2735 改写成 `{pageAllowed('article-crawler')&&...}` 或把 `PAGE_PERM` 加上 `'article-crawler'` 当成「修复安全漏洞」顺手提交——那会把目前能经 `yd:last-page` 直达本页的存量行为改掉。若要收紧为 `menu.hq.crawler` 路由级门禁，须先与用户确认并同步 `pageReachable`/刷新恢复/侧栏记忆逻辑。
+  - 也不要在文档或测试里声称 `article-crawler:*` IPC 有后端鉴权（`main.ts` L3189–3205 无权限检查）。
+- `busy` 与各按钮禁用精确条件（不得凭直觉改）：
+  - `canStart = status?.dockerAvailable && status?.dockerComposeAvailable && status?.installPathValid`（L290，类型 `boolean | undefined`）。
+  - 启动按钮（L314）：`disabled={busy === 'start' || canStart === false}` —— **当 `status` 还是 `null`（首帧检测中，`canStart === undefined`）时启动按钮是可点击的**（点击后由主进程 `start()` 抛错，或成功触发启动）。这与 `SystemAdmin.tsx` L450 的 `canStart = !!status?.dockerAvailable && ...`（null 时禁用）不同，不要混为一谈。
+  - 停止按钮（L317）：`disabled={busy === 'stop' || !isRunning}`（busy 文案 `停止中…`）。
+  - `📁 打开安装目录`：`disabled={!status?.installPathValid}`（`installPathValid` 检查的是 `docker-compose.yml` 文件存在，Service L283）；`openInstallDir`（Service L367）本身只查目录存在并调 `shell.openPath`，**未 await 也未检查返回的错误码字符串，且不设置 `busy`**（`busy` 无 `'open'` 值）。
+  - `📂 打开数据目录`：`disabled={!status?.dataDirValid}`（同样不设 `busy`）。
+  - 立即抓取提交按钮（L334）：`disabled={busy === 'extract' || !isRunning || !extractUrl.trim()}`；`handleExtract` 内也只判 `!extractUrl.trim()`。协议 `http(s)` 只在主进程 IPC handler 校验，**且主进程 `article-crawler:extract` handler 不检查 `isRunning`**（只是非运行态 UI 按钮禁用，手工调 IPC 或绕过按钮可在未启动时报网络 fetch 错）。
+  - 同步按钮：批量按钮 `disabled={busy === 'import' || articles.length === 0}`（L381）；单卡同步按钮 `disabled={busy === 'import'}`（L405）——**都不校验 `selectedKb` 是否非空（空选走默认库链），也都不校验 `isRunning`**。
+- Docker 子进程门禁与已知怪癖（`ArticleCrawlerService.ts`）：
+  - `resolveCommand`（L138–163）：查绝对路径/`which`（Windows `where`）后，再扫 `knownExtraBinDirs`（`~/.local/bin`、`~/.orbstack/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`/Applications/Docker.app/Contents/Resources/bin`、`/Applications/OrbStack.app/Contents/Resources/bin`）。`buildAugmentedPath()` 把这些目录加进子进程 `PATH`。
+  - `isDockerComposeInstalled`（L180–193）：先试 `docker compose version`（超时 5000ms，stdout 需匹配 `/Docker Compose version/`），失败则回退 `resolveCommand('docker-compose')` 返回 v1 二进制路径。
+    - **已知 bug 口径**：当回退到 v1 `docker-compose` 二进制时，`dockerPath` 是 `docker-compose` 可执行文件路径，而 `start()`/`stop()` 仍然给它传 `['compose', 'up', '-d']` / `['compose', 'down']` —— 会执行成 `docker-compose compose up -d` 而失败。改这块时要先确认修复方向（改成 `['up','-d']`）并告知用户。
+  - `start()`（L309–344）：
+    - 前置同步抛错依次：`未找到 docker-compose.yml：${installPath}` → `'未检测到 docker 命令，请先安装 Docker Desktop 或 OrbStack'` → `'未检测到 docker compose 子命令'` → `'无法定位 docker 可执行文件路径'`。
+    - 执行 `spawn(dockerPath, ['compose','up','-d'], { cwd: installPath, env: {...process.env, COMPOSE_PROJECT_NAME: 'newscrawler', PATH: augmented}, stdio: 'pipe' })`；总超时 `90_000`ms（`DOCKER_START_TIMEOUT_MS`）到时 `SIGKILL` 并 reject `` `NewsCrawler 启动超时（>90s）` ``；非零退出码 reject `` `docker compose up -d 退出码 ${code}：${stderr.slice(-500)}` ``。
+    - spawn 成功后最多轮询 30 次 × 1s `webUiReachable`；**30s 后 Web UI 仍不可达也不 throw**，只返回 `this.status()`（此时 `state` 仍是 `'STOPPED'`）→ 前端显示 `tone:'info'` 的 info 色横幅而非红色报错。
+  - `stop()`（L346–363）：缺 `docker-compose.yml` 抛 `未找到 docker-compose.yml：...`；找不到 `dockerPath` 只 `console.warn` 后返回 `status()`；`execFileAsync(dockerPath, ['compose','down'], { timeout: 30_000 })` 失败被 catch 吞掉只 `console.warn`，照常返回 `status()`（若 Web UI 仍可访问，`state` 还会是 `'RUNNING'`）。
+  - `autoStart` 是**未接线配置**：`saveConfig` 保存它、`SystemAdmin` 有勾选框「应用启动时自动拉起 NewsCrawler」，但 `src/main` **没有任何代码读取 `autoStart` 去自动 `start()`**——`main.ts` L373–374 启动时只调 `articleCrawlerService.load()`（读 JSON 配置）。禁止在规则里写「重启应用会自动启动 NewsCrawler 容器」。
+- 原生视图与 HTML 安全禁止事项：
+  - 保留 `updateBounds` 的 `rect.width > 0` 判断（防止把隐藏/0 宽 rect 上报导致视图缩错）；`show('web')`/`setBounds` 的 Promise 未 `.catch` 属现状，改动时不要引入未处理 rejection 或删掉 `ResizeObserver`/`resize` 清理。
+  - 卡片「原文」`<a onClick={() => void window.desktop.system.openExternal(article.url)}>` 无 `href` 且跳外部系统浏览器；预览弹窗正文用 `<pre className="crawler-preview-body">{previewing.content}</pre>` 纯文本渲染——**严禁改成 `dangerouslySetInnerHTML` 渲染抓取回来的网页 Markdown/HTML**（防 XSS 打进 Electron 渲染层）。
+  - 同步到知识库前必须先弹 `window.confirm` 让用户确认目标范围；不要在未确认情况下自动批量上传磁盘文件。
+
+## 4. 错误文案与持久化边界
+
+- 与 `system-admin-crawler.md` 交叉引用时的已知文档偏差（以源码为准，本文不修改对方文件）：
+  - `docs/dev-rules/system-admin-crawler.md` 中有 4 处与当前源码不符（阅读或交叉引用时不要继承）：①称状态经 `STARTING → RUNNING/START_FAILED` 流转（源码 `Service` L288 只产 `RUNNING`/`STOPPED`）；②称展示消息前剥离 Electron IPC 包装前缀（`SystemAdmin.tsx` L394/407/... 与 `ArticleCrawlerPanel.tsx` 全部直接拼 `err.message`，未调 `readableError`）；③暗示 `autoStart` 重启会自动拉起服务（`main.ts` L374 只 `load()`）；④把启动失败描述为写入 `state='START_FAILED'` 的 `message`（实际是 throw 后被前端 catch 拼 `启动失败：` 前缀）。
+  - `SystemAdmin` 挂载在 `App.tsx` L2748（`alive('system-admin')` + `PageFrame` + `pageAllowed('system-admin')`），`PAGE_PERM['system-admin']='menu.hq.admin'` 但 `pageAllowed` L1411 对 `p==='system-admin'` 特判恒 true；真正的分流在 `SystemAdmin.tsx` L531–535 `isAdmin = hasPermission(profile,'menu.hq.admin')`（非管理员渲染 `PersonalSelfService` 改密码页），管理员 `AdminConsole` 内 state `tab`（L587 默认 `'members'`，`文章抓取` tab 在 L765 渲染 `<CrawlerConfigTab />`），并通过 `onDevRuleTabChange(tab)` 把 `tab` 上报给 App 的 `systemAdminRuleTab` 作为 `resolveDevRuleKey` 的 `subTab`。
+  - `CrawlerConfigTab`（`SystemAdmin.tsx` L378–527）与 `ArticleCrawlerPanel` 的差异：前者有 `installPath`/`webUiUrl`/`autoStart` 表单草稿 + `保存配置`（busy `保存中…`，成功 `已保存配置`）+ `📁 选择目录`（原生对话框 title `选择 NewsCrawler 安装目录`，选中即 `saveConfig` 并联动 `dataDir`）+ 4 格环境指标（`Docker ✓ 可用/✗ 不可用`、`docker compose`、`docker-compose.yml`、`Web UI ✓ 响应中/○ 离线`）；**不渲染内嵌浏览器、不调 `browser.show`、不拉文章列表和 `kb.list`、不传 MaxKB、无 5s 轮询**（只挂载时 `refresh()` 一次）。本页 `article-crawler` **没有配置编辑表单**，只展示路径与 warning Notice 指引去系统管理配置。
+- 本页全部可见文案（Panel L292–436，按 DOM 顺序）：
+  - 返回按钮：`← 返回 AI总部`
+  - 标题：`<h2>文章抓取 <small>NewsCrawler · 12 平台</small></h2>`，副标 `<p>Docker 一键启停 · 内嵌 Web UI · 同步到 MaxKB 知识库</p>`
+  - 状态徽章 `.crawler-state-tag`：`<i className={isRunning?'pulse':''}/>` + 文字（`!status` 时 `检测中`，否则 `STATUS_LABEL`：`未启动`/`运行中`；`启动中`/`启动失败` 映射存在但不会由后端 state 触发）；右侧说明 `.crawler-state-msg` `title={stateText}`、可见文字 `truncate(stateText, 60)`（`stateText = status?.message || '正在检测服务状态…'`，超 60 字截断加 `…`）。
+  - 操作结果横幅（L310）：`{message && <div className={\`crawler-banner crawler-banner-${message.tone}\`} role="status">{message.text}</div>}` —— **注意包括 `tone==='danger'` 的错误横幅 `role` 也是 `"status"`，不是 `"alert"`**！写测试查 `role="alert"` 找不到操作失败横幅（`role="alert"` 只属于下面三条环境 warning Notice）。
+  - 工具栏按钮：`▶ 启动 NewsCrawler`（busy `启动中…`）、`■ 停止`（busy `停止中…`）、`📁 打开安装目录`、`📂 打开数据目录`、抽屉开关 `隐藏抓取记录` / `显示抓取记录（${articles.length}）`（括号是全角 `（）`）。
+  - 抓取表单：input `aria-label="待抓取文章 URL"`、placeholder `粘贴文章 URL，触发 NewsCrawler 后端抓取`；提交按钮 `＋ 立即抓取`（busy `抓取中…`）。
+  - 三条 warning 提示（`<Notice tone="warning" role="alert">`，DOM `<div class="crawler-notice crawler-notice-warning" role="alert">`）：
+    1. 条件 `!status?.dockerAvailable`（**`status` 为 null 的首帧也满足**）：`未检测到 docker 命令，请先安装 Docker Desktop`
+    2. 条件 `status?.dockerAvailable && !status?.dockerComposeAvailable`：`未检测到 docker compose 子命令，请升级到 Docker Desktop 4.x+`
+    3. 条件 `status?.dockerAvailable && status?.dockerComposeAvailable && !status?.installPathValid`：`` 未找到 docker-compose.yml：{status?.config.installPath}。请到「系统管理 → 文章抓取」配置安装路径或先克隆 NewsCrawler 仓库。 ``（句末有句号 `。`，分隔用冒号 `：`）
+  - 抽屉（`aside.crawler-drawer`）：
+    - `<h3>抓取记录 <small>共 {articles.length} 篇</small></h3>`，按钮 `↻ 刷新`；`目标知识库` select（默认项 `默认（运维/合规/选品 优先）`）；`分类标签` input（placeholder `例如：crawler / news`）；批量按钮 `批量同步到知识库`（busy `上传中…`）。
+    - 列表空态（L387）：`尚无抓取记录。先在 Web UI 完成一次抓取，或在顶部粘贴 URL 触发。`
+    - 文章卡（`article.crawler-article-card`）：平台标签 class `crawler-platform-${article.platform}` 文本 `article.platform || 'unknown'`；标题 `<b title={article.title}>{truncate(article.title, 40)}</b>`；meta 行（可选）`👤 {truncate(article.author, 18)}`、`🕐 {formatTime(article.publishTime)}`（`toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})`）、必有 `📦 {formatBytes(article.sizeBytes)} · {article.charCount} 字`；有 url 时 `🔗 原文`；操作按钮 **`👁 预览`**（L401，注意文件头旧注释写的「查看 Markdown」不是实际文案）和 `↥ 同步到知识库`（busy 或本卡上传中 `上传中…`）。
+  - 预览弹窗（L417–430）：`<div className="crawler-preview-backdrop" onClick={() => setPreviewing(null)}>` 点遮罩关闭；内层 `<div className="crawler-preview-modal" onClick={e => e.stopPropagation()}>` 阻止冒泡；header 含 `<b>{previewing.title}</b>`、`<small>{previewing.platform} · {formatBytes(previewing.sizeBytes)} · {previewing.fileName}</small>`、关闭按钮 `<button type="button" onClick={() => setPreviewing(null)}>×</button>`；正文 `<pre className="crawler-preview-body">{previewing.content}</pre>`。**无 `role="dialog"`、无 Esc 键关闭监听**。组件内 `Notice` 辅助组件（L434–436）为 `<div className={\`crawler-notice crawler-notice-${tone}\`} role={role}>`。
+- `window.confirm` / `alert` / `prompt` 精确清单：
+  - `window.confirm` 共 2 处（取消均直接 return，不改 `busy`/`message`）：
+    - 单篇：`` 将「${truncate(article.title, 40)}」上传到知识库？ ``
+    - 批量：`` 将 ${articles.length} 篇抓取记录全部上传到知识库？每篇间隔 2 秒，可能需要 ${articles.length * 2} 秒以上。 ``
+  - `window.alert`：**0 处**；`window.prompt`：**0 处**。
+- 主进程 `status().message` 四档原文（Service L289–295）：
+  - `webUiReachable`：`` NewsCrawler Web UI 已在 ${webUiUrl} 响应 ``
+  - 否则无 docker：`未检测到 docker 命令，请先安装 Docker Desktop`（无 OrbStack 后缀，注意与 `start()` 抛错文案不同）
+  - 否则 `!installPathValid`：`` 未找到 ${path.join(installPath, 'docker-compose.yml')}；请在系统管理 → 文章抓取 中配置安装路径或克隆仓库 ``（中文分号 `；` 分隔，与上方第 3 条 warning Notice 的冒号句式不同）
+  - 否则：`NewsCrawler 尚未启动`
+- 面板 `message` 横幅文案模板（tone 与前缀逐字）：
+  - 启动成功：`tone: s.webUiReachable ? 'success' : 'info'`，`text: s.message`；启动抛错：`tone:'danger'`，`` `启动失败：${err.message}` ``。
+  - 停止返回：`tone:'info'`（即使停止失败被吞导致 Web UI 仍可达也是 info），`text: s.message`；停止抛错：`tone:'danger'`，`` `停止失败：${err.message}` ``。
+  - 打开安装/数据目录失败：`tone:'danger'`，`text: err.message`（**不加「打开失败：」前缀**）。
+  - 抓取成功：`tone:'success'`，`` `已抓取：${article.title}` ``；抓取失败：`tone:'danger'`，`` `抓取失败：${err.message}` ``。
+  - 单篇上传结果：`tone: failCount === 0 ? 'success' : 'danger'`，`` `上传到「${result.kbName}」：成功 ${okCount} 篇，失败 ${failCount} 篇${failCount ? `（${result.failed[0].error}）` : ''}` ``（只附第一条失败原因）；IPC 整体抛错：`tone:'danger'`，`` `上传失败：${...}` ``。
+  - 批量上传结果：`tone: result.failed.length === 0 ? 'success' : 'danger'`，`` `批量上传到「${result.kbName}」：成功 ${result.uploaded.length} 篇，失败 ${result.failed.length} 篇` ``（**不附失败原因**）；IPC 抛错：`` `批量上传失败：${...}` ``。
+  - **Electron IPC 错误前缀未剥离**：所有 `err.message` 原样包含 `Error invoking remote method '<channel>': Error: ...`。例如非 http 链接提交后 UI 实际显示 `抓取失败：Error invoking remote method 'article-crawler:extract': Error: 请输入 http(s) 链接`。断言测试应匹配包含子串而非整串全等。
+- 持久化位置清单（区分文件、SQLite、storage）：
+  - 渲染层 `ArticleCrawlerPanel.tsx`：**0 处直接读写 `localStorage` 或 `sessionStorage`**。
+  - App 外壳写入：`sessionStorage['yd:last-page'] = 'article-crawler'`（`App.tsx` L1508–1510，`LAST_PAGE_KEY` L1307）；内存 `sectionMemory['ai-hq'] = 'article-crawler'`（刷新即清）。
+  - 主进程配置文件：真实路径为 **`path.join(app.getPath('userData'), 'article-crawler-state.json')`**（`ArticleCrawlerService.ts` L75–78；文件头注释写的 `~/.yandu/article-crawler-state.json` 是错误旧注释，不要采信），内容为 `{ config: { installPath, webUiUrl, dataDir, autoStart } }`（`JSON.stringify(payload, null, 2)` 落盘；读取解析失败回默认；`load` 用 `{...defaultConfig(), ...state.config}` 合并）。
+  - 默认配置（L71–97）：`installPath = path.join(os.homedir(), 'NewsCrawler')`、`webUiUrl = 'http://localhost:3021'`、`dataDir = path.join(installPath, 'data')`、`autoStart = false`。`saveConfig` 仅 `.trim()`，空串回退旧值（`input.xxx?.trim() || this.config.xxx`），**不校验路径或 URL 合法性**；显式改 `installPath` 而未传 `dataDir` 时会联动重算默认 `dataDir`。
+  - 抓取产物：落盘在 `dataDir`（默认 `~/NewsCrawler/data/<platform>/<slug>.md` 以及 Web UI 产生的 `.json`），**不进应用 SQLite 数据库、不进渲染层 storage**；面板的 `articles` state 只是磁盘扫描快照。
+  - 上传到 MaxKB 的文档：存在 MaxKB 远端服务（`MAXKB_KNOWLEDGE_DATASETS` / `MAXKB_BASE_URL`），本地无已上传记录表（故无去重）。
+  - 本页也不渲染 App 的 `{error && <div className="error">…}`（L2845 在采集浏览器 `<section>` 内）；页面错误只走上述 `crawler-banner`（`role="status"`）、`crawler-notice` 或静默 `console.warn`。

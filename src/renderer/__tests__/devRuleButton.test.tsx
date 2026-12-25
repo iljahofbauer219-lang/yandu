@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import DevRuleModal, { type DevRuleModalProps } from '../DevRuleModal'
-import { DEV_RULE_REGISTRY } from '../../shared/devRules'
+import { DEV_RULE_REGISTRY, resolveDevRuleKey } from '../../shared/devRules'
 
 const appSource = readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8')
 const preloadSource = readFileSync(path.resolve(__dirname, '../../preload/preload.ts'), 'utf8')
@@ -132,7 +132,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     }
   })
 
-  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 54 行', () => {
+  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 66 行', () => {
     const keys = [
       'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
@@ -145,7 +145,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     ]
     const agents = readFileSync(agentsPath, 'utf8')
     const mappingRows = agents.split('\n').filter(line => /^\| `[a-z0-9-]+` \| .+ \| `docs\/dev-rules\/[a-z0-9-]+\.md` \|$/.test(line))
-    expect(mappingRows).toHaveLength(54)
+    expect(mappingRows).toHaveLength(66)
     for (const key of keys) {
       const entry = DEV_RULE_REGISTRY[key]
       expect(entry).toBeDefined()
@@ -234,6 +234,59 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(appSource).not.toContain('setIeBrowserRuleTab')
     expect(appSource).not.toContain('setSearchCollectRuleTab')
     expect(appSource).not.toContain('setHqRuleTab')
+  })
+
+  it('剩余 12 个真实可达独立 page 规则已落盘（各 4 个标准 ## 卡）且交叉引用已勘误、5 个非落地页不映射', () => {
+    const expected: Array<{ key: string; pageValue: string; label: string; mustContain: string[] }> = [
+      { key: 'ops-knowledge', pageValue: 'ops-knowledge', label: 'AI星球 → 知识库', mustContain: ['KnowledgeHub', 'menu.planet.ops', "setPage('ai-employee')"] },
+      { key: 'compliance-knowledge', pageValue: 'compliance-knowledge', label: 'AI总部 → 合规知识库', mustContain: ['ComplianceKnowledgePage', 'menu.planet.compliance', 'ai-planet'] },
+      { key: 'cb-news', pageValue: 'cb-news', label: 'AI星球 → CB资讯', mustContain: ['menu.cb-news', 'hidden: true', 'CB资讯'] },
+      { key: 'ai-tasks', pageValue: 'ai-tasks', label: 'AI总部 → AI任务', mustContain: ['menu.tasks', 'aiModuleNav', 'AI任务'] },
+      { key: 'finance', pageValue: 'finance', label: 'AI总部 → AI财务', mustContain: ['menu.hq.finance', '财务成本利润台账', '查看采购发货'] },
+      { key: 'procurement', pageValue: 'procurement', label: 'AI财务 → 采购与履约数据库', mustContain: ['采购与履约数据库', '查看AI发布', '查看采购发货'] },
+      { key: 'ai-support', pageValue: 'ai-support', label: 'AI总部 → AI客服', mustContain: ['AiSupportFramework', 'menu.hq.support', 'L2884'] },
+      { key: 'feishu', pageValue: 'feishu', label: 'AI总部 → AI飞书', mustContain: ['FeishuBotPage', 'menu.hq.feishu', 'activeTask'] },
+      { key: 'article-crawler', pageValue: 'article-crawler', label: 'AI总部 → 文章抓取', mustContain: ['ArticleCrawlerPanel', 'menu.hq.crawler', 'onBrowserSurface'] },
+      { key: 'ai-video-home', pageValue: 'ai-video', label: 'AI视频 → 栏目首页', mustContain: ['menu.video', 'Watch Skill', 'Resource2Skill', 'L2732', 'L2738'] },
+      { key: 'catalog', pageValue: 'catalog', label: '货盘采集 → 目录管理', mustContain: ['CatalogManager', '目录管理', 'usagePaths'] },
+      { key: 'publishing', pageValue: 'publishing', label: 'AI发布工作台', mustContain: ['PublishingWorkspace', 'imageMarketplaceSelection', '查看AI发布'] }
+    ]
+    const agents = readFileSync(agentsPath, 'utf8')
+    for (const { key, pageValue, label, mustContain } of expected) {
+      const entry = DEV_RULE_REGISTRY[key]
+      expect(entry).toBeDefined()
+      expect(entry.fileName).toBe(`${key}.md`)
+      expect(entry.relativePath).toBe(`docs/dev-rules/${key}.md`)
+      expect(entry.label).toBe(label)
+      expect(resolveDevRuleKey({ page: pageValue })).toBe(key)
+      expect(resolveDevRuleKey({ page: pageValue, subTab: 'home', ebayTab: 'optimize', optimizeMode: 'title' })).toBe(key)
+      const row = agents.split('\n').find(line => line.startsWith(`| \`${key}\` |`))
+      expect(row).toBeDefined()
+      expect(row).toMatch(new RegExp(`^\\| \`${key}\` \\| .+ \\| \`docs/dev-rules/${key}\\.md\` \\|$`))
+      expect(row).toContain(`page='${pageValue}'`)
+      const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
+      expect(doc.startsWith(`# 开发规则：${label}\n`)).toBe(true)
+      expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
+      expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
+      expect(doc.match(/^## .*$/gm)).toEqual([
+        '## 1. 页面定位与代码锚点',
+        '## 2. 流程框架与上下游衔接',
+        '## 3. 硬门禁与禁止事项',
+        '## 4. 错误文案与持久化边界'
+      ])
+      expect(doc.length).toBeGreaterThan(1200)
+      for (const needle of mustContain) expect(doc, `${key} 缺少事实锚点 ${needle}`).toContain(needle)
+    }
+    for (const deadPage of ['dashboard', 'ai-advisor', 'ai-art', 'warehouse-dashboard', 'erp-collect']) {
+      expect(resolveDevRuleKey({ page: deadPage })).toBeNull()
+    }
+    const planetDoc = readFileSync(path.resolve(__dirname, '../../../docs/dev-rules/ai-planet-home.md'), 'utf8')
+    expect(planetDoc).not.toContain('最终 IIFE 无返回')
+    expect(planetDoc).not.toContain('主内容区呈空白')
+    expect(planetDoc).not.toContain('无渲染分支')
+    expect(planetDoc).toContain('`cb-news`')
+    const hqDoc = readFileSync(path.resolve(__dirname, '../../../docs/dev-rules/ai-hq-home.md'), 'utf8')
+    expect(hqDoc).not.toContain('未单独建规则')
   })
 
   it('子组件内部 tab 经 onDevRuleTabChange 上报 App 并作为 subTab 参与规则解析', () => {

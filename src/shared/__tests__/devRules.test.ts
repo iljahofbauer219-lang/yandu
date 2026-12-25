@@ -33,7 +33,7 @@ describe('devRules 页面映射与文件名白名单', () => {
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "art-image-studio", "art-realshift", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-review", "collect-selection", "collect-tasks", "crossborder-home", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "ai-support", "ai-tasks", "ai-video-home", "art-image-studio", "art-realshift", "article-crawler", "catalog", "cb-news", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-review", "collect-selection", "collect-tasks", "compliance-knowledge", "crossborder-home", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "feishu", "finance", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "ops-knowledge", "procurement", "publishing", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
     for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
@@ -59,7 +59,7 @@ describe('devRules 页面映射与文件名白名单', () => {
       expect(resolveDevRuleKey({ page })).toBe(key)
       expect(resolveDevRuleKey({ page, subTab: 'all' })).toBe(key)
     }
-    for (const page of ['catalog', 'warehouse-dashboard', 'erp-collect', 'ozon-search', 'supply-search']) {
+    for (const page of ['warehouse-dashboard', 'erp-collect', 'ozon-search', 'supply-search']) {
       expect(resolveDevRuleKey({ page })).toBeNull()
     }
   })
@@ -140,7 +140,7 @@ describe('devRules 页面映射与文件名白名单', () => {
         expect(resolveDevRuleKey({ page, subTab, ebayTab: 'optimize', optimizeMode: 'title' })).toBe(key)
       }
     }
-    for (const page of ['ai-art', 'ai-video']) {
+    for (const page of ['ai-art']) {
       expect(resolveDevRuleKey({ page })).toBeNull()
     }
   })
@@ -167,8 +167,34 @@ describe('devRules 页面映射与文件名白名单', () => {
       }
       expect(devRuleFileName(key)).toBe(`${key}.md`)
     }
-    for (const page of ['ai-tasks', 'cb-news', 'erp-collect', 'warehouse-dashboard', 'ai-advisor', 'ai-art', 'ai-video', 'catalog', 'publishing', 'dashboard']) {
+    for (const page of ['erp-collect', 'warehouse-dashboard', 'ai-advisor', 'ai-art', 'dashboard']) {
       expect(resolveDevRuleKey({ page })).toBeNull()
+    }
+  })
+
+  it('知识库/合规/CB资讯/AI任务/财务/采购/客服/飞书/文章抓取/AI视频首页/目录/发布 12 个真实可达 page 纯按 page 映射', () => {
+    const cases: Array<[string, string]> = [
+      ['ops-knowledge', 'ops-knowledge'],
+      ['compliance-knowledge', 'compliance-knowledge'],
+      ['cb-news', 'cb-news'],
+      ['ai-tasks', 'ai-tasks'],
+      ['finance', 'finance'],
+      ['procurement', 'procurement'],
+      ['ai-support', 'ai-support'],
+      ['feishu', 'feishu'],
+      ['article-crawler', 'article-crawler'],
+      ['ai-video', 'ai-video-home'],
+      ['catalog', 'catalog'],
+      ['publishing', 'publishing']
+    ]
+    for (const [page, key] of cases) {
+      expect(resolveDevRuleKey({ page })).toBe(key)
+      for (const subTab of [undefined, null, '', 'home', 'members', '全部产品']) {
+        expect(resolveDevRuleKey({ page, subTab, ebayTab: 'optimize', optimizeMode: 'title' })).toBe(key)
+      }
+      expect(devRuleFileName(key)).toBe(`${key}.md`)
+      expect(DEV_RULE_REGISTRY[key].fileName).toBe(`${key}.md`)
+      expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
     }
   })
 

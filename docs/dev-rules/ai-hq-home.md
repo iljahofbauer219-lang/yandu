@@ -14,19 +14,19 @@ pageKey：`ai-hq-home`　对应文件：`docs/dev-rules/ai-hq-home.md`
 ## 2. 流程框架与上下游衔接
 
 按源码顺序逐张列出（标题 → 权限包裹 → 点击行为与目标）：
-1. `AI财务` → `hasPermission(profile, 'menu.hq.finance')` → `setPage('finance')`。目标在 App.tsx L2883 挂载 `<section className="content-page">` 标题 `财务成本利润台账` + `<EmptyState .../>`（静态空态台账页，未接真实财务数据流）。
-2. `AI客服` → `'menu.hq.support'` → `setPage('ai-support')` → L2884 挂载 `<AiSupportFramework/>`（过 `pageAllowed('ai-support')`）。
-3. `AI飞书` → `'menu.hq.feishu'` → `setPage('feishu')` → L2885 挂载 `<FeishuBotPage activeTask={activeTask}/>`（过 `pageAllowed('feishu')`）。
+1. `AI财务` → `hasPermission(profile, 'menu.hq.finance')` → `setPage('finance')`。目标在 App.tsx L2883 挂载 `<section className="content-page">` 标题 `财务成本利润台账` + `<EmptyState .../>`（静态空态台账页，未接真实财务数据流），对应独立规则 `finance`。
+2. `AI客服` → `'menu.hq.support'` → `setPage('ai-support')` → L2884 挂载 `<AiSupportFramework/>`（过 `pageAllowed('ai-support')`），对应独立规则 `ai-support`。
+3. `AI飞书` → `'menu.hq.feishu'` → `setPage('feishu')` → L2885 挂载 `<FeishuBotPage activeTask={activeTask}/>`（过 `pageAllowed('feishu')`），对应独立规则 `feishu`。
 4. `跨境导航` → `'menu.hq.crossborder'` → 不跳内部路由，调 `window.desktop.system.openExternal('http://114.55.149.192/nav/')`（系统默认浏览器打开外部导航站，副标 `<small>amz123 镜像 · 12区 130+ 平台</small>` 为硬编码文案）。
 5. `翻墙管理` → `'menu.hq.vpn'` → 不跳路由，调 `window.desktop.system.openVpnPanel()`（打开主进程 VPN 面板窗口，停留在 `ai-hq`）。
 6. `报告样例库` → `'menu.advisor'`（注意权限码属参谋 `menu.advisor`，不是 `menu.hq.*`！）→ `setPage('ai-sample-library')` → L2745 `<SampleLibrary onBackToHub={() => setPage('ai-hq')}/>`，对应规则 `advisor-sample-library`。
-7. `AI任务` → `'menu.tasks'` → `setPage('ai-tasks')` → L2737 挂载静态占位页（`<h2>` 标题 + 未实现建设提示文案，无业务数据；故 `ai-tasks` 本篇未单独建规则）。
+7. `AI任务` → `'menu.tasks'` → `setPage('ai-tasks')` → L2737 挂载静态占位页（`<h2>AI任务</h2>` + 未实现建设提示文案，无业务数据；已另立独立规则 `ai-tasks`，见 `docs/dev-rules/ai-tasks.md`）。注意 `menu.tasks` 在 `MENU_PERMISSION_TREE` 中是独立顶级 `entry`（不在 `menu.hq.cards` 中），只有 `menu.tasks` 而无 `menu.hq` 系权限的成员过不了本页外层 `canMenu('menu.hq')`；目标分支另有 `pageAllowed('ai-tasks')`（`PAGE_PERM['ai-tasks']='menu.tasks'`）判定。
 8. `大模型API Key` → **无 `hasPermission` 包裹** → `setPage('llm-keys')` → L2887 `<LlmApiKeysPage onBack={() => setPage('ai-hq')} onOpenAmazonDataSource={() => setPage('amazon-data-source')}/>`，对应规则 `hq-llm-keys`。
 9. `模型广场` → **无 `hasPermission` 包裹** → `setPage('linduo-mall')` → L2888 `<LinduoModelMallPage .../>`，副标硬编码 `<small>零度API 旗下 28 个大模型浏览与筛选</small>`（与目录 `LINDUO_MODELS` 28 个一致），对应规则 `hq-linduo-mall`。
 10. `百炼模型广场` → **无 `hasPermission` 包裹** → `setPage('bailian-mall')` → L2889 `<BailianModelMallPage onBack={() => setPage('ai-hq')}/>`，副标硬编码 `<small>阿里百炼 24 个大模型浏览与筛选</small>`（与 `BAILIAN_MODELS` 24 个一致），对应规则 `hq-bailian-mall`。
 11. `MaxKB智体` → **无 `hasPermission` 包裹** → 不跳路由，调 `window.desktop.system.openExternal('http://114.55.149.192:8080/admin/login')`（系统浏览器打开 MaxKB 后台登录页）。
-12. `合规知识库` → `'menu.planet.compliance'`（权限码属星球 `menu.planet.*`，但卡片挂在 AI总部页！）→ `setPage('compliance-knowledge')` → L2746 `<ComplianceKnowledgePage/>`。
-13. `文章抓取` → `'menu.hq.crawler'` → `setPage('article-crawler')` → L2735 `<ArticleCrawlerPanel ... onBack={() => setPage('ai-hq')}/>`，副标硬编码 `<small>NewsCrawler · 12 平台一键抓取</small>`（与系统管理内 `subTab='crawler'` 不是同一入口路由）。
+12. `合规知识库` → `'menu.planet.compliance'`（权限码属星球 `menu.planet.*`，但卡片挂在 AI总部页！）→ `setPage('compliance-knowledge')` → L2746 `<ComplianceKnowledgePage/>`，对应独立规则 `compliance-knowledge`（注意 `sectionOfPage` 把 `compliance-knowledge` 归 `ai-planet` 侧栏高亮、栏目记忆归 `ai-planet` 成员）。
+13. `文章抓取` → `'menu.hq.crawler'` → `setPage('article-crawler')` → L2735 `<ArticleCrawlerPanel ... onBack={() => setPage('ai-hq')}/>`，副标硬编码 `<small>NewsCrawler · 12 平台一键抓取</small>`（与系统管理内 `subTab='crawler'` 不是同一入口路由），本入口对应独立规则 `article-crawler`（区别于 `system-admin-crawler`）。
 14. `系统管理` → `'menu.hq.admin'` → `setPage('system-admin')` → `SystemAdmin`（其内部按主帐号/成员分管理员视图与个人自助视图，规则见 `system-admin-members/review/crawler/org` 4 篇）。
 15. `团队工作台` → `'dashboard.view'` → `setPage('dashboard')`。**已知路由断点**：L2732 IIFE 首行先执行 `const current = aiModuleNav.find(item => item.page === page); if(!current) return null;`，而 `aiModuleNav`（L122–136）里**没有** `page: 'dashboard'` 项，所以后面的 `if(page==='dashboard') return <Dashboard/>` 是位于 `if(!current) return null` 之后的**不可达死代码**——有 `dashboard.view` 权限者点此卡会切到 `page='dashboard'` 但主内容区空白（`PAGE_PERM['dashboard']` 相关放行也救不了 `!current`）。
 

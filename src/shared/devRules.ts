@@ -331,6 +331,78 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     fileName: 'advisor-sample-library.md',
     relativePath: 'docs/dev-rules/advisor-sample-library.md',
     label: 'AI总部 → 报告样例库'
+  },
+  'ops-knowledge': {
+    pageKey: 'ops-knowledge',
+    fileName: 'ops-knowledge.md',
+    relativePath: 'docs/dev-rules/ops-knowledge.md',
+    label: 'AI星球 → 知识库'
+  },
+  'compliance-knowledge': {
+    pageKey: 'compliance-knowledge',
+    fileName: 'compliance-knowledge.md',
+    relativePath: 'docs/dev-rules/compliance-knowledge.md',
+    label: 'AI总部 → 合规知识库'
+  },
+  'cb-news': {
+    pageKey: 'cb-news',
+    fileName: 'cb-news.md',
+    relativePath: 'docs/dev-rules/cb-news.md',
+    label: 'AI星球 → CB资讯'
+  },
+  'ai-tasks': {
+    pageKey: 'ai-tasks',
+    fileName: 'ai-tasks.md',
+    relativePath: 'docs/dev-rules/ai-tasks.md',
+    label: 'AI总部 → AI任务'
+  },
+  'finance': {
+    pageKey: 'finance',
+    fileName: 'finance.md',
+    relativePath: 'docs/dev-rules/finance.md',
+    label: 'AI总部 → AI财务'
+  },
+  'procurement': {
+    pageKey: 'procurement',
+    fileName: 'procurement.md',
+    relativePath: 'docs/dev-rules/procurement.md',
+    label: 'AI财务 → 采购与履约数据库'
+  },
+  'ai-support': {
+    pageKey: 'ai-support',
+    fileName: 'ai-support.md',
+    relativePath: 'docs/dev-rules/ai-support.md',
+    label: 'AI总部 → AI客服'
+  },
+  'feishu': {
+    pageKey: 'feishu',
+    fileName: 'feishu.md',
+    relativePath: 'docs/dev-rules/feishu.md',
+    label: 'AI总部 → AI飞书'
+  },
+  'article-crawler': {
+    pageKey: 'article-crawler',
+    fileName: 'article-crawler.md',
+    relativePath: 'docs/dev-rules/article-crawler.md',
+    label: 'AI总部 → 文章抓取'
+  },
+  'ai-video-home': {
+    pageKey: 'ai-video-home',
+    fileName: 'ai-video-home.md',
+    relativePath: 'docs/dev-rules/ai-video-home.md',
+    label: 'AI视频 → 栏目首页'
+  },
+  'catalog': {
+    pageKey: 'catalog',
+    fileName: 'catalog.md',
+    relativePath: 'docs/dev-rules/catalog.md',
+    label: '货盘采集 → 目录管理'
+  },
+  'publishing': {
+    pageKey: 'publishing',
+    fileName: 'publishing.md',
+    relativePath: 'docs/dev-rules/publishing.md',
+    label: 'AI发布工作台'
   }
 }
 
@@ -412,7 +484,19 @@ const DIRECT_PAGE_RULE_PAGES: Record<string, string> = {
   'amazon-data-source': 'hq-amazon-data-source',
   'linduo-mall': 'hq-linduo-mall',
   'bailian-mall': 'hq-bailian-mall',
-  'ai-sample-library': 'advisor-sample-library'
+  'ai-sample-library': 'advisor-sample-library',
+  'ops-knowledge': 'ops-knowledge',
+  'compliance-knowledge': 'compliance-knowledge',
+  'cb-news': 'cb-news',
+  'ai-tasks': 'ai-tasks',
+  finance: 'finance',
+  procurement: 'procurement',
+  'ai-support': 'ai-support',
+  feishu: 'feishu',
+  'article-crawler': 'article-crawler',
+  'ai-video': 'ai-video-home',
+  catalog: 'catalog',
+  publishing: 'publishing'
 }
 
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {

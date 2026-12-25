@@ -70,6 +70,18 @@
 | `hq-linduo-mall` | AI总部 → Linduo 模型广场（`page='linduo-mall'`，组件 `LinduoModelMallPage`，28 模型目录与分配/偏好弹窗） | `docs/dev-rules/hq-linduo-mall.md` |
 | `hq-bailian-mall` | AI总部 → 百炼模型广场（`page='bailian-mall'`，组件 `BailianModelMallPage`，24 模型静态目录浏览） | `docs/dev-rules/hq-bailian-mall.md` |
 | `advisor-sample-library` | AI总部 → 报告样例库（`page='ai-sample-library'`，组件 `SampleLibrary`，权限 `menu.advisor`，A/B/C/D 样例与 MaxKB 入库守卫；当前渲染层直调 `process.cwd()` 首帧崩溃待修） | `docs/dev-rules/advisor-sample-library.md` |
+| `ops-knowledge` | AI星球 → 知识库（`page='ops-knowledge'`，组件 `KnowledgeHub`，权限 `menu.planet.ops`） | `docs/dev-rules/ops-knowledge.md` |
+| `compliance-knowledge` | AI总部 → 合规知识库（`page='compliance-knowledge'`，组件 `ComplianceKnowledgePage`，权限 `menu.planet.compliance`） | `docs/dev-rules/compliance-knowledge.md` |
+| `cb-news` | AI星球 → CB资讯（`page='cb-news'`，当前落 L2732 通用栏目建设占位兜底，侧栏项 `hidden: true`，权限 `menu.cb-news`） | `docs/dev-rules/cb-news.md` |
+| `ai-tasks` | AI总部 → AI任务（`page='ai-tasks'`，静态建设占位分支，权限 `menu.tasks`） | `docs/dev-rules/ai-tasks.md` |
+| `finance` | AI总部 → AI财务（`page='finance'`，财务成本利润台账空态页，权限 `menu.hq.finance`） | `docs/dev-rules/finance.md` |
+| `procurement` | AI财务 → 采购与履约数据库（`page='procurement'`，采购履约空态页，从 `finance` 页「查看采购发货」进入） | `docs/dev-rules/procurement.md` |
+| `ai-support` | AI总部 → AI客服（`page='ai-support'`，组件 `AiSupportFramework`，权限 `menu.hq.support`） | `docs/dev-rules/ai-support.md` |
+| `feishu` | AI总部 → AI飞书（`page='feishu'`，组件 `FeishuBotPage`，权限 `menu.hq.feishu`） | `docs/dev-rules/feishu.md` |
+| `article-crawler` | AI总部 → 文章抓取（`page='article-crawler'`，组件 `ArticleCrawlerPanel`，卡片权限 `menu.hq.crawler`） | `docs/dev-rules/article-crawler.md` |
+| `ai-video-home` | AI视频 → 栏目首页（`page='ai-video'`，Watch Skill / Resource2Skill 入口，外层权限 `menu.video`） | `docs/dev-rules/ai-video-home.md` |
+| `catalog` | 货盘采集 → 目录管理（`page='catalog'`，组件 `CatalogManager`，从 1688/大健云仓货盘工作台「目录管理」进入） | `docs/dev-rules/catalog.md` |
+| `publishing` | AI发布工作台（`page='publishing'`，组件 `PublishingWorkspace`，从入库/采购页「查看AI发布」等入口进入） | `docs/dev-rules/publishing.md` |
 
 ## 常用校验命令
 
