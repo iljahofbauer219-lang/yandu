@@ -52,4 +52,12 @@ try {
   console.warn('[hot:sync] 警告：dist/build-stamp.json 缺失，version.json 只能记同步时刻（重启门禁将判为构建不一致）')
 }
 fs.writeFileSync(path.join(HOT, 'version.json'), JSON.stringify({ version: pkg.version, builtAt }, null, 2))
+// 来源元数据：restart-app.sh 用它识别「热更包来自落后于当前 HEAD 的工作区」的静默回退（并行 worktree 覆盖事故）
+let commit = ''
+try {
+  commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+} catch {
+  commit = ''
+}
+fs.writeFileSync(path.join(HOT, 'build-source.json'), JSON.stringify({ commit, worktree: root, builtAt }, null, 2))
 console.log(`[hot:sync] 完成，耗时 ${((Date.now() - started) / 1000).toFixed(1)}s → ${HOT}；重启 App 生效`)

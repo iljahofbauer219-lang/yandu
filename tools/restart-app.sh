@@ -5,6 +5,18 @@ set -u
 cd "$(dirname "$0")/.."
 PORT=47823
 
+# 热更来源守卫：hot 包若来自落后于当前 HEAD 的提交（其它工作区旧构建覆盖 ~/yandu-hot），
+# 拒绝重启防静默回退（2026-12-25 并行 worktree 覆盖事故）；缺失(legacy)/分叉/领先只警告不拦。
+src_file="$HOME/yandu-hot/build-source.json"
+if [ -f "$src_file" ]; then
+  hot_commit=$(node -e "try{process.stdout.write(String(JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8')).commit||''))}catch{process.stdout.write('')}" "$src_file")
+  head_commit=$(git rev-parse HEAD 2>/dev/null || echo "")
+  if [ -n "$hot_commit" ] && [ -n "$head_commit" ] && [ "$hot_commit" != "$head_commit" ] && git merge-base --is-ancestor "$hot_commit" "$head_commit" 2>/dev/null; then
+    echo "[restart] 失败：热更包来源提交 $hot_commit 落后于当前 HEAD $head_commit（其它工作区旧构建覆盖）；请先在本仓跑 npm run hot:sync 再重启" >&2
+    exit 1
+  fi
+fi
+
 # 中文进程名 grep 受 locale 影响不可靠（实测同串 ps 可见但 grep 0 命中），
 # 只用单字节 ASCII 特征匹配；杀完必须复查端口持有者兜底。
 pids=$( { ps -eo pid,args -ww | grep -E "node_modules/\.pnpm/electron[^ ]*/Electron\.app/Contents/MacOS/Electron \." ; \
