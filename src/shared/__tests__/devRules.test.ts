@@ -33,7 +33,7 @@ describe('devRules 页面映射与文件名白名单', () => {
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["collect-candidates","collect-comparison","collect-eliminated","collect-home","collect-review","collect-selection","collect-tasks","ebay-browser","ebay-content","ebay-image","ebay-library","ebay-local","ebay-premium","ebay-pricing","ebay-publish","ebay-title","ebay-video","my-pallet-all","my-pallet-arriving","my-pallet-delisted","my-pallet-region","online-advisor","system-admin-crawler","system-admin-members","system-admin-org","system-admin-review","warehouse-all","warehouse-arriving","warehouse-delisted","warehouse-hot","warehouse-inbound","warehouse-new","warehouse-promo","warehouse-region","warehouse-seasonal"])
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["art-image-studio","art-realshift","collect-candidates","collect-comparison","collect-eliminated","collect-home","collect-review","collect-selection","collect-tasks","ebay-browser","ebay-content","ebay-image","ebay-library","ebay-local","ebay-premium","ebay-pricing","ebay-publish","ebay-title","ebay-video","employee-guardian","employee-listing","employee-researcher","my-pallet-all","my-pallet-arriving","my-pallet-delisted","my-pallet-region","online-advisor","system-admin-crawler","system-admin-members","system-admin-org","system-admin-review","video-resource2skill","video-watch-skill","warehouse-all","warehouse-arriving","warehouse-delisted","warehouse-hot","warehouse-inbound","warehouse-new","warehouse-promo","warehouse-region","warehouse-seasonal"])
     for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
@@ -122,6 +122,27 @@ describe('devRules 页面映射与文件名白名单', () => {
       expect(resolveDevRuleKey({ page: 'system-admin', subTab })).toBeNull()
     }
     expect(resolveDevRuleKey({ page: 'system-admin' })).toBeNull()
+  })
+
+  it('AI员工 3 岗位与 AI美工/AI视频 4 页纯按 page 映射 7 篇规则，不受内部子页签或 ebayTab/subTab 污染', () => {
+    const cases: Array<[string, string]> = [
+      ['ai-employee-workspace', 'employee-researcher'],
+      ['ai-employee-listing', 'employee-listing'],
+      ['ai-employee-guardian', 'employee-guardian'],
+      ['image-studio', 'art-image-studio'],
+      ['realshift', 'art-realshift'],
+      ['ai-video-watch', 'video-watch-skill'],
+      ['ai-video-resource', 'video-resource2skill']
+    ]
+    for (const [page, key] of cases) {
+      expect(resolveDevRuleKey({ page })).toBe(key)
+      for (const subTab of [undefined, null, '', 'home', 'process', 'workbench', 'archive', 'browser']) {
+        expect(resolveDevRuleKey({ page, subTab, ebayTab: 'optimize', optimizeMode: 'title' })).toBe(key)
+      }
+    }
+    for (const page of ['ai-employee', 'ai-art', 'ai-video', 'ai-planet']) {
+      expect(resolveDevRuleKey({ page })).toBeNull()
+    }
   })
 
   it('非 eBay 页面不污染 ebay 映射：非 ebay 页即便传 ebayTab/optimizeMode 也只看非 ebay 规则', () => {

@@ -132,18 +132,20 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     }
   })
 
-  it('货盘采集（含淘汰产品）/我的货盘/AI参谋/系统管理/货盘仓库 25 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 35 行', () => {
+  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表共 42 行', () => {
     const keys = [
       'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
       'online-advisor',
       'system-admin-members', 'system-admin-review', 'system-admin-crawler', 'system-admin-org',
       'warehouse-inbound', 'warehouse-all', 'warehouse-region', 'warehouse-new', 'warehouse-hot',
-      'warehouse-seasonal', 'warehouse-promo', 'warehouse-arriving', 'warehouse-delisted'
+      'warehouse-seasonal', 'warehouse-promo', 'warehouse-arriving', 'warehouse-delisted',
+      'employee-researcher', 'employee-listing', 'employee-guardian',
+      'art-image-studio', 'art-realshift', 'video-watch-skill', 'video-resource2skill'
     ]
     const agents = readFileSync(agentsPath, 'utf8')
     const mappingRows = agents.split('\n').filter(line => /^\| `[a-z0-9-]+` \| .+ \| `docs\/dev-rules\/[a-z0-9-]+\.md` \|$/.test(line))
-    expect(mappingRows).toHaveLength(35)
+    expect(mappingRows).toHaveLength(42)
     for (const key of keys) {
       const entry = DEV_RULE_REGISTRY[key]
       expect(entry).toBeDefined()
@@ -159,6 +161,34 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }
+  })
+
+  it('AI员工/AI美工/AI视频 7 篇按岗位或独立 page 建规则（不拆 AIEmployee 内部子 tab，定位列写明 page 取值）', () => {
+    const agents = readFileSync(agentsPath, 'utf8')
+    const expectedPages: Record<string, string> = {
+      'employee-researcher': 'ai-employee-workspace',
+      'employee-listing': 'ai-employee-listing',
+      'employee-guardian': 'ai-employee-guardian',
+      'art-image-studio': 'image-studio',
+      'art-realshift': 'realshift',
+      'video-watch-skill': 'ai-video-watch',
+      'video-resource2skill': 'ai-video-resource'
+    }
+    for (const [key, pageValue] of Object.entries(expectedPages)) {
+      const entry = DEV_RULE_REGISTRY[key]
+      expect(entry).toBeDefined()
+      const row = agents.split('\n').find(line => line.startsWith(`| \`${key}\` |`))
+      expect(row).toBeDefined()
+      expect(row).toContain(`page='${pageValue}'`)
+      expect(row).toContain(`docs/dev-rules/${key}.md`)
+      const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
+      expect(doc).toContain(`# 开发规则：${entry.label}`)
+      expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
+      expect(doc.match(/^## /gm)).toHaveLength(4)
+      expect(doc).not.toContain('功能建设中')
+      expect(doc.length).toBeGreaterThan(1200)
+    }
+    expect(appSource).not.toContain('onDevRuleTabChange={setAiEmployeeRuleTab}')
   })
 
   it('子组件内部 tab 经 onDevRuleTabChange 上报 App 并作为 subTab 参与规则解析', () => {

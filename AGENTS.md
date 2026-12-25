@@ -51,6 +51,13 @@
 | `warehouse-promo` | 货盘仓库（`page='ai-hub-warehouse'`）→ 限时促销（`subTab='限时促销'`，组件内 `hubTab`，未接数据源占位） | `docs/dev-rules/warehouse-promo.md` |
 | `warehouse-arriving` | 货盘仓库（`page='ai-hub-warehouse'`）→ 即将到货（`subTab='即将到货'`，组件内 `hubTab`，未接数据源占位） | `docs/dev-rules/warehouse-arriving.md` |
 | `warehouse-delisted` | 货盘仓库（`page='ai-hub-warehouse'`）→ 下架产品（`subTab='下架产品'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-delisted.md` |
+| `employee-researcher` | AI员工（`page='ai-employee-workspace'`）→ 选品调研员工作台（`position='选品调研员'`，默认内部 tab `home`，不按内部子页签拆规则） | `docs/dev-rules/employee-researcher.md` |
+| `employee-listing` | AI员工（`page='ai-employee-listing'`）→ Listing精造师工作台（`position='Listing精造师'`、`initialTab='workbench'`，不按内部子页签拆规则） | `docs/dev-rules/employee-listing.md` |
+| `employee-guardian` | AI员工（`page='ai-employee-guardian'`）→ 知识库守卫工作台（`position='知识库守卫'`，默认内部 tab `home`，不按内部子页签拆规则） | `docs/dev-rules/employee-guardian.md` |
+| `art-image-studio` | AI美工 → AI生图（`page='image-studio'`，内联组件 `ImageStudio`，权限 `menu.art.studio`） | `docs/dev-rules/art-image-studio.md` |
+| `art-realshift` | AI美工 → AI洗图（`page='realshift'`，内联组件 `RealShiftWorkbench`，权限 `menu.art.realshift`） | `docs/dev-rules/art-realshift.md` |
+| `video-watch-skill` | AI视频 → Watch Skill 视频解析（`page='ai-video-watch'`，内联组件 `WatchSkillPage`，权限 `menu.video`） | `docs/dev-rules/video-watch-skill.md` |
+| `video-resource2skill` | AI视频 → Resource2Skill Skill蒸馏（`page='ai-video-resource'`，内联组件 `Resource2SkillPage`，权限 `menu.video`） | `docs/dev-rules/video-resource2skill.md` |
 
 ## 常用校验命令
 

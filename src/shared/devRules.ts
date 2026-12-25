@@ -217,6 +217,48 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     fileName: 'warehouse-delisted.md',
     relativePath: 'docs/dev-rules/warehouse-delisted.md',
     label: '货盘仓库 → 下架产品'
+  },
+  'employee-researcher': {
+    pageKey: 'employee-researcher',
+    fileName: 'employee-researcher.md',
+    relativePath: 'docs/dev-rules/employee-researcher.md',
+    label: 'AI员工 → 选品调研员'
+  },
+  'employee-listing': {
+    pageKey: 'employee-listing',
+    fileName: 'employee-listing.md',
+    relativePath: 'docs/dev-rules/employee-listing.md',
+    label: 'AI员工 → Listing精造师'
+  },
+  'employee-guardian': {
+    pageKey: 'employee-guardian',
+    fileName: 'employee-guardian.md',
+    relativePath: 'docs/dev-rules/employee-guardian.md',
+    label: 'AI员工 → 知识库守卫'
+  },
+  'art-image-studio': {
+    pageKey: 'art-image-studio',
+    fileName: 'art-image-studio.md',
+    relativePath: 'docs/dev-rules/art-image-studio.md',
+    label: 'AI美工 → AI生图'
+  },
+  'art-realshift': {
+    pageKey: 'art-realshift',
+    fileName: 'art-realshift.md',
+    relativePath: 'docs/dev-rules/art-realshift.md',
+    label: 'AI美工 → AI洗图'
+  },
+  'video-watch-skill': {
+    pageKey: 'video-watch-skill',
+    fileName: 'video-watch-skill.md',
+    relativePath: 'docs/dev-rules/video-watch-skill.md',
+    label: 'AI视频 → Watch Skill 视频解析'
+  },
+  'video-resource2skill': {
+    pageKey: 'video-resource2skill',
+    fileName: 'video-resource2skill.md',
+    relativePath: 'docs/dev-rules/video-resource2skill.md',
+    label: 'AI视频 → Resource2Skill Skill蒸馏'
   }
 }
 
@@ -279,6 +321,16 @@ const SYSTEM_ADMIN_TAB_RULE_PAGES: Record<string, string> = {
   org: 'system-admin-org'
 }
 
+const DIRECT_PAGE_RULE_PAGES: Record<string, string> = {
+  'ai-employee-workspace': 'employee-researcher',
+  'ai-employee-listing': 'employee-listing',
+  'ai-employee-guardian': 'employee-guardian',
+  'image-studio': 'art-image-studio',
+  realshift: 'art-realshift',
+  'ai-video-watch': 'video-watch-skill',
+  'ai-video-resource': 'video-resource2skill'
+}
+
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {
   if (location.page === 'ebay') {
     if (!location.ebayTab) return null
@@ -288,6 +340,7 @@ export function resolveDevRuleKey(location: DevRuleLocation): string | null {
     return EBAY_TAB_RULE_PAGES[location.ebayTab] ?? null
   }
   if (COLLECT_PAGE_RULE_PAGES[location.page]) return COLLECT_PAGE_RULE_PAGES[location.page]
+  if (DIRECT_PAGE_RULE_PAGES[location.page]) return DIRECT_PAGE_RULE_PAGES[location.page]
   if (location.page === 'online-advisor') return 'online-advisor'
   if (location.page === 'ai-hub-my-pallet') {
     return location.subTab ? MY_PALLET_TAB_RULE_PAGES[location.subTab] ?? null : null
