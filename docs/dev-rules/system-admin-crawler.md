@@ -43,3 +43,9 @@
 - 持久化真值源：抓取器配置 `{ installPath, webUiUrl, autoStart }` 持久化在**主进程侧的配置文件/存储**（由 `article-crawler:config:save` 写入，重启应用后由 `article-crawler:status` 重新读出）；React 组件内的 `installPath`/`webUiUrl`/`autoStart` state 只是编辑草稿，未点保存关闭/切走 tab 的改动不应自动生效（切回 tab 重新拉 `status()` 后以服务端/主进程配置回填）。
 - 运行态与持久化区分：`state`（运行中/启动中等）是瞬时运行状态，重启应用后是否自动拉起取决于持久化的 `autoStart` 配置与主进程启动逻辑；不要把瞬时 `RUNNING` 当作已持久化配置写回配置文件。
 - 开发规则页映射边界：`system-admin-crawler` 只管本 tab；`onDevRuleTabChange` 保持 `useEffect` 同步，确保切到「成员管理/注册审核/组织信息」后规则键随之切换，不残留 `crawler`。
+
+## 5. 安装路径选择持久化与未保存草稿隔离
+
+- 适用场景：`CrawlerConfigTab` 点击「📁 选择目录」与手动修改安装路径输入框的不同持久化时机。
+- 必须：区分「目录选择器选目录」与「手动编辑输入框」——前者由主进程 `pickInstallPath` 选定即持久化 `installPath`/`dataDir`（保留主进程已存的 `webUiUrl`/`autoStart`），后者仅改本地草稿、点「保存配置」才落盘（切走页签丢弃未保存草稿，切回后按 `status()` 已存配置回填）。
+- 不得：选目录返回有效路径后在渲染层追加全量 `refresh()` 覆盖用户尚未保存的 `webUiUrl`/`autoStart` 输入草稿；手动编辑安装路径输入框也不得绕过「保存配置」提前落盘。
