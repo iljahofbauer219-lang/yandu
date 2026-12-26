@@ -312,9 +312,11 @@ export class ArticleCrawlerService {
     await this.ensureLoaded()
     const installPathValid = existsSync(path.join(this.config.installPath, 'docker-compose.yml'))
     const dataDirValid = existsSync(this.config.dataDir)
-    const dockerAvailable = await isDockerInstalled()
-    const { available: dockerComposeAvailable } = await isDockerComposeInstalled()
-    const webUiReachable = await checkWebUiReachable(this.config.webUiUrl)
+    const [dockerAvailable, { available: dockerComposeAvailable }, webUiReachable] = await Promise.all([
+      isDockerInstalled(),
+      isDockerComposeInstalled(),
+      checkWebUiReachable(this.config.webUiUrl)
+    ])
     const state: CrawlerServiceState = webUiReachable ? 'RUNNING' : 'STOPPED'
     const message = webUiReachable
       ? `NewsCrawler Web UI 已在 ${this.config.webUiUrl} 响应`
@@ -354,6 +356,7 @@ export class ArticleCrawlerService {
       }
       await new Promise<void>((resolve, reject) => {
         const proc = spawn(dockerPath, isV1 ? ['up', '-d'] : ['compose', 'up', '-d'], { cwd: this.config.installPath, env, stdio: 'pipe' })
+        proc.stdout?.on('data', () => undefined)
         let stderr = ''
         const timer = setTimeout(() => {
           proc.kill('SIGKILL')
@@ -504,14 +507,15 @@ export class ArticleCrawlerService {
     const uploaded: CrawlerImportResult['uploaded'] = []
     const failed: CrawlerImportResult['failed'] = []
     for (const filePath of input.filePaths) {
+      const fileName = typeof filePath === 'string' ? path.basename(filePath) : String(filePath)
       try {
+        if (typeof filePath !== 'string') throw new Error('文件路径无效')
         const ids = await maxkbKnowledgeService.uploadDocs(targetKb.id, [filePath], input.category)
         if (!ids.length) throw new Error('上传未返回文档 ID')
-        const fileName = path.basename(filePath)
         for (const id of ids) uploaded.push({ fileName, docId: id })
         await new Promise(resolve => setTimeout(resolve, 2000))
       } catch (error) {
-        failed.push({ fileName: path.basename(filePath), error: error instanceof Error ? error.message : (typeof error === 'string' && error.trim() ? error : '上传失败') })
+        failed.push({ fileName, error: error instanceof Error ? error.message : (typeof error === 'string' && error.trim() ? error : '上传失败') })
       }
     }
     return { kbId: targetKb.id, kbName: targetKb.name, uploaded, failed }
