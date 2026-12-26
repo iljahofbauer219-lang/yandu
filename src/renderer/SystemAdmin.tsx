@@ -15,6 +15,7 @@ import { ALL_LEVEL1_MENU_CODES, MENU_PERM_GROUPS, MENU_PERMISSION_TREE, checkedL
 import type { MenuPermNode } from '../shared/menuPermissionTree'
 import { mergePermissionsForSubmit } from './memberPermissionMerge'
 import { OPERATION_CODES, OPERATION_LABELS, isOperationCode } from '../shared/operationPermissions'
+import { unwrapIpcError } from '../shared/desktopErrorText'
 
 type AdminTab = 'members' | 'review' | 'crawler' | 'org'
 
@@ -70,29 +71,36 @@ function isStrongPassword(password: string): boolean {
 
 function PendingRow(props: {
   member: MemberView
-  onChanged: () => void
+  onChanged: () => void | Promise<unknown>
 }) {
   const { member, onChanged } = props
   const [perms, setPerms] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const [message, setMessage] = useState('')
 
   const doApprove = async () => {
+    if (busyRef.current) return
     if (perms.length === 0) { setMessage('请勾选使用权限'); return }
+    busyRef.current = true
     setBusy(true); setMessage('')
     try {
       await approveMember(member.id, expandMenuSelection(perms))
-      onChanged()
-    } catch (err) { setMessage(errorText(err, '操作失败')); setBusy(false) }
+      await onChanged()
+    } catch (err) { setMessage(errorText(err, '操作失败')) }
+    finally { busyRef.current = false; setBusy(false) }
   }
 
   const doReject = async () => {
+    if (busyRef.current) return
     if (!window.confirm(`确定拒绝「${member.name}」的注册申请？`)) return
+    busyRef.current = true
     setBusy(true); setMessage('')
     try {
       await rejectMember(member.id)
-      onChanged()
-    } catch (err) { setMessage(errorText(err, '操作失败')); setBusy(false) }
+      await onChanged()
+    } catch (err) { setMessage(errorText(err, '操作失败')) }
+    finally { busyRef.current = false; setBusy(false) }
   }
 
   return <tr className="sysadmin-member-row">
@@ -384,12 +392,18 @@ const CRAWLER_STATE_TONE: Record<CrawlerServiceState, 'muted' | 'warning' | 'suc
   START_FAILED: 'danger'
 }
 
+function crawlerErrorDetail(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+  return unwrapIpcError(raw) || fallback
+}
+
 function CrawlerConfigTab() {
   const [status, setStatus] = useState<CrawlerStatus | null>(null)
   const [installPath, setInstallPath] = useState('')
   const [webUiUrl, setWebUiUrl] = useState('')
   const [autoStart, setAutoStart] = useState(false)
   const [busy, setBusy] = useState<'start' | 'stop' | 'save' | 'pick' | null>(null)
+  const busyRef = useRef<'start' | 'stop' | 'save' | 'pick' | null>(null)
   const [message, setMessage] = useState<{ tone: 'info' | 'success' | 'danger'; text: string } | null>(null)
 
   const refresh = useCallback(async () => {
@@ -400,57 +414,69 @@ function CrawlerConfigTab() {
       setWebUiUrl(s.config.webUiUrl)
       setAutoStart(s.config.autoStart)
     } catch (err) {
-      setMessage({ tone: 'danger', text: err instanceof Error ? err.message : String(err) })
+      setMessage({ tone: 'danger', text: `状态检测失败：${crawlerErrorDetail(err, '请稍后重试')}` })
     }
   }, [])
 
   useEffect(() => { void refresh() }, [refresh])
 
+  const handleRefreshClick = async () => {
+    if (busyRef.current) return
+    await refresh()
+  }
+
   const handleSave = async () => {
+    if (busyRef.current) return
+    busyRef.current = 'save'
     setBusy('save'); setMessage(null)
     try {
       await window.desktop.articleCrawler.saveConfig({ installPath: installPath.trim(), webUiUrl: webUiUrl.trim(), autoStart })
       setMessage({ tone: 'success', text: '已保存配置' })
       await refresh()
     } catch (err) {
-      setMessage({ tone: 'danger', text: `保存失败：${err instanceof Error ? err.message : String(err)}` })
-    } finally { setBusy(null) }
+      setMessage({ tone: 'danger', text: `保存失败：${crawlerErrorDetail(err, '请稍后重试')}` })
+    } finally { busyRef.current = null; setBusy(null) }
   }
 
   const handlePickPath = async () => {
+    if (busyRef.current) return
+    busyRef.current = 'pick'
     setBusy('pick'); setMessage(null)
     try {
       const picked = await window.desktop.articleCrawler.pickInstallPath()
       if (picked) {
         setInstallPath(picked)
-        await refresh()
         setMessage({ tone: 'success', text: `已选择安装目录：${picked}` })
       }
     } catch (err) {
-      setMessage({ tone: 'danger', text: `选择失败：${err instanceof Error ? err.message : String(err)}` })
-    } finally { setBusy(null) }
+      setMessage({ tone: 'danger', text: `选择失败：${crawlerErrorDetail(err, '请稍后重试')}` })
+    } finally { busyRef.current = null; setBusy(null) }
   }
 
   const handleStart = async () => {
+    if (busyRef.current) return
+    busyRef.current = 'start'
     setBusy('start'); setMessage(null)
     try {
       const s = await window.desktop.articleCrawler.start()
       setStatus(s)
-      setMessage({ tone: s.webUiReachable ? 'success' : 'info', text: s.message })
+      setMessage({ tone: s.state === 'START_FAILED' ? 'danger' : s.webUiReachable ? 'success' : 'info', text: s.message })
     } catch (err) {
-      setMessage({ tone: 'danger', text: `启动失败：${err instanceof Error ? err.message : String(err)}` })
-    } finally { setBusy(null) }
+      setMessage({ tone: 'danger', text: `启动失败：${crawlerErrorDetail(err, '请稍后重试')}` })
+    } finally { busyRef.current = null; setBusy(null) }
   }
 
   const handleStop = async () => {
+    if (busyRef.current) return
+    busyRef.current = 'stop'
     setBusy('stop'); setMessage(null)
     try {
       const s = await window.desktop.articleCrawler.stop()
       setStatus(s)
       setMessage({ tone: 'info', text: s.message })
     } catch (err) {
-      setMessage({ tone: 'danger', text: `停止失败：${err instanceof Error ? err.message : String(err)}` })
-    } finally { setBusy(null) }
+      setMessage({ tone: 'danger', text: `停止失败：${crawlerErrorDetail(err, '请稍后重试')}` })
+    } finally { busyRef.current = null; setBusy(null) }
   }
 
   const stateTone = status ? CRAWLER_STATE_TONE[status.state] : 'muted'
@@ -465,7 +491,7 @@ function CrawlerConfigTab() {
         {stateLabel}
       </span>
       <span className="crawler-state-msg">{status?.message || '正在检测服务状态…'}</span>
-      <button type="button" className="muted" onClick={() => void refresh()}>↻ 重新检测</button>
+      <button type="button" className="muted" onClick={() => void handleRefreshClick()} disabled={busy !== null}>↻ 重新检测</button>
     </div>
 
     {message && <Notice tone={message.tone} role="status">{message.text}</Notice>}
@@ -479,7 +505,7 @@ function CrawlerConfigTab() {
         <label>安装路径
           <div className="crawler-path-row">
             <input value={installPath} onChange={e => setInstallPath(e.target.value)} placeholder="例如 /Users/you/NewsCrawler" />
-            <button type="button" onClick={() => void handlePickPath()} disabled={busy === 'pick'}>📁 选择目录</button>
+            <button type="button" onClick={() => void handlePickPath()} disabled={busy !== null}>📁 选择目录</button>
           </div>
         </label>
         <label>Web UI 地址
@@ -490,7 +516,7 @@ function CrawlerConfigTab() {
           <span>应用启动时自动拉起 NewsCrawler</span>
         </label>
         <div className="crawler-config-actions">
-          <button type="button" className="primary" onClick={() => void handleSave()} disabled={busy === 'save' || !installPath.trim()}>
+          <button type="button" className="primary" onClick={() => void handleSave()} disabled={busy !== null || !installPath.trim()}>
             {busy === 'save' ? '保存中…' : '保存配置'}
           </button>
         </div>
@@ -517,16 +543,16 @@ function CrawlerConfigTab() {
           <b className={status?.webUiReachable ? 'ok' : 'fail'}>{status?.webUiReachable ? '✓ 响应中' : '○ 离线'}</b>
         </div>
         <div className="crawler-runtime-actions">
-          <button type="button" className="primary" onClick={() => void handleStart()} disabled={busy === 'start' || !canStart}>
+          <button type="button" className="primary" onClick={() => void handleStart()} disabled={busy !== null || !canStart}>
             {busy === 'start' ? '启动中…' : '▶ 启动 NewsCrawler'}
           </button>
-          <button type="button" onClick={() => void handleStop()} disabled={busy === 'stop' || !isRunning}>
+          <button type="button" onClick={() => void handleStop()} disabled={busy !== null || !isRunning}>
             {busy === 'stop' ? '停止中…' : '■ 停止'}
           </button>
-          <button type="button" onClick={() => void window.desktop.articleCrawler.openInstallDir().catch(err => setMessage({ tone: 'danger', text: err.message }))} disabled={!status?.installPathValid}>
+          <button type="button" onClick={() => void window.desktop.articleCrawler.openInstallDir().catch(err => setMessage({ tone: 'danger', text: `打开失败：${crawlerErrorDetail(err, '请稍后重试')}` }))} disabled={busy !== null || !status?.installPathValid}>
             📁 打开安装目录
           </button>
-          <button type="button" onClick={() => void window.desktop.articleCrawler.openDataDir().catch(err => setMessage({ tone: 'danger', text: err.message }))} disabled={!status?.dataDirValid}>
+          <button type="button" onClick={() => void window.desktop.articleCrawler.openDataDir().catch(err => setMessage({ tone: 'danger', text: `打开失败：${crawlerErrorDetail(err, '请稍后重试')}` }))} disabled={busy !== null || !status?.dataDirValid}>
             📂 打开数据目录
           </button>
         </div>
@@ -625,8 +651,10 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
   const [creating, setCreating] = useState(false)
   const [createMsg, setCreateMsg] = useState('')
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('')
+  const load = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = options?.silent === true
+    if (!silent) setLoading(true)
+    setError('')
     try {
       const [m, r, p, tiers, all] = await Promise.all([
         fetchMembers(),
@@ -636,7 +664,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
         fetchAllLinduoChatModels()
       ])
       const activeMembers = m.filter(u => u.status !== 'PENDING' && u.status !== 'REJECTED')
-      setMembers(activeMembers); setRoles(r); setPendingMembers(p)
+      setMembers(activeMembers); setRoles(r); setPendingMembers(p.filter(u => u.status === 'PENDING'))
       setLinduoTiers(tiers)
       setAllLinduoModels(all.filter(am => am.enabled))
       // 每个成员的当前 tier 拉一次（不阻塞成员列表渲染，并行起请求）
@@ -649,7 +677,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
         }
       }))
       setMemberTiers(Object.fromEntries(tierResults))
-    } catch (err) { setError(errorText(err, '加载失败')) } finally { setLoading(false) }
+    } catch (err) { setError(errorText(err, '加载失败')) } finally { if (!silent) setLoading(false) }
   }, [])
 
   useEffect(() => { void load() }, [load])
@@ -772,7 +800,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
         : <table className="sysadmin-table">
           <thead><tr><th>姓名</th><th>手机号</th><th>申请时间</th><th>分配权限</th><th>操作</th></tr></thead>
           <tbody>
-            {pendingMembers.map(member => <PendingRow key={member.id} member={member} onChanged={() => void load()} />)}
+            {pendingMembers.map(member => <PendingRow key={member.id} member={member} onChanged={() => load({ silent: true })} />)}
           </tbody>
         </table>}
     </>}
@@ -781,10 +809,10 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
 
     {tab === 'org' && <div className="sysadmin-org">
       <dl className="sysadmin-org-info">
-        <div className="org-item"><dt>组织名称</dt><dd>{profile.org.name}</dd></div>
-        <div className="org-item"><dt>当前登录</dt><dd>{profile.name}（{profile.email}）</dd></div>
-        <div className="org-item"><dt>身份</dt><dd>{profile.isOwner ? '主帐号 · 拥有全部权限' : '子帐号'}</dd></div>
-        <div className="org-item"><dt>角色列表</dt><dd>{roles.map(r => `${r.name}（${r.memberCount}人）`).join('、') || '—'}</dd></div>
+        <div className="org-item"><dt>组织名称</dt><dd>{profile?.org?.name ?? '—'}</dd></div>
+        <div className="org-item"><dt>当前登录</dt><dd>{profile?.name ?? ''}（{profile?.email ?? ''}）</dd></div>
+        <div className="org-item"><dt>身份</dt><dd>{profile?.isOwner ? '主帐号 · 拥有全部权限' : '子帐号'}</dd></div>
+        <div className="org-item"><dt>角色列表</dt><dd>{roles.map(r => `${r.name}（${Number.isFinite(r.memberCount) ? r.memberCount : 0}人）`).join('、') || '—'}</dd></div>
       </dl>
     </div>}
 
