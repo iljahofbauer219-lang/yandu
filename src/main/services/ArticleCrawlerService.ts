@@ -254,6 +254,7 @@ export class ArticleCrawlerService {
   private loaded = false
   private loadPromise: Promise<void> | null = null
   private saveQueue: Promise<void> = Promise.resolve()
+  private startPromise: Promise<CrawlerStatus> | null = null
 
   async load(): Promise<void> {
     if (this.loadPromise) return this.loadPromise
@@ -336,40 +337,46 @@ export class ArticleCrawlerService {
   }
 
   async start(): Promise<CrawlerStatus> {
-    await this.ensureLoaded()
-    const installPathValid = existsSync(path.join(this.config.installPath, 'docker-compose.yml'))
-    if (!installPathValid) throw new Error(`未找到 docker-compose.yml：${this.config.installPath}`)
-    if (!(await isDockerInstalled())) throw new Error('未检测到 docker 命令，请先安装 Docker Desktop 或 OrbStack')
-    const { available: composeAvailable, dockerPath, isV1 } = await isDockerComposeInstalled()
-    if (!composeAvailable) throw new Error('未检测到 docker compose 子命令')
-    if (!dockerPath) throw new Error('无法定位 docker 可执行文件路径')
-    const env = {
-      ...process.env,
-      COMPOSE_PROJECT_NAME: 'newscrawler',
-      // 补齐 Electron 默认 PATH 缺失的目录，让 docker 子进程也能找到其他 CLI
-      PATH: buildAugmentedPath()
-    }
-    await new Promise<void>((resolve, reject) => {
-      const proc = spawn(dockerPath, isV1 ? ['up', '-d'] : ['compose', 'up', '-d'], { cwd: this.config.installPath, env, stdio: 'pipe' })
-      let stderr = ''
-      const timer = setTimeout(() => {
-        proc.kill('SIGKILL')
-        reject(new Error(`NewsCrawler 启动超时（>${DOCKER_START_TIMEOUT_MS / 1000}s）`))
-      }, DOCKER_START_TIMEOUT_MS)
-      proc.stderr.on('data', chunk => { stderr += chunk.toString() })
-      proc.on('error', err => { clearTimeout(timer); reject(err) })
-      proc.on('close', code => {
-        clearTimeout(timer)
-        if (code === 0) resolve()
-        else reject(new Error(`docker compose up -d 退出码 ${code}：${stderr.slice(-500)}`))
+    if (this.startPromise) return this.startPromise
+    this.startPromise = (async () => {
+      await this.ensureLoaded()
+      const installPathValid = existsSync(path.join(this.config.installPath, 'docker-compose.yml'))
+      if (!installPathValid) throw new Error(`未找到 docker-compose.yml：${this.config.installPath}`)
+      if (!(await isDockerInstalled())) throw new Error('未检测到 docker 命令，请先安装 Docker Desktop 或 OrbStack')
+      const { available: composeAvailable, dockerPath, isV1 } = await isDockerComposeInstalled()
+      if (!composeAvailable) throw new Error('未检测到 docker compose 子命令')
+      if (!dockerPath) throw new Error('无法定位 docker 可执行文件路径')
+      const env = {
+        ...process.env,
+        COMPOSE_PROJECT_NAME: 'newscrawler',
+        // 补齐 Electron 默认 PATH 缺失的目录，让 docker 子进程也能找到其他 CLI
+        PATH: buildAugmentedPath()
+      }
+      await new Promise<void>((resolve, reject) => {
+        const proc = spawn(dockerPath, isV1 ? ['up', '-d'] : ['compose', 'up', '-d'], { cwd: this.config.installPath, env, stdio: 'pipe' })
+        let stderr = ''
+        const timer = setTimeout(() => {
+          proc.kill('SIGKILL')
+          reject(new Error(`NewsCrawler 启动超时（>${DOCKER_START_TIMEOUT_MS / 1000}s）`))
+        }, DOCKER_START_TIMEOUT_MS)
+        proc.stderr.on('data', chunk => { stderr += chunk.toString() })
+        proc.on('error', err => { clearTimeout(timer); reject(err) })
+        proc.on('close', code => {
+          clearTimeout(timer)
+          if (code === 0) resolve()
+          else reject(new Error(`docker compose up -d 退出码 ${code}：${stderr.slice(-500)}`))
+        })
       })
+      // 等待 Web UI 就绪（最多 30s）
+      for (let i = 0; i < 30; i++) {
+        if (await checkWebUiReachable(this.config.webUiUrl)) return this.status()
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      return this.status()
+    })().finally(() => {
+      this.startPromise = null
     })
-    // 等待 Web UI 就绪（最多 30s）
-    for (let i = 0; i < 30; i++) {
-      if (await checkWebUiReachable(this.config.webUiUrl)) return this.status()
-      await new Promise(resolve => setTimeout(resolve, 1000))
-    }
-    return this.status()
+    return this.startPromise
   }
 
   async stop(): Promise<CrawlerStatus> {
@@ -432,7 +439,7 @@ export class ArticleCrawlerService {
               fileName: entry.name,
               filePath: full,
               platform: meta.platform || meta.source || path.basename(path.dirname(full)) || 'unknown',
-              title: deriveTitle(meta, body, entry.name.replace(/\.md$/, '')),
+              title: deriveTitle(meta, body, entry.name.slice(0, -ext.length)),
               url: meta.url || meta.source_url || '',
               author: meta.author || meta.author_name || '',
               publishTime: meta.publish_time || meta.published || '',
@@ -452,7 +459,7 @@ export class ArticleCrawlerService {
               fileName: entry.name,
               filePath: full,
               platform: typeof parsed.platform === 'string' ? parsed.platform : (typeof meta.platform === 'string' ? meta.platform : 'unknown'),
-              title: typeof parsed.title === 'string' ? parsed.title : entry.name.replace(/\.json$/, ''),
+              title: typeof parsed.title === 'string' ? parsed.title : entry.name.slice(0, -ext.length),
               url: typeof parsed.news_url === 'string' ? parsed.news_url : '',
               author: typeof meta.author_name === 'string' ? meta.author_name : '',
               publishTime: typeof meta.publish_time === 'string' ? meta.publish_time : '',
@@ -504,7 +511,7 @@ export class ArticleCrawlerService {
         for (const id of ids) uploaded.push({ fileName, docId: id })
         await new Promise(resolve => setTimeout(resolve, 2000))
       } catch (error) {
-        failed.push({ fileName: path.basename(filePath), error: (error as Error).message })
+        failed.push({ fileName: path.basename(filePath), error: error instanceof Error ? error.message : (typeof error === 'string' && error.trim() ? error : '上传失败') })
       }
     }
     return { kbId: targetKb.id, kbName: targetKb.name, uploaded, failed }
