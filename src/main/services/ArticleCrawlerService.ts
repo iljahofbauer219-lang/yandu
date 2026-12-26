@@ -97,12 +97,23 @@ function defaultConfig(): CrawlerConfig {
   }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
 async function readStateFile(): Promise<StateFile | null> {
   const file = stateFilePath()
   if (!existsSync(file)) return null
   try {
-    const raw = await fsp.readFile(file, 'utf8')
-    return JSON.parse(raw) as StateFile
+    const parsed: unknown = JSON.parse(await fsp.readFile(file, 'utf8'))
+    if (!isPlainRecord(parsed) || !isPlainRecord(parsed.config)) return null
+    const raw = parsed.config
+    const config: Partial<CrawlerConfig> = {}
+    if (typeof raw.installPath === 'string') config.installPath = raw.installPath
+    if (typeof raw.webUiUrl === 'string') config.webUiUrl = raw.webUiUrl
+    if (typeof raw.dataDir === 'string') config.dataDir = raw.dataDir
+    if (typeof raw.autoStart === 'boolean') config.autoStart = raw.autoStart
+    return { config: config as CrawlerConfig }
   } catch {
     return null
   }
@@ -151,11 +162,11 @@ async function resolveCommand(cmd: string): Promise<string | null> {
   // 2) 现有 PATH 兜底（which / where）
   try {
     if (process.platform === 'win32') {
-      const { stdout } = await execFileAsync('where', [cmd])
+      const { stdout } = await execFileAsync('where', [cmd], { timeout: 5000 })
       const first = stdout.split(/\r?\n/).map(s => s.trim()).find(Boolean)
       if (first) return first
     } else {
-      const { stdout } = await execFileAsync('which', [cmd])
+      const { stdout } = await execFileAsync('which', [cmd], { timeout: 5000 })
       const first = stdout.split(/\r?\n/).map(s => s.trim()).find(Boolean)
       if (first) return first
     }
@@ -535,11 +546,20 @@ export class ArticleCrawlerService {
         signal: controller.signal
       })
       if (!resp.ok) throw new Error(`NewsCrawler 后端响应异常（HTTP ${resp.status}）`)
-      const payload = await resp.json() as { markdown?: string; json?: { title?: string; platform?: string; news_url?: string; meta_info?: { author_name?: string; publish_time?: string } } }
-      const data = payload.json || {}
-      const title = data.title || url
-      const platform = data.platform || 'unknown'
-      const meta = data.meta_info || {}
+      const rawPayload = await resp.json() as unknown
+      const payload = (isPlainRecord(rawPayload) ? rawPayload : {}) as { markdown?: string; json?: unknown }
+      const data = (isPlainRecord(payload.json) ? payload.json : {}) as {
+        title?: unknown
+        platform?: unknown
+        news_url?: unknown
+        meta_info?: unknown
+      }
+      const title = typeof data.title === 'string' && data.title ? data.title : url
+      const platform = typeof data.platform === 'string' && data.platform ? data.platform : 'unknown'
+      const meta = (isPlainRecord(data.meta_info) ? data.meta_info : {}) as { author_name?: unknown; publish_time?: unknown }
+      const author = typeof meta.author_name === 'string' ? meta.author_name : ''
+      const publishTime = typeof meta.publish_time === 'string' ? meta.publish_time : ''
+      const articleUrl = typeof data.news_url === 'string' && data.news_url ? data.news_url : url
       const content = payload.markdown || JSON.stringify(data, null, 2)
       const safeSlug = safePathSegment(title, Date.now().toString(), 80)
       const dir = path.join(this.config.dataDir, safePathSegment(platform, 'unknown'))
@@ -550,9 +570,9 @@ export class ArticleCrawlerService {
         '---',
         `title: ${yamlDoubleQuoted(title)}`,
         `platform: ${yamlDoubleQuoted(platform)}`,
-        `url: ${yamlDoubleQuoted(data.news_url || url)}`,
-        meta.author_name ? `author: ${yamlDoubleQuoted(meta.author_name)}` : null,
-        meta.publish_time ? `publish_time: ${yamlDoubleQuoted(meta.publish_time)}` : null,
+        `url: ${yamlDoubleQuoted(articleUrl)}`,
+        author ? `author: ${yamlDoubleQuoted(author)}` : null,
+        publishTime ? `publish_time: ${yamlDoubleQuoted(publishTime)}` : null,
         `fetched_at: "${new Date().toISOString()}"`,
         '---',
         '',
@@ -565,9 +585,9 @@ export class ArticleCrawlerService {
         filePath,
         platform,
         title,
-        url: data.news_url || url,
-        author: meta.author_name || '',
-        publishTime: meta.publish_time || '',
+        url: articleUrl,
+        author,
+        publishTime,
         sizeBytes: stat.size,
         charCount: content.length,
         content,
