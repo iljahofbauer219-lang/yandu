@@ -834,6 +834,8 @@ try {
   await prisma.supplyWarehouseProduct.create({ data: { id: 'inq-wh-a', orgId: orgAId, warehouseCode: '1688', selectionId: null, sourceUrl: 'https://detail.1688.com/offer/inq-9001.html', productId: 'inq-9001', title: '队列入库甲', status: 'ACTIVE', payload: {}, createdAt: nowIso(), updatedAt: nowIso() } })
   const inqIntake = await api('POST', '/api/collection/inbound/intake', { rows: [{ id: 'inq-row-a', origin: 'WAREHOUSE', sourceId: 'warehouse:inq-wh-a', warehouseProductId: 'inq-wh-a', region: '美国货盘', snapshot: inqSnapshot('inq-9001', 'https://detail.1688.com/offer/inq-9001.html', '队列入库甲'), resetConfirmed: true }] }, ownerToken)
   check('intake → 200 队列行 PENDING', inqIntake.status === 200 && inqIntake.data?.some((item: any) => item.id === 'inq-row-a' && item.status === 'PENDING'), inqIntake.data)
+  const inqEmpty = await api('POST', '/api/collection/inbound/intake', { rows: [] }, ownerToken)
+  check('空 rows intake 幂等 no-op → 200 且队列不变（采集池清空同步不报参数不合法）', inqEmpty.status === 200 && Array.isArray(inqEmpty.data) && inqEmpty.data.some((item: any) => item.id === 'inq-row-a'), inqEmpty.status)
   const inqMember = await api('GET', '/api/collection/inbound', undefined, collectorToken)
   check('队列成员读继承（跨机一致）', inqMember.status === 200 && inqMember.data?.some((item: any) => item.id === 'inq-row-a'), inqMember.data?.length)
   const inq403 = await api('POST', '/api/collection/inbound/inq-row-a/confirm', {}, pubToken)

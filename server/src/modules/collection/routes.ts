@@ -604,7 +604,8 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
   })
 
   app.post('/inbound/intake', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
-    const body = z.object({ rows: z.array(inboundQueueIntakeRowSchema).min(1) }).parse(request.body)
+    // 空 rows 为合法同步（采集池 COLLECTED 清空时渲染层仍会同步）：幂等 no-op 返回当前队列，不得 400
+    const body = z.object({ rows: z.array(inboundQueueIntakeRowSchema) }).parse(request.body)
     const items = await repoOf(request.currentUser.orgId).intakeInboundQueue(body.rows)
     await audit(request, 'collection.inbound.intake', 'INBOUND', request.currentUser.orgId, { count: body.rows.length })
     return items
