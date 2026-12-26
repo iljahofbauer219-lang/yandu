@@ -291,6 +291,25 @@ describe('LinduoPreferenceModal 写入互斥、在途锁定与刷新对齐（hq-
     expect(onChangedMock).toHaveBeenCalledTimes(1)
   })
 
+  it('此前偏好设置失败留下的红条在特例刷新成功后清除，不残留过期报错误导用户', async () => {
+    await mount()
+    apiMocks.setLinduoPreferredModel.mockRejectedValueOnce(new Error('socket hang up'))
+    await clickEl(radioByName('模型B'))
+    expect(errorTextContent()).toBe('设置失败')
+    expect(radioByName('模型A').checked).toBe(true)
+
+    await clickEl(excBtn())
+    expect(document.querySelector('[data-testid="stub-exception-modal"]')).not.toBeNull()
+
+    state.preferred = null
+    await clickEl(document.querySelector('[data-testid="stub-exc-saved"]') as HTMLButtonElement)
+
+    expect(errorTextContent()).toBeNull()
+    expect(radioByName('不使用 Linduo 模型').checked).toBe(true)
+    expect(subtitle()).toContain('默认模型:未设置(使用 Codex 默认)')
+    expect(onChangedMock).toHaveBeenCalledTimes(1)
+  })
+
   it('特例 refresh 失败按 errorText 分层提示且不触发 onChanged，也不谎报已刷新', async () => {
     await mount()
     await clickEl(excBtn())

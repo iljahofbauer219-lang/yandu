@@ -149,6 +149,7 @@ export function LinduoPreferenceModal({ onClose, onChanged }: Props) {
 
   // 异常 modal 保存回调 — 重新拉 tier/exceptions、可用模型与服务端偏好（服务端删例外会自动清空 preferred）
   async function refresh() {
+    setError(null)
     try {
       const [meView, models, pref] = await Promise.all([
         fetchLinduoMyTierAndExceptions(),
