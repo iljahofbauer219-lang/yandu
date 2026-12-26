@@ -195,3 +195,10 @@ pageKey：`article-crawler`　对应文件：`docs/dev-rules/article-crawler.md`
 - 必须：本节取代 §4 L145 ② 中关于 `SystemAdmin.tsx` 的描述——`CrawlerConfigTab` 错误提示已统一经 `crawlerErrorDetail` 调 `unwrapIpcError`（`src/shared/desktopErrorText.ts` L18–26）剥离 `Error invoking remote method` 与 `Error:` 前缀，符合 `system-admin-crawler.md` §4 剥离要求；本页 `ArticleCrawlerPanel.tsx` 仍不剥离前缀（§4 L175–181 不变）。
 - 必须：交叉引用 `system-admin-crawler.md` 的 `STARTING`/`START_FAILED` 状态流转与 `state='START_FAILED'` 失败文案时以源码 `ArticleCrawlerService.ts` L288（`status()` 只返回 `RUNNING`/`STOPPED`）为准，启动失败实际走 throw 后前端 `catch` 拼 `启动失败：` 前缀；`autoStart` 仅保存到配置文件（`main.ts` L374 启动仅 `load()`、L3193 保存入参），主进程未接线自动拉起。
 - 不得：借本节勘误修改本页权限非门禁、`busy`/`disabled` 公式、面板 `err.message` 原样展示或未剥离前缀口径；不得直接改动 `docs/dev-rules/system-admin-crawler.md` 或 `ArticleCrawlerPanel.tsx` 代码（`本文不修改对方文件` 原则不变）。
+
+## 6. Compose v1/v2 参数分流与旧已知 bug 口径废止
+
+- 适用场景：`ArticleCrawlerService` 的 `isDockerComposeInstalled`、`start()` 与 `stop()` 组装 docker/compose 子进程参数时，以及阅读 §3 L130/L133/L135 的旧命令写法时。
+- 必须：`isDockerComposeInstalled()` 返回 `{ available, dockerPath, isV1 }`，其中 `isV1` 严格等于 `legacyPath !== null`（仅当 `docker compose version` 失败并回退定位到 v1 `docker-compose` 二进制时为 `true`）；`start()` 按 `isV1` 传 `['up', '-d']`（v1）或 `['compose', 'up', '-d']`（v2），`stop()` 按 `isV1` 传 `['down']`（v1）或 `['compose', 'down']`（v2）。
+- 必须：本节取代 §3 L130「已知 bug 口径」（v1 多传 `compose` 子命令已于提交 `50f21b2c` 修复），并作为 §3 L133 `spawn`、L135 `execFileAsync` 参数列表在 v1 回退场景下的例外说明；§3 L133/L135 中的 `['compose', ...]` 仅对应 v2 分支。
+- 不得：改变 `neither`（v2/v1 均不可用）时 `isV1 === false` 的既有回落行为（`start()` 仍在原 `未检测到 docker compose 子命令` 门禁抛错、`stop()` 仍对 `dockerPath` 走 `['compose', 'down']` 并吞错 `console.warn`）；不得借分流改动既有抛错文案、超时时间、`status()` 判定或面板展示口径。

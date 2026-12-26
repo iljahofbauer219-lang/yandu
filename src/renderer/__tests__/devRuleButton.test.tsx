@@ -238,7 +238,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(appSource).not.toContain('setHqRuleTab')
   })
 
-  it('剩余 12 个真实可达独立 page 规则已落盘（除 article-crawler 已确认追加第 5 节外各 4 个标准 ## 卡）且交叉引用已勘误、5 个非落地页不映射', () => {
+  it('剩余 12 个真实可达独立 page 规则已落盘（除 article-crawler 已确认追加第 5、6 节外各 4 个标准 ## 卡）且交叉引用已勘误、5 个非落地页不映射', () => {
     const expected: Array<{ key: string; pageValue: string; label: string; mustContain: string[] }> = [
       { key: 'ops-knowledge', pageValue: 'ops-knowledge', label: 'AI星球 → 知识库', mustContain: ['KnowledgeHub', 'menu.planet.ops', "setPage('ai-employee')"] },
       { key: 'compliance-knowledge', pageValue: 'compliance-knowledge', label: 'AI总部 → 合规知识库', mustContain: ['ComplianceKnowledgePage', 'menu.planet.compliance', 'ai-planet'] },
@@ -276,7 +276,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
         '## 3. 硬门禁与禁止事项',
         '## 4. 错误文案与持久化边界'
       ]
-      if (key === 'article-crawler') expectedHeadings.push('## 5. 行号锚点与交叉引用勘误')
+      if (key === 'article-crawler') expectedHeadings.push('## 5. 行号锚点与交叉引用勘误', '## 6. Compose v1/v2 参数分流与旧已知 bug 口径废止')
       expect(doc.match(/^## .*$/gm)).toEqual(expectedHeadings)
       expect(doc.length).toBeGreaterThan(1200)
       for (const needle of mustContain) expect(doc, `${key} 缺少事实锚点 ${needle}`).toContain(needle)
