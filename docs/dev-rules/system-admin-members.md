@@ -77,3 +77,9 @@
 - 适用场景：`MemberRow` 保存权限/改名（`saveEdit`）、启停（`toggleStatus`）、删除（`doDelete`）成功后的列表刷新，以及 `AdminConsole` 首屏与各次 `load()` 拉取 Linduo 成员 tier。
 - 必须：行操作 `onChanged` 走 `load({ silent: true })` 静默刷新并 `await`（不置 `loading`、不卸载成员表格），行内 `busy` 在 `finally` 复位（含 `doDelete`）；全员 `fetchLinduoMemberTier` 在基础接口返回后后台并发拉取回填，并用 `tierLoadSeqRef` 单调序号丢弃过期批次，手动 `handleChangeMemberTier` 成功应用结果时同步递增序号使在途批次失效。
 - 不得：行操作后调用非静默 `load()` 卸载表格冲掉本行「已保存/已禁用/已启用」提示或其它成员未保存的编辑面板与勾选草稿；不得 `await` 全员 tier 阻塞成员列表首屏渲染，或用晚到的旧 tier 批次覆盖用户刚手动改成的档位。
+
+## 9. 新建、例外缓存与例外弹窗回调的静默刷新与批次防覆盖
+
+- 适用场景：`submitCreate` 新建子帐号成功后的列表刷新、`openLinduoException` 顺手缓存成员 tier，以及 `LinduoExceptionModal` 回调 `onSaved` 通知父级重拉列表。
+- 必须：`submitCreate` 与 `onSaved` 均走 `load({ silent: true })` 静默重拉服务端列表真值（`onSaved` 不得省略重拉或只信本地草稿）；`openLinduoException` 向 `memberTiers` 写入 `view.tier` 缓存前先递增 `tierLoadSeqRef` 使在途旧批次失效。
+- 不得：上述回调使用非静默 `load()` 置 `loading` 卸载成员表格，冲掉其它成员未保存的编辑面板与勾选草稿；不得让晚到的旧 tier 批次覆盖刚缓存的档位。
