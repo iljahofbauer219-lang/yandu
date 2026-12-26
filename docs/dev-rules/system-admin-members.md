@@ -65,3 +65,9 @@
 - 适用场景：`submitCreate` 与 `doResetPassword` 的前端校验与结果反馈。
 - 必须：创建按「权限非空 → 手机号 `/^1\d{10}$/`（trim 后）→ 密码 8~72 位含字母数字」顺序拦截，提示分别用「请为子帐号选择使用权限」「手机号格式不正确」「密码需为 8~72 位，且同时包含字母和数字」；重置保留空密码「请输入新密码」并对弱密码同款拦截，入口 `busy` 早退。
 - 必须：重置成功以局部状态点亮「待改密」徽章，不得用全量 `load()` 冲掉成功提示与编辑态；手机号输入框 `maxLength` 不得限制为 11（允许首尾空格 trim），初始密码 placeholder 固定「至少8位含字母数字」，自助改密不适用上述文案。
+
+## 7. Linduo 例外打开互斥与错误分层
+
+- 适用场景：`AdminConsole` 成员行「Linduo 例外」按钮触发 `openLinduoException` 打开例外弹窗的加载过程。
+- 必须：函数入口以同步 `ref` 锁（`linduoExceptionLoadingRef`）做互斥早退并立即置位，不得只依赖 `loading` state 或全屏遮罩挡鼠标；锁覆盖 `fetchLinduoMemberTier` 与模型列表拉取全程，`finally` 中必须释放 ref 锁后再关闭 loading state，确保成功与失败路径后均可再次打开。
+- 不得：在途加载未完成时响应第二次同行连点或跨行连点并发请求导致慢响应覆盖弹错成员窗；加载失败必须走 `errorText` 分层口径展示（网络 `TypeError` 显示「无法连接服务器」），不得裸显 `Failed to fetch`，且失败后不得残留加载遮罩或死锁后续重试。
