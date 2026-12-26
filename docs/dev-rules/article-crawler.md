@@ -187,3 +187,11 @@ pageKey：`article-crawler`　对应文件：`docs/dev-rules/article-crawler.md`
   - 抓取产物：落盘在 `dataDir`（默认 `~/NewsCrawler/data/<platform>/<slug>.md` 以及 Web UI 产生的 `.json`），**不进应用 SQLite 数据库、不进渲染层 storage**；面板的 `articles` state 只是磁盘扫描快照。
   - 上传到 MaxKB 的文档：存在 MaxKB 远端服务（`MAXKB_KNOWLEDGE_DATASETS` / `MAXKB_BASE_URL`），本地无已上传记录表（故无去重）。
   - 本页也不渲染 App 的 `{error && <div className="error">…}`（L2845 在采集浏览器 `<section>` 内）；页面错误只走上述 `crawler-banner`（`role="status"`）、`crawler-notice` 或静默 `console.warn`。
+
+## 5. 行号锚点与交叉引用勘误
+
+- 适用场景：阅读或交叉引用本文件 §§1–4 与 `docs/dev-rules/system-admin-crawler.md` 中的硬编码行号、IPC 错误前缀及 `state`/`autoStart` 口径时。
+- 必须：引用行号一律以本节勘误表为准替代旧号——`App.tsx` `L2735`→`L2751`、`L122–136`→`L125–139`、`L2732`→`L2748`、`L1383–1406`→`L1386–1410`、`L1428–1430`→`L1434`、`L1508–1510`/`L1509`→`L1524–1526`、`L1307`→`L1310`、`L1897–1909`→`L1913–1925`（白名单 `L1900`→`L1916`、隐藏 `L1901–1903`→`L1917–1919`）、`L2668`→`L2684`、`L1649`→`L1665`、`L2845`→`L2861`；`SystemAdmin` 挂载 `App.tsx L2748`→`L2764`，`pageAllowed` 特判 `L1411`→`L1411–1415`；`SystemAdmin.tsx` `L450`→`L485`、`L531–535`→`L566–570`、`L587`→`L622`、`L765`→`L814`、`L378–527`→`L400–562`。定位锚点以字面表达式（如 `{alive('article-crawler')`）为准，行号仅作索引。
+- 必须：本节取代 §4 L145 ② 中关于 `SystemAdmin.tsx` 的描述——`CrawlerConfigTab` 错误提示已统一经 `crawlerErrorDetail` 调 `unwrapIpcError`（`src/shared/desktopErrorText.ts` L18–26）剥离 `Error invoking remote method` 与 `Error:` 前缀，符合 `system-admin-crawler.md` §4 剥离要求；本页 `ArticleCrawlerPanel.tsx` 仍不剥离前缀（§4 L175–181 不变）。
+- 必须：交叉引用 `system-admin-crawler.md` 的 `STARTING`/`START_FAILED` 状态流转与 `state='START_FAILED'` 失败文案时以源码 `ArticleCrawlerService.ts` L288（`status()` 只返回 `RUNNING`/`STOPPED`）为准，启动失败实际走 throw 后前端 `catch` 拼 `启动失败：` 前缀；`autoStart` 仅保存到配置文件（`main.ts` L374 启动仅 `load()`、L3193 保存入参），主进程未接线自动拉起。
+- 不得：借本节勘误修改本页权限非门禁、`busy`/`disabled` 公式、面板 `err.message` 原样展示或未剥离前缀口径；不得直接改动 `docs/dev-rules/system-admin-crawler.md` 或 `ArticleCrawlerPanel.tsx` 代码（`本文不修改对方文件` 原则不变）。
