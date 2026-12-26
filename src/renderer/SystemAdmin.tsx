@@ -446,7 +446,12 @@ function CrawlerConfigTab() {
       const picked = await window.desktop.articleCrawler.pickInstallPath()
       if (picked) {
         setInstallPath(picked)
-        setMessage({ tone: 'success', text: `已选择安装目录：${picked}` })
+        try {
+          setStatus(await window.desktop.articleCrawler.status())
+          setMessage({ tone: 'success', text: `已选择安装目录：${picked}` })
+        } catch {
+          setMessage({ tone: 'info', text: `已选择安装目录：${picked}（状态暂未刷新，可点重新检测）` })
+        }
       }
     } catch (err) {
       setMessage({ tone: 'danger', text: `选择失败：${crawlerErrorDetail(err, '请稍后重试')}` })

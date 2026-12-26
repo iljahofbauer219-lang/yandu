@@ -49,3 +49,21 @@
 - 适用场景：`CrawlerConfigTab` 点击「📁 选择目录」与手动修改安装路径输入框的不同持久化时机。
 - 必须：区分「目录选择器选目录」与「手动编辑输入框」——前者由主进程 `pickInstallPath` 选定即持久化 `installPath`/`dataDir`（保留主进程已存的 `webUiUrl`/`autoStart`），后者仅改本地草稿、点「保存配置」才落盘（切走页签丢弃未保存草稿，切回后按 `status()` 已存配置回填）。
 - 不得：选目录返回有效路径后在渲染层追加全量 `refresh()` 覆盖用户尚未保存的 `webUiUrl`/`autoStart` 输入草稿；手动编辑安装路径输入框也不得绕过「保存配置」提前落盘。
+
+## 6. 运行状态真值、按钮门禁与选目录状态回填勘误
+
+- 适用场景：`CrawlerConfigTab`（`src/renderer/SystemAdmin.tsx`）的状态展示、启停/保存/选目录门禁、错误提示及运行状态与持久化口径勘误（含对 `## 1`–`## 4` 部分旧描述的替代）。
+- 必须（状态与持久化真值）：
+  - `status()` 运行时 `state` 只会返回 `'RUNNING'` 或 `'STOPPED'`（`ArticleCrawlerService.ts` L281–288 按 `webUiReachable` 判定），`STARTING`/`START_FAILED` 虽在类型与文案映射中保留但不会被 `status()` 实际产出；启动失败的真实路径是 `start()` 抛错后落入 `handleStart` catch 显示 `启动失败：<原因>`（danger 色 Notice）。`stop()` 内部即使 `down` 失败也只 `console.warn` 后返回 `status()`，因此 `handleStop` 成功后状态仍可能为 `'RUNNING'`，文案固定取返回的 `s.message` 且 tone 恒为 `info`。
+  - `autoStart` 勾选保存后仅写入配置文件，`main.ts` L374 启动时只调用 `articleCrawlerService.load()` 读取配置，未接 `autoStart` 自动拉起逻辑，不得宣称开机自启已实际执行。
+  - 持久化 `CrawlerConfig` 共 4 字段 `{ installPath, webUiUrl, dataDir, autoStart }`（`ArticleCrawlerService.ts` L27–32），落盘于 `userData/article-crawler-state.json`；渲染层 `handleSave` 只传 `{ installPath, webUiUrl, autoStart }` 三字段（`dataDir` 不传），主进程 `saveConfig`（L256–267）对 `installPath`/`webUiUrl` 仅 `.trim()`（空串回落旧值）、不做路径或 URL 格式有效性校验，且因 `input.installPath` 非空会把 `dataDir` 重置为 `defaultDataDir(installPath)`——保存手改安装路径会连带重置数据目录。
+  - 本组件没有「打开 WebUI」按钮（preload `articleCrawler` 桥也无 `openWebUi`），只有「📁 打开安装目录」与「📂 打开数据目录」两个打开入口，不得凭 `## 1` L8 或 `## 2` L27 旧文虚构入口。
+- 必须（按钮门禁与错误文案）：
+  - 各按钮 `disabled` 公式固定为：`↻ 重新检测`、`📁 选择目录` 为 `busy !== null`；`保存配置` 为 `busy !== null || !installPath.trim()`；`▶ 启动 NewsCrawler` 为 `busy !== null || !canStart`（`canStart = !!status?.dockerAvailable && !!status?.dockerComposeAvailable && !!status?.installPathValid`，不含 `webUiUrl` 草稿校验）；`■ 停止` 为 `busy !== null || !isRunning`（`status?.state === 'RUNNING'`）；`📁 打开安装目录` 为 `busy !== null || !status?.installPathValid`；`📂 打开数据目录` 为 `busy !== null || !status?.dataDirValid`。所有动作 handler 首行均以同步 `busyRef.current` 早退防同回合连点，并在 `finally` 同时复位 `busyRef` 与 `busy`。
+  - 提示条统一为 `<Notice role="status">`（即便 `tone="danger"` 也是 `role="status"` 而非 `alert`；两条环境缺失警告 Notice 才是 `role="alert"`），错误均经 `crawlerErrorDetail(err, '请稍后重试')` 剥离 IPC 包装并带固定中文前缀：`状态检测失败：`（仅全量 `refresh`）、`保存失败：`、`选择失败：`（仅 `pickInstallPath` 本身抛错）、`启动失败：`、`停止失败：`、`打开失败：`（打开安装/数据目录共用，两者 handler 自身不改 `busy`，但其 `disabled` 仍含 `busy !== null`）。
+- 必须（选目录状态回填）：
+  - `handlePickPath` 在 `pickInstallPath()` 返回非空路径后（主进程已即时持久化 `installPath` 与派生 `dataDir`），必须 `setInstallPath(picked)` 并仅补拉一次 `status()` 做 `setStatus(s)` 刷新 `installPathValid`/`dataDirValid` 等派生状态与 `message`，不得调用全量 `refresh()` 覆盖 `webUiUrl`/`autoStart` 输入草稿，也不得额外调用 `saveConfig` 或覆盖 `webUiUrl`/`autoStart` state。
+  - 补拉 `status()` 单独用内层 `try/catch`：成功提示 `已选择安装目录：<picked>`（tone `success`）；补拉失败提示 `已选择安装目录：<picked>（状态暂未刷新，可点重新检测）`（tone `info`），不得落入外层 catch 报成 `选择失败：` 误导用户以为目录未选上。
+- 不得（例外声明与禁改项）：
+  - 例外/替代声明：本节替代 `## 1` L16（`config` 字段漏 `dataDir` 及 `state` 枚举误导）、`## 2` L25–27（`STARTING`→`START_FAILED` 状态流转与 WebUI 打开入口旧述）、`## 3` L32/L35（`busy` 未含 `busyRef` 同步锁与 `state` 展示口径旧述）及 `## 4` L41–44（错误前缀不全、`config` 漏 `dataDir` 与 `autoStart` 重启自动拉起旧述）中的冲突描述；`## 5`（选目录持久化与未保存草稿隔离、禁止全量 `refresh` 覆盖草稿）继续有效，本节「选目录回填」是对其落地口径的补充而非例外放宽。
+  - 不得借本节改动放宽 `busy`/`canStart`/`disabled` 既有门禁公式、改变 `menu.hq.admin` 权限分流或 `onDevRuleTabChange` 上报，不得顺手改 `ArticleCrawlerPanel.tsx`（属 `article-crawler` 规则页）或 `docs/dev-rules/article-crawler.md`。

@@ -263,6 +263,98 @@ describe('系统管理 → 文章抓取（system-admin-crawler L23/L32/L35/L41/L
     expect(crawlerMessage() ?? '').not.toContain('失败')
   })
 
+  it('选目录后仅回填最新 status 派生态：无效目录换成有效目录即解锁启动与打开按钮且保留 webUiUrl/autoStart 草稿', async () => {
+    let currentValid = false
+    let currentPath = '/bad/old'
+    crawlerMocks.status.mockImplementation(async () =>
+      makeCrawlerStatus({ installPathValid: currentValid, dataDirValid: currentValid }, { installPath: currentPath })
+    )
+    await mount()
+    await openCrawler()
+
+    const scope = host.querySelector('.crawler-config-tab') as HTMLElement
+    const installInput = scope.querySelector('input[placeholder*="NewsCrawler"]') as HTMLInputElement
+    const webUiInput = scope.querySelector('input[placeholder="http://localhost:3021"]') as HTMLInputElement
+    const autoStartInput = scope.querySelector('.crawler-checkbox input[type="checkbox"]') as HTMLInputElement
+    const startBtn = findButtonIncludes(scope, '启动 NewsCrawler')
+    const openInstallBtn = findButton(scope, '📁 打开安装目录')
+    const openDataBtn = findButton(scope, '📂 打开数据目录')
+    const composeMetric = () =>
+      Array.from(scope.querySelectorAll('.crawler-runtime-grid > div'))
+        .find(d => (d.textContent || '').includes('docker-compose.yml'))
+        ?.querySelector('b')?.textContent
+
+    expect(installInput.value).toBe('/bad/old')
+    expect(startBtn.disabled).toBe(true)
+    expect(composeMetric()).toBe('✗ 未找到')
+
+    await fillInput(webUiInput, 'http://localhost:3999')
+    await clickEl(autoStartInput)
+
+    crawlerMocks.pickInstallPath.mockImplementationOnce(async () => {
+      currentValid = true
+      currentPath = '/picked/valid'
+      return '/picked/valid'
+    })
+    await clickEl(findButtonIncludes(scope, '选择目录'))
+
+    expect(installInput.value).toBe('/picked/valid')
+    expect(startBtn.disabled).toBe(false)
+    expect(openInstallBtn.disabled).toBe(false)
+    expect(openDataBtn.disabled).toBe(false)
+    expect(composeMetric()).toBe('✓ 找到')
+    expect(webUiInput.value).toBe('http://localhost:3999')
+    expect(autoStartInput.checked).toBe(true)
+    expect(crawlerMessage()).toBe('已选择安装目录：/picked/valid')
+    expect(crawlerMocks.saveConfig).not.toHaveBeenCalled()
+  })
+
+  it('选目录后仅回填最新 status 派生态：有效目录换成无效目录即禁用启动且不谎报可启动', async () => {
+    let currentValid = true
+    crawlerMocks.status.mockImplementation(async () =>
+      makeCrawlerStatus({ installPathValid: currentValid, dataDirValid: currentValid })
+    )
+    await mount()
+    await openCrawler()
+
+    const scope = host.querySelector('.crawler-config-tab') as HTMLElement
+    const installInput = scope.querySelector('input[placeholder*="NewsCrawler"]') as HTMLInputElement
+    const webUiInput = scope.querySelector('input[placeholder="http://localhost:3021"]') as HTMLInputElement
+    const startBtn = findButtonIncludes(scope, '启动 NewsCrawler')
+    expect(startBtn.disabled).toBe(false)
+
+    await fillInput(webUiInput, 'http://localhost:3999')
+    crawlerMocks.pickInstallPath.mockImplementationOnce(async () => {
+      currentValid = false
+      return '/picked/invalid'
+    })
+    await clickEl(findButtonIncludes(scope, '选择目录'))
+
+    expect(installInput.value).toBe('/picked/invalid')
+    expect(startBtn.disabled).toBe(true)
+    expect(webUiInput.value).toBe('http://localhost:3999')
+    expect(crawlerMessage()).toBe('已选择安装目录：/picked/invalid')
+    expect(crawlerMocks.saveConfig).not.toHaveBeenCalled()
+  })
+
+  it('选目录已成功但随后 status 刷新失败：不报「选择失败」误导，提示目录已选并说明状态暂未刷新', async () => {
+    await mount()
+    await openCrawler()
+
+    const scope = host.querySelector('.crawler-config-tab') as HTMLElement
+    const installInput = scope.querySelector('input[placeholder*="NewsCrawler"]') as HTMLInputElement
+    crawlerMocks.pickInstallPath.mockResolvedValueOnce('/picked/valid')
+    crawlerMocks.status.mockRejectedValueOnce(new Error("Error invoking remote method 'article-crawler:status': Error: 状态读取失败"))
+
+    await clickEl(findButtonIncludes(scope, '选择目录'))
+
+    expect(installInput.value).toBe('/picked/valid')
+    expect(crawlerMessage()).toBe('已选择安装目录：/picked/valid（状态暂未刷新，可点重新检测）')
+    expect(crawlerMessage()).not.toContain('选择失败')
+    expect(host.querySelector('.crawler-config-tab [role="status"]')?.className).toContain('yd-notice--info')
+    expect(crawlerMocks.saveConfig).not.toHaveBeenCalled()
+  })
+
   it('busy 互斥：任一操作在途时启动/停止/保存/选目录/重新检测均禁用且 handler 早退，finally 恢复 busy 不卡死', async () => {
     crawlerMocks.status.mockImplementation(async () => makeCrawlerStatus({ state: 'RUNNING', webUiReachable: true, message: '运行中' }))
     await mount()
