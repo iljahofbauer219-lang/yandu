@@ -62,6 +62,10 @@ function errorText(err: unknown, fallback: string): string {
   return fallback
 }
 
+function isStrongPassword(password: string): boolean {
+  return password.length >= 8 && password.length <= 72 && /[a-zA-Z]/.test(password) && /\d/.test(password)
+}
+
 // ---------------------------------------------------------------- 注册审核行
 
 function PendingRow(props: {
@@ -190,12 +194,17 @@ function MemberRow(props: {
     } catch (err) { setMessage(errorText(err, '操作失败')) } finally { setBusy(false) }
   }
 
+  const [pwdResetDone, setPwdResetDone] = useState(false)
+
   const doResetPassword = async () => {
+    if (busy) return
     if (!newPassword) { setMessage('请输入新密码'); return }
+    if (!isStrongPassword(newPassword)) { setMessage('密码需为 8~72 位，且同时包含字母和数字'); return }
     setBusy(true); setMessage('')
     try {
       await resetMemberPassword(member.id, newPassword)
       setNewPassword('')
+      setPwdResetDone(true)
       setMessage('密码已重置，该成员下次登录需修改密码')
     } catch (err) { setMessage(errorText(err, '重置失败')) } finally { setBusy(false) }
   }
@@ -242,7 +251,7 @@ function MemberRow(props: {
       <td>
         <b>{member.name}</b>
         {member.isOwner && <StatusBadge className="owner-badge" tone="info">主帐号</StatusBadge>}
-        {member.mustChangePassword && <StatusBadge className="pwd-badge" tone="warning">待改密</StatusBadge>}
+        {(member.mustChangePassword || pwdResetDone) && <StatusBadge className="pwd-badge" tone="warning">待改密</StatusBadge>}
       </td>
     <td className="mono">{member.email}</td>
     <td>{member.roles.map(r => r.name).join('、') || '—'}</td>
@@ -648,6 +657,8 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
     e.preventDefault()
     if (creating) return
     if (cPermissions.length === 0) { setCreateMsg('请为子帐号选择使用权限'); return }
+    if (!/^1\d{10}$/.test(cPhone.trim())) { setCreateMsg('手机号格式不正确'); return }
+    if (!isStrongPassword(cPassword)) { setCreateMsg('密码需为 8~72 位，且同时包含字母和数字'); return }
     setCreating(true); setCreateMsg('')
     try {
       await createMember({ email: cPhone.trim(), name: cName.trim(), password: cPassword, permissions: expandMenuSelection(cPermissions) })
@@ -715,9 +726,9 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
 
       {showCreate && <form className="sysadmin-create-form" onSubmit={e => void submitCreate(e)}>
         <div className="create-form-grid">
-          <label>手机号<input type="tel" value={cPhone} onChange={e => setCPhone(e.target.value)} placeholder="11位手机号" maxLength={11} required /></label>
+          <label>手机号<input type="tel" value={cPhone} onChange={e => setCPhone(e.target.value)} placeholder="11位手机号" maxLength={20} required /></label>
           <label>姓名<input value={cName} onChange={e => setCName(e.target.value)} placeholder="成员姓名" maxLength={30} required /></label>
-          <label>初始密码<input type="password" value={cPassword} onChange={e => setCPassword(e.target.value)} placeholder="至少8位，含字母与数字" required /></label>
+          <label>初始密码<input type="password" value={cPassword} onChange={e => setCPassword(e.target.value)} placeholder="至少8位含字母数字" required /></label>
           <fieldset><legend>使用权限（可多选）</legend>
             <MenuPermTree selected={cPermissions} onChange={setCPermissions} />
           </fieldset>
