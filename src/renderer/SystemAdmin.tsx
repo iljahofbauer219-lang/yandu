@@ -125,7 +125,7 @@ function PendingRow(props: {
 function MemberRow(props: {
   member: MemberView
   roles: RoleView[]
-  onChanged: () => void
+  onChanged: () => void | Promise<unknown>
   /** 全部 tier 列表(主帐号在 useEffect 里拉,传进来给各成员行共享) */
   linduoTiers: LinduoModelTierView[]
   /** 该成员当前 tier;null=未分配 */
@@ -187,7 +187,7 @@ function MemberRow(props: {
       }
       setEditing(false)
       setMessage('已保存')
-      onChanged()
+      await onChanged()
     } catch (err) { setMessage(errorText(err, '保存失败')) } finally { setBusy(false) }
   }
 
@@ -198,7 +198,7 @@ function MemberRow(props: {
     try {
       await updateMember(member.id, { status: next })
       setMessage(next === 'DISABLED' ? '已禁用' : '已启用')
-      onChanged()
+      await onChanged()
     } catch (err) { setMessage(errorText(err, '操作失败')) } finally { setBusy(false) }
   }
 
@@ -222,8 +222,8 @@ function MemberRow(props: {
     setBusy(true); setMessage('')
     try {
       await deleteMember(member.id)
-      onChanged()
-    } catch (err) { setMessage(errorText(err, '删除失败')); setBusy(false) }
+      await onChanged()
+    } catch (err) { setMessage(errorText(err, '删除失败')) } finally { setBusy(false) }
   }
 
   // 主帐号修改自己的密码（走 change-password，改密后所有登录态失效）
@@ -638,6 +638,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
   } | null>(null)
   const [linduoExceptionLoading, setLinduoExceptionLoading] = useState(false)
   const linduoExceptionLoadingRef = useRef(false)
+  const tierLoadSeqRef = useRef(0)
   const [linduoExceptionMsg, setLinduoExceptionMsg] = useState('')
   // 全 enabled 模型列表，LinduoExceptionModal 双栏要用（为避免全员重拉，load 一次在主组件缓存）
   const [allLinduoModels, setAllLinduoModels] = useState<LinduoChatModelView[]>([])
@@ -655,6 +656,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
     const silent = options?.silent === true
     if (!silent) setLoading(true)
     setError('')
+    const tierSeq = ++tierLoadSeqRef.current
     try {
       const [m, r, p, tiers, all] = await Promise.all([
         fetchMembers(),
@@ -668,15 +670,17 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
       setLinduoTiers(tiers)
       setAllLinduoModels(all.filter(am => am.enabled))
       // 每个成员的当前 tier 拉一次（不阻塞成员列表渲染，并行起请求）
-      const tierResults = await Promise.all(activeMembers.map(async (mem) => {
+      void Promise.all(activeMembers.map(async (mem) => {
         try {
           const view = await fetchLinduoMemberTier(mem.id)
           return [mem.id, view.tier] as const
         } catch {
           return [mem.id, null] as const
         }
-      }))
-      setMemberTiers(Object.fromEntries(tierResults))
+      })).then(tierResults => {
+        if (tierSeq !== tierLoadSeqRef.current) return
+        setMemberTiers(Object.fromEntries(tierResults))
+      })
     } catch (err) { setError(errorText(err, '加载失败')) } finally { if (!silent) setLoading(false) }
   }, [])
 
@@ -727,6 +731,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
   const handleChangeMemberTier = async (member: MemberView, tierId: string | null) => {
     try {
       const view = await setLinduoMemberTier(member.id, tierId)
+      tierLoadSeqRef.current += 1
       setMemberTiers(prev => ({ ...prev, [member.id]: view.tier }))
     } catch (err) {
       throw err
@@ -780,7 +785,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
               key={member.id}
               member={member}
               roles={roles}
-              onChanged={() => void load()}
+              onChanged={() => load({ silent: true })}
               linduoTiers={linduoTiers}
               currentMemberTier={memberTiers[member.id] ?? null}
               onChangeMemberTier={tierId => handleChangeMemberTier(member, tierId)}

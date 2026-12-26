@@ -3,6 +3,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import type { MemberView, RoleView } from '../serverApi'
 import { ALL_LEVEL1_MENU_CODES } from '../../shared/menuPermissionTree'
+import type { LinduoModelTierView } from '../../shared/contracts'
 
 const domModule = 'happy-dom'
 const { Window } = await import(/* @vite-ignore */ domModule)
@@ -381,5 +382,136 @@ describe('SystemAdmin 成员管理规则门禁（system-admin-members L25/L31/L3
     await clickEl(findButton(memberRow('成员甲'), 'Linduo 例外'))
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(linduoModalSpy.mock.lastCall?.[0]).toMatchObject({ targetUserId: 'm1' })
+  })
+})
+
+describe('SystemAdmin 成员管理静默刷新与 Linduo tier 非阻塞加载', () => {
+  const tierA: LinduoModelTierView = {
+    id: 't-basic', key: 'basic', name: '基础组', description: null,
+    displayOrder: 1, isSystem: true, grantCount: 3
+  }
+  const tierB: LinduoModelTierView = {
+    id: 't-adv', key: 'advanced', name: '进阶组', description: null,
+    displayOrder: 2, isSystem: true, grantCount: 8
+  }
+
+  beforeEach(() => {
+    apiMocks.updateMember.mockReset().mockResolvedValue(undefined)
+    apiMocks.setLinduoMemberTier.mockReset().mockResolvedValue(undefined)
+  })
+
+  const menuCheckboxes = (panel: HTMLTableRowElement) =>
+    Array.from(panel.querySelectorAll('.menu-perm-tree input[type="checkbox"]')) as HTMLInputElement[]
+
+  const messageUnderRow = (row: HTMLTableRowElement) => {
+    const sibling = row.nextElementSibling
+    return sibling?.classList.contains('sysadmin-edit-row') ? null : (sibling?.querySelector('.sysadmin-msg')?.textContent ?? null)
+  }
+
+  const holdRefreshFetchMembers = () => {
+    const pending = deferred<MemberView[]>()
+    let calls = 0
+    apiMocks.fetchMembers.mockImplementation(() => {
+      calls += 1
+      return calls === 1 ? Promise.resolve(membersData.map(m => ({ ...m }))) : pending.promise
+    })
+    return pending
+  }
+
+  const setSelectValue = async (select: HTMLSelectElement, value: string) => {
+    const proto = (domWindow as unknown as { HTMLSelectElement: { prototype: object } }).HTMLSelectElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+    await act(async () => {
+      if (setter) setter.call(select, value)
+      else select.value = value
+      select.dispatchEvent(new (domWindow as unknown as { Event: typeof Event }).Event('change', { bubbles: true }))
+    })
+    await flush()
+  }
+
+  it('全员 Linduo tier 请求在途不阻塞成员列表首屏，tier 返回后正常回填下拉框', async () => {
+    const slowTier = deferred<{ memberId: string; tier: LinduoModelTierView; exceptions: unknown[] }>()
+    apiMocks.fetchLinduoTiers.mockResolvedValue([tierA, tierB])
+    apiMocks.fetchLinduoMemberTier.mockImplementation(() => slowTier.promise)
+
+    await mount()
+    expect(host.querySelector('.sysadmin-loading')).toBeNull()
+    expect(host.querySelectorAll('tr.sysadmin-member-row')).toHaveLength(1)
+    const selectBefore = memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement
+    expect(selectBefore.value).toBe('')
+
+    await act(async () => { slowTier.resolve({ memberId: 'm1', tier: tierA, exceptions: [] }) })
+    await flush()
+    expect((memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement).value).toBe('t-basic')
+  })
+
+  it('保存成员权限走静默刷新：本行保留「已保存」，其它成员未保存的编辑面板与勾选草稿不丢', async () => {
+    membersData = [makeMember(), makeMember({ id: 'm2', email: '13700002222', name: '成员乙' })]
+    const pendingRefresh = holdRefreshFetchMembers()
+    await mount()
+
+    await clickEl(findButton(memberRow('成员乙'), '编辑'))
+    const panelB = editPanelForRow(memberRow('成员乙'))!
+    await clickEl(menuCheckboxes(panelB)[1])
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+
+    await clickEl(findButton(memberRow('成员甲'), '编辑'))
+    const panelA = editPanelForRow(memberRow('成员甲'))!
+    await clickEl(menuCheckboxes(panelA)[1])
+    await clickEl(findButton(panelA, '保存修改'))
+
+    expect(apiMocks.updateMemberPermissions).toHaveBeenCalledTimes(1)
+    expect(memberRow('成员甲')).toBeTruthy()
+    expect(host.querySelector('.sysadmin-loading')).toBeNull()
+    expect(messageUnderRow(memberRow('成员甲'))).toBe('已保存')
+    expect(editPanelForRow(memberRow('成员乙'))).not.toBeNull()
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+
+    await act(async () => { pendingRefresh.resolve(membersData.map(m => ({ ...m }))) })
+    await flush()
+    expect(memberRow('成员甲')).toBeTruthy()
+    expect(messageUnderRow(memberRow('成员甲'))).toBe('已保存')
+    expect(editPanelForRow(memberRow('成员乙'))).not.toBeNull()
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+  })
+
+  it('启用成员走静默刷新：「已启用」提示在刷新前后都保留且表格不卸载', async () => {
+    membersData = [makeMember({ status: 'DISABLED' })]
+    apiMocks.updateMember.mockImplementation(async (id: string, patch: Partial<MemberView>) => {
+      membersData = membersData.map(m => (m.id === id ? { ...m, ...patch } : m))
+      return membersData.find(m => m.id === id)
+    })
+    const pendingRefresh = holdRefreshFetchMembers()
+    await mount()
+
+    await clickEl(findButton(memberRow('成员甲'), '启用'))
+    expect(apiMocks.updateMember).toHaveBeenCalledWith('m1', { status: 'ACTIVE' })
+    expect(memberRow('成员甲')).toBeTruthy()
+    expect(host.querySelector('.sysadmin-loading')).toBeNull()
+    expect(messageUnderRow(memberRow('成员甲'))).toBe('已启用')
+
+    await act(async () => { pendingRefresh.resolve(membersData.map(m => ({ ...m }))) })
+    await flush()
+    expect(memberRow('成员甲')).toBeTruthy()
+    expect(messageUnderRow(memberRow('成员甲'))).toBe('已启用')
+  })
+
+  it('在途的旧 tier 批次结果不得覆盖其后手动切换成功的 Linduo 等级', async () => {
+    const staleBatch = deferred<{ memberId: string; tier: LinduoModelTierView; exceptions: unknown[] }>()
+    apiMocks.fetchLinduoTiers.mockResolvedValue([tierA, tierB])
+    apiMocks.fetchLinduoMemberTier.mockReturnValueOnce(staleBatch.promise)
+    apiMocks.setLinduoMemberTier.mockResolvedValue({ memberId: 'm1', tier: tierB, exceptions: [] })
+
+    await mount()
+    expect(host.querySelectorAll('tr.sysadmin-member-row')).toHaveLength(1)
+
+    const select = memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement
+    await setSelectValue(select, 't-adv')
+    expect(apiMocks.setLinduoMemberTier).toHaveBeenCalledWith('m1', 't-adv')
+    expect((memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement).value).toBe('t-adv')
+
+    await act(async () => { staleBatch.resolve({ memberId: 'm1', tier: tierA, exceptions: [] }) })
+    await flush()
+    expect((memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement).value).toBe('t-adv')
   })
 })
