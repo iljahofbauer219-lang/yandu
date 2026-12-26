@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fsp, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -368,15 +369,20 @@ export class ArticleCrawlerService {
       await new Promise<void>((resolve, reject) => {
         const proc = spawn(dockerPath, isV1 ? ['up', '-d'] : ['compose', 'up', '-d'], { cwd: this.config.installPath, env, stdio: 'pipe' })
         proc.stdout?.on('data', () => undefined)
+        const stderrDecoder = new StringDecoder('utf8')
         let stderr = ''
         const timer = setTimeout(() => {
           proc.kill('SIGKILL')
           reject(new Error(`NewsCrawler 启动超时（>${DOCKER_START_TIMEOUT_MS / 1000}s）`))
         }, DOCKER_START_TIMEOUT_MS)
-        proc.stderr.on('data', chunk => { stderr += chunk.toString() })
+        proc.stderr.on('data', chunk => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')
+          stderr = (stderr + stderrDecoder.write(buf)).slice(-2000)
+        })
         proc.on('error', err => { clearTimeout(timer); reject(err) })
         proc.on('close', code => {
           clearTimeout(timer)
+          stderr = (stderr + stderrDecoder.end()).slice(-2000)
           if (code === 0) resolve()
           else reject(new Error(`docker compose up -d 退出码 ${code}：${stderr.slice(-500)}`))
         })
@@ -547,7 +553,11 @@ export class ArticleCrawlerService {
       })
       if (!resp.ok) throw new Error(`NewsCrawler 后端响应异常（HTTP ${resp.status}）`)
       const rawPayload = await resp.json() as unknown
-      const payload = (isPlainRecord(rawPayload) ? rawPayload : {}) as { markdown?: string; json?: unknown }
+      const rawRecord = isPlainRecord(rawPayload) ? rawPayload : {}
+      const payload = {
+        markdown: typeof rawRecord.markdown === 'string' ? rawRecord.markdown : undefined,
+        json: rawRecord.json
+      }
       const data = (isPlainRecord(payload.json) ? payload.json : {}) as {
         title?: unknown
         platform?: unknown
