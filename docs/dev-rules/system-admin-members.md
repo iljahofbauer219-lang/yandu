@@ -71,3 +71,9 @@
 - 适用场景：`AdminConsole` 成员行「Linduo 例外」按钮触发 `openLinduoException` 打开例外弹窗的加载过程。
 - 必须：函数入口以同步 `ref` 锁（`linduoExceptionLoadingRef`）做互斥早退并立即置位，不得只依赖 `loading` state 或全屏遮罩挡鼠标；锁覆盖 `fetchLinduoMemberTier` 与模型列表拉取全程，`finally` 中必须释放 ref 锁后再关闭 loading state，确保成功与失败路径后均可再次打开。
 - 不得：在途加载未完成时响应第二次同行连点或跨行连点并发请求导致慢响应覆盖弹错成员窗；加载失败必须走 `errorText` 分层口径展示（网络 `TypeError` 显示「无法连接服务器」），不得裸显 `Failed to fetch`，且失败后不得残留加载遮罩或死锁后续重试。
+
+## 8. 行操作静默刷新与 Linduo tier 非阻塞加载
+
+- 适用场景：`MemberRow` 保存权限/改名（`saveEdit`）、启停（`toggleStatus`）、删除（`doDelete`）成功后的列表刷新，以及 `AdminConsole` 首屏与各次 `load()` 拉取 Linduo 成员 tier。
+- 必须：行操作 `onChanged` 走 `load({ silent: true })` 静默刷新并 `await`（不置 `loading`、不卸载成员表格），行内 `busy` 在 `finally` 复位（含 `doDelete`）；全员 `fetchLinduoMemberTier` 在基础接口返回后后台并发拉取回填，并用 `tierLoadSeqRef` 单调序号丢弃过期批次，手动 `handleChangeMemberTier` 成功应用结果时同步递增序号使在途批次失效。
+- 不得：行操作后调用非静默 `load()` 卸载表格冲掉本行「已保存/已禁用/已启用」提示或其它成员未保存的编辑面板与勾选草稿；不得 `await` 全员 tier 阻塞成员列表首屏渲染，或用晚到的旧 tier 批次覆盖用户刚手动改成的档位。
