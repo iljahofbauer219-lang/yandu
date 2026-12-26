@@ -222,3 +222,16 @@ pageKey：`article-crawler`　对应文件：`docs/dev-rules/article-crawler.md`
   - 例外/替代声明：本节仅在上述明确列出的条目范围内替代 §2 L62、L64–66、L82、L85–87 与 §5 L194 对应片段；本文件 §§1–6 其它条款继续有效，且本节不授权改动 `docs/dev-rules/system-admin-crawler.md`（该文件保持原样）。
   - 不得借本节改动 `listArticles` 的递归深度上限（`depth > 4`）或隐藏目录仍递归的现状，不得给 `importToKnowledge` 增加幂等去重、改变 `kbId` 找不到时的默认库静默回落链、改变 2s sleep 位置或分类打标吞错口径，不得改 `extractByUrl` 的 `apiUrl` 端口替换规则、60s 超时、`POST /extract` body `{url, format:'both'}`、非 2xx 错误文案 `` `NewsCrawler 后端响应异常（HTTP ${resp.status}）` ``、立即返回的 `content`（不含 front matter）与 `charCount` 口径。
   - 不得改动 `ArticleCrawlerPanel.tsx`（含 `busy`/`disabled` 公式、`err.message` 不剥离 IPC 前缀、纯文本 `<pre>` 预览、上传前 `window.confirm`、5s 只轮询 `status`）、本页 `menu.hq.crawler` 卡片权限非门禁现状，也不得触碰版本号 bump、安装包打包、feed/OSS 更新源或生产部署。
+
+## 8. 打开安装与数据目录异步等待及失败透传口径
+
+- 适用场景：`ArticleCrawlerService` 的 `openInstallDir`/`openDataDir`、`ArticleCrawlerPanel` 与 `SystemAdmin` `CrawlerConfigTab` 两侧「打开安装目录/打开数据目录」入口的失败处理与按钮门禁，以及阅读 §3 L123–124 与 §4 L177 时。
+- 必须（主进程异步等待与失败透传）：
+  - `openInstallDir`（`ArticleCrawlerService.ts` L376–381）与 `openDataDir`（`L383–388`）先 `await this.ensureLoaded()`，再保留 `existsSync` 检查与既有中文抛错原文案（目录不存在分别抛 `` `安装目录不存在：${this.config.installPath}` ``、`` `数据目录不存在：${this.config.dataDir}` ``，此分支不调用 `shell.openPath`）；目录存在时必须 `const errMsg = await shell.openPath(对应目录)` 等待系统打开流程 settle，若 `errMsg` 为非空错误说明字符串则 `throw new Error(errMsg)`，返回空字符串才视为成功并 resolve `undefined`。
+  - 主进程 IPC（`main.ts` L3195 `article-crawler:open-install-dir`、L3196 `article-crawler:open-data-dir`）直接返回上述 Service Promise，因此 OS 打开失败会经 IPC reject 传递到两个前端入口各自的 catch；修复前浮动调用 `shell.openPath` 导致 Service 提前 resolve 且丢弃非空错误串的问题不得回退。
+- 必须（前端两侧原处理保持与门禁不变）：
+  - `ArticleCrawlerPanel.tsx`：`handleOpenInstallDir`（L206–209）与 `handleOpenDataDir`（L211–214）只 `try { await window.desktop.articleCrawler.open...() } catch (err) { setMessage({ tone: 'danger', text: err instanceof Error ? err.message : String(err) }) }`，**不设置 `busy`**，按钮（L320–321）`disabled` 仍为 `!status?.installPathValid` / `!status?.dataDirValid`（其中 `installPathValid` 检查的是 `docker-compose.yml` 存在）；失败横幅不加「打开失败：」前缀、不剥离 Electron IPC 包装前缀（故 OS 失败字符串在面板上带 `Error invoking remote method 'article-crawler:open-...': Error: ` 前缀展示，与 §4 L177、L181 一致）。
+  - `SystemAdmin.tsx` `CrawlerConfigTab`：「📁 打开安装目录」（L557）与「📂 打开数据目录」（L560）按钮 handler 自身不改 `busy`，`.catch` 仍设 `tone:'danger'`、`text: \`打开失败：${crawlerErrorDetail(err, '请稍后重试')}\``（经 `unwrapIpcError` 剥离 IPC 包装前缀），`disabled` 仍为 `busy !== null || !status?.installPathValid` / `busy !== null || !status?.dataDirValid`（与 `docs/dev-rules/system-admin-crawler.md` `## 6` L62–63 完全一致，本修复使其 `打开失败：` 分支在 OS 打开失败时也真实可达）。
+- 不得（例外声明与禁改边界）：
+  - 例外/替代声明：本节仅替代 §3 L123 中的旧行号 `（Service L367）` 及「`openInstallDir`（Service L367）本身只查目录存在并调 `shell.openPath`，**未 await 也未检查返回的错误码字符串**」这一描述，改为上方「查 `existsSync` 后 `await shell.openPath` 并对非空返回串抛错」口径；§3 L123 其余内容（不设置 `busy`、`busy` 无 `'open'` 值、`installPathValid` 检查 `docker-compose.yml`、按钮 `disabled` 公式）、§3 L124 及 §4 L177 继续有效；本节不修改 `docs/dev-rules/system-admin-crawler.md`。
+  - 不得借本节新增 `busy='open'` 或修改两侧任何 `disabled` 公式，不得给面板错误文案加「打开失败：」前缀或剥离 IPC 前缀，不得改变 `existsSync` 不存在时的中文抛错文案，不得把 `shell.openPath` 替换为 `openExternal` 或 `showItemInFolder`，不得改动 `ArticleCrawlerPanel.tsx` 或 `docs/dev-rules/system-admin-crawler.md`；不触碰版本号 bump、安装包打包、feed/OSS 更新源或生产部署。

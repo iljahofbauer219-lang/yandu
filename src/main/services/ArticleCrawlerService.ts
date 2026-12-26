@@ -375,14 +375,16 @@ export class ArticleCrawlerService {
 
   async openInstallDir(): Promise<void> {
     await this.ensureLoaded()
-    if (existsSync(this.config.installPath)) shell.openPath(this.config.installPath)
-    else throw new Error(`安装目录不存在：${this.config.installPath}`)
+    if (!existsSync(this.config.installPath)) throw new Error(`安装目录不存在：${this.config.installPath}`)
+    const errMsg = await shell.openPath(this.config.installPath)
+    if (errMsg) throw new Error(errMsg)
   }
 
   async openDataDir(): Promise<void> {
     await this.ensureLoaded()
-    if (existsSync(this.config.dataDir)) shell.openPath(this.config.dataDir)
-    else throw new Error(`数据目录不存在：${this.config.dataDir}`)
+    if (!existsSync(this.config.dataDir)) throw new Error(`数据目录不存在：${this.config.dataDir}`)
+    const errMsg = await shell.openPath(this.config.dataDir)
+    if (errMsg) throw new Error(errMsg)
   }
 
   /**
