@@ -244,11 +244,18 @@ function deriveTitle(meta: MarkdownFrontMatter, body: string, fallback: string):
 export class ArticleCrawlerService {
   private config: CrawlerConfig = defaultConfig()
   private loaded = false
+  private loadPromise: Promise<void> | null = null
 
   async load(): Promise<void> {
-    const state = await readStateFile()
-    if (state?.config) this.config = { ...defaultConfig(), ...state.config }
-    this.loaded = true
+    if (this.loadPromise) return this.loadPromise
+    this.loadPromise = (async () => {
+      const state = await readStateFile()
+      if (state?.config) this.config = { ...defaultConfig(), ...state.config }
+      this.loaded = true
+    })().finally(() => {
+      this.loadPromise = null
+    })
+    return this.loadPromise
   }
 
   private async ensureLoaded(): Promise<void> {
@@ -266,10 +273,11 @@ export class ArticleCrawlerService {
 
   async saveConfig(input: Partial<CrawlerConfig>): Promise<CrawlerConfig> {
     await this.ensureLoaded()
+    const installPath = input.installPath?.trim() || this.config.installPath
     const next: CrawlerConfig = {
-      installPath: input.installPath?.trim() || this.config.installPath,
+      installPath,
       webUiUrl: input.webUiUrl?.trim() || this.config.webUiUrl,
-      dataDir: input.dataDir?.trim() || (input.installPath ? defaultDataDir(input.installPath) : this.config.dataDir),
+      dataDir: input.dataDir?.trim() || (input.installPath?.trim() ? defaultDataDir(installPath) : this.config.dataDir),
       autoStart: typeof input.autoStart === 'boolean' ? input.autoStart : this.config.autoStart
     }
     this.config = next
