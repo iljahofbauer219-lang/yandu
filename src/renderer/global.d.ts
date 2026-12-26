@@ -75,7 +75,7 @@ declare global {
         optimize(draft: string, accessToken: string): Promise<DevRuleOptimizeResult>
       }
       appInfo: {
-        buildStamp(): Promise<{ version: string; builtAt: string } | null>
+        buildStamp(): Promise<{ version: string; builtAt: string; installedVersion: string; installedBuiltAt: string; hot: boolean } | null>
         checkUpdate(): Promise<{ current: string; latest: string; isLatest: boolean; error: string }>
         checkUpdateNow(): Promise<{ current: string; latest: string; isLatest: boolean; error: string }>
         openDownload(): Promise<boolean>

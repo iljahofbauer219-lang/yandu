@@ -23,7 +23,8 @@ body { background:var(--canvas); }
 .app-shell { grid-template-columns:68px 1fr; background:var(--canvas); }
 /* 自绘顶栏（与豆包顶栏同高 56px）：整条可拖拽，右侧按钮组 no-drag；z-index 高于浏览器全屏面板(700)，全屏时顶栏常驻可点 */
 .app-titlebar { grid-area:titlebar; position:relative; z-index:710; display:flex; align-items:center; justify-content:space-between; padding:0 12px; background:var(--yd-surface); border-bottom:1px solid var(--border-soft); -webkit-app-region:drag; }
-.app-titlebar-left { display:flex; align-items:center; gap:8px; margin-left:76px; }
+.app-titlebar-left { display:flex; align-items:center; gap:8px; margin-left:76px; min-width:0; }
+.version-chip { align-self:center; margin-right:8px; max-width:120px; padding:4px 8px; color:#1d4ed8; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; border:1px solid #bcd4f0; border-radius:var(--yd-radius-control); background:#f0f7ff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .app-titlebar-left .build-stamp, .app-titlebar-left .ip-chip { margin-right:0; }
 .app-titlebar-title { font-size:13px; font-weight:600; color:var(--text-primary); letter-spacing:.02em; }
 .app-titlebar-actions { display:flex; align-items:center; gap:4px; -webkit-app-region:no-drag; }

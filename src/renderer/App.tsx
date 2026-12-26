@@ -1632,7 +1632,7 @@ export function App() {
   const [error, setError] = useState('')
   const [navRetry, setNavRetry] = useState<{ platform: Platform; address: string } | null>(null)
   const [gigaExpired, setGigaExpired] = useState(false)
-  const [mainStamp, setMainStamp] = useState<{ version: string; builtAt: string } | null>(null)
+  const [mainStamp, setMainStamp] = useState<{ version: string; builtAt: string; installedVersion: string; installedBuiltAt: string; hot: boolean } | null>(null)
   const [translationActive, setTranslationActive] = useState(false)
   const [translationMode, setTranslationMode] = useState<BrowserTranslationMode>('BILINGUAL')
   const [translationCount, setTranslationCount] = useState(0)
@@ -2674,11 +2674,12 @@ export function App() {
     <div className="app-titlebar" role="banner">
       <div className="app-titlebar-left">
         <strong className="app-titlebar-title">砚都跨境</strong>
-        <span className="build-stamp" title={`渲染包构建 ${__BUILD_STAMP__}${mainStamp ? ` · 主进程构建 ${formatStampLocal(mainStamp.builtAt)} v${mainStamp.version}` : ' · 主进程水印缺失（旧主进程）'}`}>{formatClock(now)}</span>
+        {profile && <span className="operator-chip" title={`当前操作账号：${profile.name}（${profile.email}）`}>👤 {profile.name}</span>}
+        {mainStamp && <span className="version-chip" title={`运行构建 v${mainStamp.version}${mainStamp.hot ? '（热更）' : '（内置）'} · ${formatStampLocal(mainStamp.builtAt)}｜安装基线 v${mainStamp.installedVersion}${mainStamp.installedBuiltAt ? ` · ${formatStampLocal(mainStamp.installedBuiltAt)}` : ''}`}>v{mainStamp.version}</span>}
         <button type="button" className="ip-chip" title={publicIp ? `${publicIp.ip} · ${publicIp.country}${publicIp.isVpn ? ' (VPN)' : ''} · 点击刷新` : '点击查询出口 IP'} disabled={publicIpLoading} onClick={() => refreshPublicIp()}>
           {publicIpLoading ? '⏳' : publicIp ? `🌐 ${publicIp.ip.includes(':') ? 'IPv6 网络' : publicIp.ip} · ${publicIp.country}${publicIp.isVpn ? ' (VPN)' : ''}` : '🌐 未知'}
         </button>
-        {profile && <span className="operator-chip" title={`当前操作账号：${profile.name}（${profile.email}）`}>👤 {profile.name}</span>}
+        <span className="build-stamp" title={`渲染包构建 ${__BUILD_STAMP__}${mainStamp ? ` · 主进程构建 ${formatStampLocal(mainStamp.builtAt)} v${mainStamp.version}` : ' · 主进程水印缺失（旧主进程）'}`}>{formatClock(now)}</span>
       </div>
       <div className="app-titlebar-actions">
         {browserSurface&&<BrowserFullscreenToggle fullscreen={browserFullscreen} onToggle={()=>setBrowserFullscreen(value=>!value)} />}

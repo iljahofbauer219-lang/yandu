@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg'
-import { hotFile } from './hotPaths'
+import { hotFile, hotRoot, hotEnabled } from './hotPaths'
 import { decryptSecret, encryptSecret, secretStorageAvailable, tryDecryptSecret, warmSecretStorage } from './secureVault'
 import { BrowserWorkspace, EBAY_STORE_VIEW_REQUIRED } from './browser/BrowserWorkspace'
 import { AppDatabase } from './database/AppDatabase'
@@ -3464,11 +3464,20 @@ ipcMain.handle('workflow:export-local-history', () => {
 })
 ipcMain.handle('workflow:migrate-history', (_event, orgId: string, accessToken: string, history: WorkflowHistoryExport, dryRun: boolean) => workflowOf().migrateHistory(orgId, accessToken, history, dryRun))
 ipcMain.handle('app:build-stamp', () => {
+  let installed: { version: string; builtAt: string } = { version: app.getVersion(), builtAt: '' }
   try {
-    return JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'dist', 'build-stamp.json'), 'utf8')) as { version: string; builtAt: string }
-  } catch {
-    return null
-  }
+    installed = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'dist', 'build-stamp.json'), 'utf8')) as { version: string; builtAt: string }
+  } catch { /* 内置戳缺失回退 app.getVersion() */ }
+  let running = installed
+  let hot = false
+  try {
+    const hotStamp = path.join(hotRoot(), 'version.json')
+    if (hotEnabled() && fs.existsSync(hotStamp)) {
+      running = JSON.parse(fs.readFileSync(hotStamp, 'utf8')) as { version: string; builtAt: string }
+      hot = true
+    }
+  } catch { /* 热更戳损坏回退内置 */ }
+  return { version: running.version, builtAt: running.builtAt, installedVersion: installed.version, installedBuiltAt: installed.builtAt, hot }
 })
 ipcMain.handle('member:announce', (_event, label: unknown) => {
   database?.announceCollector(typeof label === 'string' ? label : '')
