@@ -697,7 +697,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
       await createMember({ email: cPhone.trim(), name: cName.trim(), password: cPassword, permissions: expandMenuSelection(cPermissions) })
       setShowCreate(false); setCPhone(''); setCName(''); setCPassword(''); setCPermissions([])
       setCreateMsg('')
-      await load()
+      await load({ silent: true })
     } catch (err) { setCreateMsg(errorText(err, '创建失败')) } finally { setCreating(false) }
   }
 
@@ -719,6 +719,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
       ])
       setLinduoExceptionTarget({ member, view })
       // 顺手缓存 tier
+      tierLoadSeqRef.current += 1
       setMemberTiers(prev => ({ ...prev, [member.id]: view.tier }))
     } catch (err) {
       setLinduoExceptionMsg(errorText(err, '加载 Linduo 例外失败'))

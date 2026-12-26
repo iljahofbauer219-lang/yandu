@@ -514,4 +514,60 @@ describe('SystemAdmin 成员管理静默刷新与 Linduo tier 非阻塞加载', 
     await flush()
     expect((memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement).value).toBe('t-adv')
   })
+
+  it('创建子帐号成功后静默刷新列表：新成员出现且其它成员未保存的编辑草稿不丢', async () => {
+    membersData = [makeMember(), makeMember({ id: 'm2', email: '13700002222', name: '成员乙' })]
+    const pendingRefresh = holdRefreshFetchMembers()
+    await mount()
+
+    await clickEl(findButton(memberRow('成员乙'), '编辑'))
+    await clickEl(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1])
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+
+    await openCreateForm()
+    const form = createForm()
+    const inputs = Array.from(form.querySelectorAll('input'))
+    const phoneInput = inputs.find(i => i.getAttribute('placeholder') === '11位手机号') as HTMLInputElement
+    const nameInput = inputs.find(i => i.getAttribute('placeholder') === '成员姓名') as HTMLInputElement
+    const pwdInput = form.querySelector('input[type="password"]') as HTMLInputElement
+    await fillInput(phoneInput, '13800138000')
+    await fillInput(nameInput, '新同事')
+    await fillInput(pwdInput, 'Passw0rd')
+    await clickEl(form.querySelector('.menu-perm-tree input[type="checkbox"]') as HTMLInputElement)
+    await submitForm(form)
+
+    expect(apiMocks.createMember).toHaveBeenCalledTimes(1)
+    expect(memberRow('成员乙')).toBeTruthy()
+    expect(host.querySelector('.sysadmin-loading')).toBeNull()
+    expect(editPanelForRow(memberRow('成员乙'))).not.toBeNull()
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+
+    await act(async () => { pendingRefresh.resolve(membersData.map(m => ({ ...m }))) })
+    await flush()
+    expect(memberRow('新同事')).toBeTruthy()
+    expect(editPanelForRow(memberRow('成员乙'))).not.toBeNull()
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+  })
+
+  it('打开 Linduo 例外顺手缓存的最新 tier 不被在途旧批次覆盖', async () => {
+    const staleBatch = deferred<{ memberId: string; tier: LinduoModelTierView; exceptions: unknown[] }>()
+    let tierCalls = 0
+    apiMocks.fetchLinduoTiers.mockResolvedValue([tierA, tierB])
+    apiMocks.fetchLinduoMemberTier.mockImplementation((id: string) => {
+      tierCalls += 1
+      if (tierCalls === 1) return staleBatch.promise
+      return Promise.resolve({ memberId: id, tier: tierB, exceptions: [] })
+    })
+
+    await mount()
+    expect(host.querySelectorAll('tr.sysadmin-member-row')).toHaveLength(1)
+
+    await clickEl(findButton(memberRow('成员甲'), 'Linduo 例外'))
+    expect(linduoModalSpy.mock.lastCall?.[0]).toMatchObject({ targetUserId: 'm1' })
+    expect((memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement).value).toBe('t-adv')
+
+    await act(async () => { staleBatch.resolve({ memberId: 'm1', tier: tierA, exceptions: [] }) })
+    await flush()
+    expect((memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement).value).toBe('t-adv')
+  })
 })
