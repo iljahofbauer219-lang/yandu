@@ -49,9 +49,23 @@ const apiMocks = vi.hoisted(() => {
   }
 })
 
+const linduoModalSpy = vi.hoisted(() => vi.fn())
+
 vi.mock('../serverApi', () => apiMocks)
 vi.mock('../SessionGate', () => ({ useSession: () => ({ profile: sessionState.profile }) }))
-vi.mock('../LinduoExceptionModal', () => ({ LinduoExceptionModal: () => null }))
+vi.mock('../LinduoExceptionModal', () => ({
+  LinduoExceptionModal: (props: Record<string, unknown>) => {
+    linduoModalSpy(props)
+    return null
+  }
+}))
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
 
 const { createRoot } = await import('react-dom/client')
 const { default: SystemAdmin } = await import('../SystemAdmin')
@@ -151,6 +165,7 @@ beforeEach(() => {
   sessionState.profile = { id: 'owner-1', name: '主帐号', email: '13900000000', isOwner: true, permissions: 'ALL', org: { name: '测试组织' } }
   membersData = [makeMember()]
   onDevRuleTabChange.mockReset()
+  linduoModalSpy.mockReset()
   confirmMock = vi.fn<(message?: string) => boolean>().mockReturnValue(false)
   window.confirm = confirmMock
 
@@ -319,5 +334,52 @@ describe('SystemAdmin 成员管理规则门禁（system-admin-members L25/L31/L3
     await submitForm(selfForm)
     expect(host.querySelector('.sysadmin-msg')?.textContent).toBe('两次输入的新密码不一致')
     expect(apiMocks.changePassword).not.toHaveBeenCalled()
+  })
+
+  it('Linduo 例外打开互斥：同一回合连点与在途跨行连点只发一笔请求，完成后弹对成员且失败释放锁并走中文错误分层', async () => {
+    membersData = [makeMember(), makeMember({ id: 'm2', email: '13700002222', name: '成员乙' })]
+    await mount()
+    apiMocks.fetchLinduoMemberTier.mockClear()
+
+    const firstLoad = deferred<{ memberId: string; tier: null; exceptions: unknown[] }>()
+    apiMocks.fetchLinduoMemberTier.mockImplementation((id: string) => {
+      if (id === 'm1') return firstLoad.promise
+      return Promise.resolve({ memberId: id, tier: null, exceptions: [] })
+    })
+
+    const btnA = findButton(memberRow('成员甲'), 'Linduo 例外')
+    expect(btnA.disabled).toBe(false)
+    await act(async () => { btnA.click(); btnA.click() })
+    await flush()
+    expect(apiMocks.fetchLinduoMemberTier).toHaveBeenCalledTimes(1)
+    expect(apiMocks.fetchLinduoMemberTier).toHaveBeenCalledWith('m1')
+    expect(host.querySelector('.linduo-picker-backdrop')?.textContent).toContain('正在加载 Linduo 例外…')
+
+    await clickEl(findButton(memberRow('成员乙'), 'Linduo 例外'))
+    expect(apiMocks.fetchLinduoMemberTier).toHaveBeenCalledTimes(1)
+
+    await act(async () => { firstLoad.resolve({ memberId: 'm1', tier: null, exceptions: [] }) })
+    await flush()
+    expect(host.querySelector('.linduo-picker-backdrop')).toBeNull()
+    expect(linduoModalSpy.mock.lastCall?.[0]).toMatchObject({ targetUserId: 'm1' })
+
+    await clickEl(findButton(memberRow('成员乙'), 'Linduo 例外'))
+    expect(apiMocks.fetchLinduoMemberTier).toHaveBeenLastCalledWith('m2')
+    expect(linduoModalSpy.mock.lastCall?.[0]).toMatchObject({ targetUserId: 'm2' })
+
+    await act(async () => {
+      (linduoModalSpy.mock.lastCall?.[0] as { onClose: () => void }).onClose()
+    })
+    await flush()
+
+    apiMocks.fetchLinduoMemberTier.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await clickEl(findButton(memberRow('成员甲'), 'Linduo 例外'))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('无法连接服务器')
+    expect(host.textContent).not.toContain('Failed to fetch')
+    expect(host.querySelector('.linduo-picker-backdrop')).toBeNull()
+
+    await clickEl(findButton(memberRow('成员甲'), 'Linduo 例外'))
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(linduoModalSpy.mock.lastCall?.[0]).toMatchObject({ targetUserId: 'm1' })
   })
 })

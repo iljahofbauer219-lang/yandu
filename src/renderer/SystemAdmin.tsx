@@ -2,7 +2,7 @@
  * 系统管理页：成员管理 + 组织信息。
  * 仅主帐号/拥有 member.manage 权限者可见（服务端亦有权限校验兜底）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { MemberView, RoleView } from './serverApi'
 import { ApiError, approveMember, changePassword, createMember, deleteMember, fetchLinduoTiers, fetchMembers, fetchPendingMembers, fetchRoles, hasPermission, rejectMember, resetMemberPassword, setLinduoMemberTier, updateMember, updateMemberPermissions } from './serverApi'
@@ -611,6 +611,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
     view: import('../shared/contracts').LinduoMemberTierView
   } | null>(null)
   const [linduoExceptionLoading, setLinduoExceptionLoading] = useState(false)
+  const linduoExceptionLoadingRef = useRef(false)
   const [linduoExceptionMsg, setLinduoExceptionMsg] = useState('')
   // 全 enabled 模型列表，LinduoExceptionModal 双栏要用（为避免全员重拉，load 一次在主组件缓存）
   const [allLinduoModels, setAllLinduoModels] = useState<LinduoChatModelView[]>([])
@@ -669,6 +670,8 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
   }
 
   const openLinduoException = async (member: MemberView) => {
+    if (linduoExceptionLoadingRef.current) return
+    linduoExceptionLoadingRef.current = true
     setLinduoExceptionMsg('')
     setLinduoExceptionLoading(true)
     try {
@@ -688,6 +691,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
     } catch (err) {
       setLinduoExceptionMsg(errorText(err, '加载 Linduo 例外失败'))
     } finally {
+      linduoExceptionLoadingRef.current = false
       setLinduoExceptionLoading(false)
     }
   }
