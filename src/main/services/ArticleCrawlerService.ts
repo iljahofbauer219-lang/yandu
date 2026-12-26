@@ -177,19 +177,19 @@ async function isDockerInstalled(): Promise<boolean> {
   return (await resolveCommand('docker')) !== null
 }
 
-async function isDockerComposeInstalled(): Promise<{ available: boolean; dockerPath: string | null }> {
+async function isDockerComposeInstalled(): Promise<{ available: boolean; dockerPath: string | null; isV1: boolean }> {
   // v2 风格 `docker compose`（推荐）；v1 风格 `docker-compose`（兼容老机器）
   const dockerPath = await resolveCommand('docker')
   if (dockerPath) {
     try {
       const { stdout } = await execFileAsync(dockerPath, ['compose', 'version'], { timeout: 5000 })
-      if (/Docker Compose version/.test(stdout)) return { available: true, dockerPath }
+      if (/Docker Compose version/.test(stdout)) return { available: true, dockerPath, isV1: false }
     } catch {
       // 继续走 v1 兼容
     }
   }
   const legacyPath = await resolveCommand('docker-compose')
-  return { available: legacyPath !== null, dockerPath: legacyPath ?? dockerPath }
+  return { available: legacyPath !== null, dockerPath: legacyPath ?? dockerPath, isV1: legacyPath !== null }
 }
 
 async function checkWebUiReachable(url: string): Promise<boolean> {
@@ -311,7 +311,7 @@ export class ArticleCrawlerService {
     const installPathValid = existsSync(path.join(this.config.installPath, 'docker-compose.yml'))
     if (!installPathValid) throw new Error(`未找到 docker-compose.yml：${this.config.installPath}`)
     if (!(await isDockerInstalled())) throw new Error('未检测到 docker 命令，请先安装 Docker Desktop 或 OrbStack')
-    const { available: composeAvailable, dockerPath } = await isDockerComposeInstalled()
+    const { available: composeAvailable, dockerPath, isV1 } = await isDockerComposeInstalled()
     if (!composeAvailable) throw new Error('未检测到 docker compose 子命令')
     if (!dockerPath) throw new Error('无法定位 docker 可执行文件路径')
     const env = {
@@ -321,7 +321,7 @@ export class ArticleCrawlerService {
       PATH: buildAugmentedPath()
     }
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn(dockerPath, ['compose', 'up', '-d'], { cwd: this.config.installPath, env, stdio: 'pipe' })
+      const proc = spawn(dockerPath, isV1 ? ['up', '-d'] : ['compose', 'up', '-d'], { cwd: this.config.installPath, env, stdio: 'pipe' })
       let stderr = ''
       const timer = setTimeout(() => {
         proc.kill('SIGKILL')
@@ -347,14 +347,14 @@ export class ArticleCrawlerService {
     await this.ensureLoaded()
     const installPathValid = existsSync(path.join(this.config.installPath, 'docker-compose.yml'))
     if (!installPathValid) throw new Error(`未找到 docker-compose.yml：${this.config.installPath}`)
-    const { dockerPath } = await isDockerComposeInstalled()
+    const { dockerPath, isV1 } = await isDockerComposeInstalled()
     if (!dockerPath) {
       console.warn('[article-crawler] stop 跳过：未找到 docker 可执行文件')
       return this.status()
     }
     const env = { ...process.env, COMPOSE_PROJECT_NAME: 'newscrawler', PATH: buildAugmentedPath() }
     try {
-      await execFileAsync(dockerPath, ['compose', 'down'], { cwd: this.config.installPath, env, timeout: 30_000 })
+      await execFileAsync(dockerPath, isV1 ? ['down'] : ['compose', 'down'], { cwd: this.config.installPath, env, timeout: 30_000 })
     } catch (error) {
       // 即便 down 失败也允许 UI 重新检查
       console.warn('[article-crawler] docker compose down 失败：', (error as Error).message)

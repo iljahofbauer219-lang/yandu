@@ -13,6 +13,7 @@ export const testTempDirFamilies = [
   'ai-rehost-',
   'appdb-',
   'ark-video-attach-',
+  'article-crawler-test-',
   'banana-storage-',
   'ebay-media-',
   'kb-guardian-',
