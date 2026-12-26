@@ -46,3 +46,9 @@ pageKey：`hq-linduo-mall`　对应文件：`docs/dev-rules/hq-linduo-mall.md`
   - 本页自身**只写 localStorage 一个键空间**：`usePanelCollapse('linduo-mall-filter')` 落入 `'app-panel-collapse:v1'` 的 `linduo-mall-filter` 字段（存筛选面板折叠布尔态）。供应商勾选、能力勾选、搜索关键词均只在 React state 中（组件保活期间保留，刷新后恢复默认全选与空搜索）。
   - 不写 sessionStorage；不存任何模型目录到本地磁盘文件（目录来自打包进代码的 `LINDUO_MODELS` 常量）。
   - 跨组件共享的外部存储：登录 token 在 localStorage `'sourcing.auth.tokens:v1'`（由登录链路维护，本页只读）；模型分配与个人偏好的真值在**服务端数据库**（经 `/api/linduo/tiers/...` 与 `/api/linduo/preferred-model` 读写），不在本地 localStorage，切机或换浏览器后仍跟随账号/组织。
+
+## 5. 模型分配弹窗等级授权隔离与保存门禁
+
+- 适用场景：`LinduoAssignmentModal` 首载或切换等级拉取 `/api/linduo/tiers/:id/models` 的全过程及保存期间。
+- 必须：以「当前 `activeTierId` 已完成本轮授权拉取且无在途请求」作为展示与保存前提；切换等级立即清空已分配集与穿梭勾选并忽略过期响应；保存中锁定等级切换与重复提交。
+- 不得/禁止：授权未返回或拉取失败时展示上一等级已分配模型、开放保存或发送 PUT 覆盖目标等级；不得改动默认 `advanced`、`full` 只读及服务端权限校验。
