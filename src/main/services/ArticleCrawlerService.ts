@@ -209,6 +209,17 @@ async function checkWebUiReachable(url: string): Promise<boolean> {
 
 interface MarkdownFrontMatter { [key: string]: string }
 
+function yamlDoubleQuoted(value: string): string {
+  const singleLine = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+  return `"${singleLine.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+function safePathSegment(value: string, fallback: string, maxLen?: number): string {
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, '_').replace(/[\\/:*?"<>|]+/g, '_').trim()
+  const sliced = maxLen ? cleaned.slice(0, maxLen) : cleaned
+  return sliced && !/^\.+$/.test(sliced) ? sliced : fallback
+}
+
 function parseFrontMatter(raw: string): { meta: MarkdownFrontMatter; body: string } {
   if (!raw.startsWith('---')) return { meta: {}, body: raw }
   const end = raw.indexOf('\n---', 3)
@@ -218,7 +229,7 @@ function parseFrontMatter(raw: string): { meta: MarkdownFrontMatter; body: strin
   const meta: MarkdownFrontMatter = {}
   for (const line of head.split(/\r?\n/)) {
     const m = /^([A-Za-z0-9_\-]+)\s*:\s*(.*)$/.exec(line)
-    if (m) meta[m[1]] = m[2].replace(/^"(.*)"$/, '$1').trim()
+    if (m) meta[m[1]] = m[2].replace(/^"(.*)"$/, (_full, inner: string) => inner.replace(/\\(["\\])/g, '$1')).trim()
   }
   return { meta, body }
 }
@@ -498,18 +509,18 @@ export class ArticleCrawlerService {
       const platform = data.platform || 'unknown'
       const meta = data.meta_info || {}
       const content = payload.markdown || JSON.stringify(data, null, 2)
-      const safeSlug = title.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80) || Date.now().toString()
-      const dir = path.join(this.config.dataDir, platform)
+      const safeSlug = safePathSegment(title, Date.now().toString(), 80)
+      const dir = path.join(this.config.dataDir, safePathSegment(platform, 'unknown'))
       await fsp.mkdir(dir, { recursive: true })
       const fileName = `${safeSlug}.md`
       const filePath = path.join(dir, fileName)
       const frontMatter = [
         '---',
-        `title: "${title.replace(/"/g, '\\"')}"`,
-        `platform: "${platform}"`,
-        `url: "${data.news_url || url}"`,
-        meta.author_name ? `author: "${meta.author_name}"` : null,
-        meta.publish_time ? `publish_time: "${meta.publish_time}"` : null,
+        `title: ${yamlDoubleQuoted(title)}`,
+        `platform: ${yamlDoubleQuoted(platform)}`,
+        `url: ${yamlDoubleQuoted(data.news_url || url)}`,
+        meta.author_name ? `author: ${yamlDoubleQuoted(meta.author_name)}` : null,
+        meta.publish_time ? `publish_time: ${yamlDoubleQuoted(meta.publish_time)}` : null,
         `fetched_at: "${new Date().toISOString()}"`,
         '---',
         '',
