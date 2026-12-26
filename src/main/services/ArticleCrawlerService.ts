@@ -15,6 +15,7 @@
  */
 import { app, dialog, shell } from 'electron'
 import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { promises as fsp, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -110,7 +111,14 @@ async function readStateFile(): Promise<StateFile | null> {
 async function writeStateFile(payload: StateFile): Promise<void> {
   const file = stateFilePath()
   await fsp.mkdir(path.dirname(file), { recursive: true })
-  await fsp.writeFile(file, JSON.stringify(payload, null, 2), 'utf8')
+  const tmpFile = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`)
+  try {
+    await fsp.writeFile(tmpFile, JSON.stringify(payload, null, 2), 'utf8')
+    await fsp.rename(tmpFile, file)
+  } catch (err) {
+    await fsp.unlink(tmpFile).catch(() => undefined)
+    throw err
+  }
 }
 
 async function commandExists(cmd: string): Promise<boolean> {
@@ -245,6 +253,7 @@ export class ArticleCrawlerService {
   private config: CrawlerConfig = defaultConfig()
   private loaded = false
   private loadPromise: Promise<void> | null = null
+  private saveQueue: Promise<void> = Promise.resolve()
 
   async load(): Promise<void> {
     if (this.loadPromise) return this.loadPromise
@@ -262,30 +271,31 @@ export class ArticleCrawlerService {
     if (!this.loaded) await this.load()
   }
 
-  private async persist(): Promise<void> {
-    await writeStateFile({ config: this.config })
-  }
-
   async getConfig(): Promise<CrawlerConfig> {
     await this.ensureLoaded()
     return { ...this.config }
   }
 
   async saveConfig(input: Partial<CrawlerConfig>): Promise<CrawlerConfig> {
-    await this.ensureLoaded()
-    const installPath = input.installPath?.trim() || this.config.installPath
-    const next: CrawlerConfig = {
-      installPath,
-      webUiUrl: input.webUiUrl?.trim() || this.config.webUiUrl,
-      dataDir: input.dataDir?.trim() || (input.installPath?.trim() ? defaultDataDir(installPath) : this.config.dataDir),
-      autoStart: typeof input.autoStart === 'boolean' ? input.autoStart : this.config.autoStart
-    }
-    this.config = next
-    await this.persist()
-    return { ...this.config }
+    const run = this.saveQueue.then(async () => {
+      await this.ensureLoaded()
+      const installPath = input.installPath?.trim() || this.config.installPath
+      const next: CrawlerConfig = {
+        installPath,
+        webUiUrl: input.webUiUrl?.trim() || this.config.webUiUrl,
+        dataDir: input.dataDir?.trim() || (input.installPath?.trim() ? defaultDataDir(installPath) : this.config.dataDir),
+        autoStart: typeof input.autoStart === 'boolean' ? input.autoStart : this.config.autoStart
+      }
+      await writeStateFile({ config: next })
+      this.config = next
+      return { ...next }
+    })
+    this.saveQueue = run.then(() => undefined, () => undefined)
+    return run
   }
 
   async pickInstallPath(): Promise<string | null> {
+    await this.ensureLoaded()
     const result = await dialog.showOpenDialog({
       title: '选择 NewsCrawler 安装目录',
       properties: ['openDirectory', 'createDirectory'],
