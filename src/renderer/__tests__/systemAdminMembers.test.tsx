@@ -570,4 +570,31 @@ describe('SystemAdmin 成员管理静默刷新与 Linduo tier 非阻塞加载', 
     await flush()
     expect((memberRow('成员甲').querySelector('.linduo-tier-select select') as HTMLSelectElement).value).toBe('t-adv')
   })
+
+  it('Linduo 例外 onSaved 回调走静默刷新：重拉服务端真值但不冲掉其它成员未保存的编辑草稿', async () => {
+    membersData = [makeMember(), makeMember({ id: 'm2', email: '13700002222', name: '成员乙' })]
+    const pendingRefresh = holdRefreshFetchMembers()
+    await mount()
+
+    await clickEl(findButton(memberRow('成员乙'), '编辑'))
+    await clickEl(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1])
+    await clickEl(findButton(memberRow('成员甲'), 'Linduo 例外'))
+    const modalProps = linduoModalSpy.mock.lastCall?.[0] as { onSaved?: () => void } | undefined
+    expect(modalProps?.onSaved).toBeTypeOf('function')
+
+    act(() => { modalProps!.onSaved!() })
+    await flush()
+
+    expect(memberRow('成员乙')).toBeTruthy()
+    expect(host.querySelector('.sysadmin-loading')).toBeNull()
+    expect(editPanelForRow(memberRow('成员乙'))).not.toBeNull()
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+
+    membersData = membersData.map(m => m.id === 'm1' ? { ...m, name: '成员甲服务端新名' } : { ...m })
+    await act(async () => { pendingRefresh.resolve(membersData.map(m => ({ ...m }))) })
+    await flush()
+    expect(memberRow('成员甲服务端新名')).toBeTruthy()
+    expect(editPanelForRow(memberRow('成员乙'))).not.toBeNull()
+    expect(menuCheckboxes(editPanelForRow(memberRow('成员乙'))!)[1].checked).toBe(true)
+  })
 })

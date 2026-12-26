@@ -825,7 +825,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
     {linduoExceptionTarget && (
       <LinduoExceptionModal
         onClose={() => setLinduoExceptionTarget(null)}
-        onSaved={() => void load()}
+        onSaved={() => void load({ silent: true })}
         member={linduoExceptionTarget.view}
         allModels={allLinduoModels}
         targetUserId={linduoExceptionTarget.member.id}
