@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getTokens, hasPermission } from './serverApi'
 import { useSession } from './SessionGate'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
@@ -28,6 +28,25 @@ import {
  * - 卡片复用 .ai-crossborder-card 样式，扩展 .linduo-mall-* 类做细节。
  */
 
+function formatPricingRefreshError(reason: unknown): string {
+  let text = typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : ''
+  for (let i = 0; i < 4 && text; i += 1) {
+    const next = text
+      .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+      .replace(/^(?:Error|TypeError|AbortError|DOMException):\s*/i, '')
+      .trim()
+    if (next === text) break
+    text = next
+  }
+  if (/timed?\s*out|timeout|aborted/i.test(text)) return '抓取超时（超过 3 分钟未完成），请稍后重试'
+  if (/fetch failed|failed to fetch|ECONNREFUSED|ENOTFOUND|socket hang up|network error/i.test(text)) return '无法连接服务器'
+  if (/[一-龥]/.test(text)) {
+    const cleaned = text.replace(/^抓取失败[:：]\s*/, '').trim()
+    return cleaned || '抓取失败'
+  }
+  return '抓取失败'
+}
+
 export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { onBack: () => void; onOpenLlmKeys: () => void; onOpenLinduo: (mode: 'assignment' | 'preference') => void }) {
   const { profile } = useSession()
   const linduoAdmin = hasPermission(profile, 'member.manage')
@@ -41,6 +60,8 @@ export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { o
   const [pricingAllStale, setPricingAllStale] = useState(false)
   const [loginStatus, setLoginStatus] = useState<LinduoLoginStatus | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const refreshingRef = useRef(false)
+  const pricingLoadSeqRef = useRef(0)
   const [refreshError, setRefreshError] = useState('')
 
   const callWithToken = useCallback(async <T,>(fn: (token: string) => Promise<T>): Promise<T> => {
@@ -58,26 +79,28 @@ export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { o
       .catch(() => setLinduoConfigured(false))
   }, [])
 
-  const loadPricing = useCallback(() => {
+  const loadPricing = useCallback(async () => {
+    const seq = ++pricingLoadSeqRef.current
     if (!linduoConfigured) {
       setPricings({})
       setPricingRefreshedAt(null)
       setPricingAllStale(false)
       return
     }
-    callWithToken(token => window.desktop.linduoLogin.listPricing(token))
-      .then(payload => {
-        const map: Record<string, LinduoModelPricing> = {}
-        for (const item of payload.items) map[item.modelId] = item
-        setPricings(map)
-        setPricingRefreshedAt(payload.refreshedAt)
-        setPricingAllStale(payload.allStale)
-      })
-      .catch(() => {
-        setPricings({})
-        setPricingRefreshedAt(null)
-        setPricingAllStale(false)
-      })
+    try {
+      const payload = await callWithToken(token => window.desktop.linduoLogin.listPricing(token))
+      if (seq !== pricingLoadSeqRef.current) return
+      const map: Record<string, LinduoModelPricing> = {}
+      for (const item of payload.items) map[item.modelId] = item
+      setPricings(map)
+      setPricingRefreshedAt(payload.refreshedAt)
+      setPricingAllStale(payload.allStale)
+    } catch {
+      if (seq !== pricingLoadSeqRef.current) return
+      setPricings({})
+      setPricingRefreshedAt(null)
+      setPricingAllStale(false)
+    }
   }, [callWithToken, linduoConfigured])
 
   const loadLoginStatus = useCallback(() => {
@@ -97,22 +120,24 @@ export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { o
   }, [loadPricing, loadLoginStatus])
 
   const triggerPricingRefresh = async () => {
-    if (refreshing) return
+    if (refreshingRef.current || refreshing) return
+    refreshingRef.current = true
     setRefreshing(true)
     setRefreshError('')
     try {
-      const credentials = loginStatus?.loggedIn ? undefined : undefined
-      const result = await callWithToken(token => window.desktop.linduoLogin.refreshPricing(token, credentials))
+      const result = await callWithToken(token => window.desktop.linduoLogin.refreshPricing(token, undefined))
       if (!result.ok) {
-        setRefreshError(result.error || '抓取失败')
+        setRefreshError(formatPricingRefreshError(result.error || '抓取失败'))
       } else {
         setRefreshError('')
       }
-      loadPricing()
-      loadLoginStatus()
     } catch (reason) {
-      setRefreshError(reason instanceof Error ? reason.message : '抓取失败')
+      setRefreshError(formatPricingRefreshError(reason))
+    }
+    try {
+      await Promise.all([loadPricing(), loadLoginStatus()])
     } finally {
+      refreshingRef.current = false
       setRefreshing(false)
     }
   }
@@ -135,6 +160,8 @@ export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { o
     })
   }, [vendorFilter, capabilityFilter, keyword])
 
+  const hasStalePricing = pricingAllStale || Object.values(pricings).some(item => item.stale)
+
   const toggleVendor = (vendor: LinduoVendor) => {
     setVendorFilter(previous => {
       const next = new Set(previous)
@@ -155,9 +182,10 @@ export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { o
       <div>
         <b>零度API 模型广场</b>
         <small>{LINDUO_MODELS.length} 个大模型聚合 · 按供应商与能力筛选；模型元数据内置，连接状态由零度API 探测</small>
-        {linduoConfigured && pricingRefreshedAt && <small className="linduo-mall-pricing-meta">
-          {pricingAllStale ? '⚠️ 上次抓取失败，展示陈旧价 · ' : '价格更新于 '}
-          {new Date(pricingRefreshedAt).toLocaleString()}
+        {linduoConfigured && (pricingRefreshedAt || hasStalePricing) && <small className="linduo-mall-pricing-meta">
+          {pricingRefreshedAt
+            ? <>{hasStalePricing ? '⚠️ 上次抓取失败，展示陈旧价 · ' : '价格更新于 '}{new Date(pricingRefreshedAt).toLocaleString()}</>
+            : '⚠️ 上次抓取失败，展示陈旧价'}
           {loginStatus?.loggedIn === false && ' · 未登录零度API（先去大模型API Key 页登录）'}
         </small>}
       </div>
