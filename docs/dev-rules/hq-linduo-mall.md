@@ -52,3 +52,9 @@ pageKey：`hq-linduo-mall`　对应文件：`docs/dev-rules/hq-linduo-mall.md`
 - 适用场景：`LinduoAssignmentModal` 首载或切换等级拉取 `/api/linduo/tiers/:id/models` 的全过程及保存期间。
 - 必须：以「当前 `activeTierId` 已完成本轮授权拉取且无在途请求」作为展示与保存前提；切换等级立即清空已分配集与穿梭勾选并忽略过期响应；保存中锁定等级切换与重复提交。
 - 不得/禁止：授权未返回或拉取失败时展示上一等级已分配模型、开放保存或发送 PUT 覆盖目标等级；不得改动默认 `advanced`、`full` 只读及服务端权限校验。
+
+## 6. 个人偏好弹窗写入互斥与特例刷新一致性
+
+- 适用场景：`LinduoPreferenceModal` 默认模型单选写偏好、「修改我的特例」子弹窗保存后的 `refresh`、首载/保存/刷新错误提示（含模型广场「个人偏好」与在线参谋「个性化」两个入口）。
+- 必须：以 `saving` state + 同步 ref 锁保证任一时刻至多一笔 `PUT /api/linduo/preferred-model` 在途并在函数入口早退；在途期间锁定全部 radio、`✕`、底部「关闭」「修改我的特例」并阻断关闭/开子弹窗回调；特例 `onSaved` 后 `refresh` 必须同时重拉 `me/tier-and-exceptions`、可用 `chat-models` 与 `preferred-model` 并 `setPreferred`（兼容服务端删例外自动清空偏好），起始清除旧错误红条，全部成功才调用 `onChanged`；错误统一走 `errorText`（`ApiError`→`message`、`TypeError`→`无法连接服务器`、其余→`加载失败/设置失败/刷新失败`）。
+- 不得/禁止：不得在保存中关窗重开、并发乱序写偏好或在特例刷新成功后残留过期报错红条；不得把 Linduo 偏好写入 Codex `localStorage`（`deepseek-codex.preferred-model`）；不得裸显 `Failed to fetch` 等英文异常文本。

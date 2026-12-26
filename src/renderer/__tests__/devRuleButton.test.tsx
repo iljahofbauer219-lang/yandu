@@ -227,7 +227,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
         '## 3. 硬门禁与禁止事项',
         '## 4. 错误文案与持久化边界'
       ]
-      if (key === 'hq-linduo-mall') expectedHeadings.push('## 5. 模型分配弹窗等级授权隔离与保存门禁')
+      if (key === 'hq-linduo-mall') expectedHeadings.push('## 5. 模型分配弹窗等级授权隔离与保存门禁', '## 6. 个人偏好弹窗写入互斥与特例刷新一致性')
       expect(doc.match(/^## /gm)).toHaveLength(expectedHeadings.length)
       expect(doc.match(/^## .*$/gm)).toEqual(expectedHeadings)
       expect(doc).not.toContain('功能建设中')
