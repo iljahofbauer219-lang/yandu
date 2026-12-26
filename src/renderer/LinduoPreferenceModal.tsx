@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  ApiError,
   fetchAllLinduoChatModels,
   fetchLinduoChatModels,
   fetchLinduoMyTierAndExceptions,
@@ -11,6 +12,12 @@ import type { LinduoChatModelView, LinduoMemberTierView } from '../shared/contra
 import { VENDOR_META, VENDORS, type LinduoVendor } from '../shared/linduoCatalog'
 import { LinduoExceptionModal } from './LinduoExceptionModal'
 import './linduoModelPickerModal.css'
+
+function errorText(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return err.message
+  if (err instanceof TypeError) return '无法连接服务器'
+  return fallback
+}
 
 interface Props {
   onClose: () => void
@@ -36,6 +43,7 @@ export function LinduoPreferenceModal({ onClose, onChanged }: Props) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [showException, setShowException] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [vendorFilter, setVendorFilter] = useState<Set<LinduoVendor>>(new Set())
@@ -58,7 +66,7 @@ export function LinduoPreferenceModal({ onClose, onChanged }: Props) {
         setPreferred(pref.modelId)
         setAllModels(allEnabled.filter(m => m.enabled))
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : '加载失败')
+        if (!cancelled) setError(errorText(err, '加载失败'))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -112,7 +120,19 @@ export function LinduoPreferenceModal({ onClose, onChanged }: Props) {
     })
   }
 
+  function handleClose() {
+    if (savingRef.current || saving) return
+    onClose()
+  }
+
+  function openException() {
+    if (savingRef.current || saving || showException || loading || !me) return
+    setShowException(true)
+  }
+
   async function pickPreferred(modelId: string | null) {
+    if (savingRef.current || saving) return
+    savingRef.current = true
     setSaving(true)
     setError(null)
     try {
@@ -120,24 +140,27 @@ export function LinduoPreferenceModal({ onClose, onChanged }: Props) {
       setPreferred(modelId)
       onChanged?.()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '设置失败')
+      setError(errorText(err, '设置失败'))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
-  // 异常 modal 保存回调 — 重新拉 tier/exceptions 和 chat-models
+  // 异常 modal 保存回调 — 重新拉 tier/exceptions、可用模型与服务端偏好（服务端删例外会自动清空 preferred）
   async function refresh() {
     try {
-      const [meView, models] = await Promise.all([
+      const [meView, models, pref] = await Promise.all([
         fetchLinduoMyTierAndExceptions(),
-        fetchLinduoChatModels()
+        fetchLinduoChatModels(),
+        fetchLinduoPreferredModel()
       ])
       setMe(meView)
       setAvailable(models)
+      setPreferred(pref.modelId)
       onChanged?.()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '刷新失败')
+      setError(errorText(err, '刷新失败'))
     }
   }
 
@@ -153,7 +176,7 @@ export function LinduoPreferenceModal({ onClose, onChanged }: Props) {
             {' '}· 默认模型:{preferredName}
           </small>
         </div>
-        <button type="button" className="linduo-picker-close" onClick={onClose} aria-label="关闭">✕</button>
+        <button type="button" className="linduo-picker-close" onClick={handleClose} disabled={saving} aria-label="关闭">✕</button>
       </header>
       <div className="linduo-picker-body linduo-assignment-body">
         {error && <div className="linduo-picker-error" role="status">{error}</div>}
@@ -256,12 +279,12 @@ export function LinduoPreferenceModal({ onClose, onChanged }: Props) {
       <footer className="linduo-assignment-foot">
         <button
           type="button"
-          onClick={() => setShowException(true)}
-          disabled={loading || !me}
+          onClick={openException}
+          disabled={loading || !me || saving || showException}
         >
           修改我的特例
         </button>
-        <button type="button" onClick={onClose}>关闭</button>
+        <button type="button" onClick={handleClose} disabled={saving}>关闭</button>
       </footer>
     </div>
     {showException && me && (
