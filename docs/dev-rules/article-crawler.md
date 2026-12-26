@@ -235,3 +235,16 @@ pageKey：`article-crawler`　对应文件：`docs/dev-rules/article-crawler.md`
 - 不得（例外声明与禁改边界）：
   - 例外/替代声明：本节仅替代 §3 L123 中的旧行号 `（Service L367）` 及「`openInstallDir`（Service L367）本身只查目录存在并调 `shell.openPath`，**未 await 也未检查返回的错误码字符串**」这一描述，改为上方「查 `existsSync` 后 `await shell.openPath` 并对非空返回串抛错」口径；§3 L123 其余内容（不设置 `busy`、`busy` 无 `'open'` 值、`installPathValid` 检查 `docker-compose.yml`、按钮 `disabled` 公式）、§3 L124 及 §4 L177 继续有效；本节不修改 `docs/dev-rules/system-admin-crawler.md`。
   - 不得借本节新增 `busy='open'` 或修改两侧任何 `disabled` 公式，不得给面板错误文案加「打开失败：」前缀或剥离 IPC 前缀，不得改变 `existsSync` 不存在时的中文抛错文案，不得把 `shell.openPath` 替换为 `openExternal` 或 `showItemInFolder`，不得改动 `ArticleCrawlerPanel.tsx` 或 `docs/dev-rules/system-admin-crawler.md`；不触碰版本号 bump、安装包打包、feed/OSS 更新源或生产部署。
+
+## 9. MaxKB 同步空 docId 失败计入与计数口径勘误
+
+- 适用场景：`ArticleCrawlerService.importToKnowledge` 逐文件上传结果统计、2 秒间隔 sleep 触发条件、`uploaded`/`failed` 计数与面板上传结果横幅，以及阅读或交叉引用 §2 L85–88、§7 L214 与 §7 L215 时。
+- 必须（空 docId 返回计入失败）：
+  - `importToKnowledge`（`ArticleCrawlerService.ts` L462–492）逐文件循环中，`await maxkbKnowledgeService.uploadDocs(targetKb.id, [filePath], input.category)`（`L483`）返回 `ids` 后必须立即执行 `if (!ids.length) throw new Error('上传未返回文档 ID')`（`L484`），再执行 `for (const id of ids) uploaded.push({ fileName, docId: id })`（`L486`）与 `try` 末尾 2s sleep（`L487`）。
+  - 依据：`MaxkbKnowledgeService.uploadDocs`（`MaxkbKnowledgeService.ts` L304–315）在 HTTP 200 且 `code:200` 但 `payload.data` 为空数组、非数组或元素无 `id` 时返回 `[]` 而不抛错；同仓 `KbGuardianService.ts` L562 与 `MaxkbKnowledgeService.updateDoc` L349 均以 `!ids.length` 判失败抛错。补入该守卫后，空 docId 经循环既有 `catch` 推入 `failed`（`L489`，结构 `{ fileName: path.basename(filePath), error: '上传未返回文档 ID' }`），空 docId 文件不再从 `uploaded` 与 `failed` 同时漏掉：非整批前置中断时每个输入文件要么产生至少 1 条 `uploaded` 记录、要么恰好产生 1 条 `failed` 记录（`uploaded` 仍按 docId 条数展开，单文件返回多个 docId 时 `uploaded.length` 可大于文件数）。
+  - 行号勘误：`importToKnowledge` 因新增 1 行顺延为 `L462–492`，`failed.push` 位于 `L489`；`extractByUrl` 顺延为 `L496–550`（更正 §7 L214 的 `importToKnowledge` 范围 `L460–490`、2s sleep 行号 `L484` 与 §7 L215 的 `extractByUrl` 范围 `L493–547`；`uploadDocs` 调用仍为 `L483`）。
+- 必须（面板与前端联动口径不改代码即生效）：
+  - `ArticleCrawlerPanel.tsx` 不改：单篇上传 `failCount = result.failed.length`（`L245`），空 docId 文件计入 `failed` 后 `tone` 自动为 `'danger'`，单篇横幅 `` `上传到「${result.kbName}」：成功 ${okCount} 篇，失败 ${failCount} 篇（上传未返回文档 ID）` ``（仅附第一条失败原因，`L249`）；批量横幅仍为 `` `批量上传到「${result.kbName}」：成功 ${result.uploaded.length} 篇，失败 ${result.failed.length} 篇` `` 不附失败原因，但 `result.failed.length` 现为真实失败文件数且非零时 `tone` 为 `'danger'`。不得把 `okCount` 改回按文件数去重统计（`uploaded` 仍按 docId 展开）。
+- 不得（例外声明与禁改边界）：
+  - 例外/替代声明：本节仅替代 §2 L86 中「上传文件读取/POST 失败才算入 `failed`」的旧限定（改为「`uploadDocs` 抛错或返回空 docId 数组均计入 `failed`」，且 `failed` 元素键名仍按 §7 为 `fileName` 而非 `filePath`），并将 §2 L87 与 §7 L214 中「失败不 sleep」的「失败」明确涵盖空 docId 失败分支（`L484` 主动抛错进 `catch` 不触发 `L487` sleep）；2s sleep 语句位置仍在 `try` 成功分支末尾不变。本节同时替代 §7 L214、L215 中被顺延的旧行号，§2 L86 的 `assignDocs` 打标链与 `syncDocCategoryServer` 吞错口径及 §§1–8 其它条款继续有效。
+  - 不得借本节给 `importToKnowledge` 增加幂等去重、改变 `kbId` 找不到时的默认库回落链、剔除 `ids` 内个别空元素而只统计剩余项（本节只判整次 `ids.length === 0`，与 `uploadDocs` 自身收集口径一致）、把 sleep 移出 `try` 或改为失败也 sleep、改动 `MaxkbKnowledgeService.ts`、`main.ts`、`ArticleCrawlerPanel.tsx`、`SystemAdmin.tsx` 或 `docs/dev-rules/system-admin-crawler.md`；不得触碰版本号 bump、安装包打包、feed/OSS 更新源或生产部署。

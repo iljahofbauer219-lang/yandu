@@ -481,6 +481,7 @@ export class ArticleCrawlerService {
     for (const filePath of input.filePaths) {
       try {
         const ids = await maxkbKnowledgeService.uploadDocs(targetKb.id, [filePath], input.category)
+        if (!ids.length) throw new Error('上传未返回文档 ID')
         const fileName = path.basename(filePath)
         for (const id of ids) uploaded.push({ fileName, docId: id })
         await new Promise(resolve => setTimeout(resolve, 2000))
