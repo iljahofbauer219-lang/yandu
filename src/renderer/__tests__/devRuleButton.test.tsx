@@ -93,7 +93,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(ruleDoc.length).toBeGreaterThan(1500)
   })
 
-  it('AI 优化其余 4 个子模式规则文件已落盘（各 4 个 ## 卡）且 AGENTS.md 映射表 5 行齐全', () => {
+  it('AI 优化其余 4 个子模式规则文件已落盘（标题 8 节、描述 4 节、图片/视频/售价各 5 节）且 AGENTS.md 映射表 5 行齐全', () => {
     const agents = readFileSync(agentsPath, 'utf8')
     for (const [key, label] of [
       ['ebay-title', '标题优化'],
@@ -107,7 +107,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
       expect(doc).toContain(`# 开发规则：AI跨境（eBay平台）→ AI优化 → ${label}`)
       expect(doc).toContain(`pageKey：\`${key}\``)
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-title' ? 8 : 4)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-title' ? 8 : key === 'ebay-content' ? 4 : 5)
     }
   })
 

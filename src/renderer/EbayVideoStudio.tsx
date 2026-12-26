@@ -11,6 +11,7 @@ import type {
   EbayVideoVoiceProvider,
   EbayVideoVoiceStyle
 } from '../shared/contracts'
+import { ebayVideoNoticeVisibility } from '../shared/ebayOptimizeFlow'
 import { getTokens } from './serverApi'
 import './ebay-video-studio.css'
 
@@ -86,6 +87,12 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
   /** 原视频可能由父级异步补齐，故默认必须派生而非写死初值，否则会先闪一下「生成新视频」 */
   const defaultVideoMode:'ORIGINAL'|'SKIP'=originalVideoUrls.length?'ORIGINAL':'SKIP'
   const activeVideoMode=videoMode==='ORIGINAL'&&!originalVideoUrls.length?defaultVideoMode:(videoMode??defaultVideoMode)
+  const noticeVisibility=ebayVideoNoticeVisibility(activeVideoMode,{
+    imagesReady,
+    connected:Boolean(configuration?.connected),
+    originalVideoCount:originalVideoUrls.length,
+    canBackfillVideos
+  })
 
   useEffect(()=>{
     setNarrationText(defaultNarration(title,storyboard))
@@ -230,11 +237,11 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
           <small className="ebay-video-mode-hint">{`跳过视频制作，直接进入下一步售价设定${originalVideoUrls.length?'':'（默认）'}`}</small>
         </button>
       </div>
-      {originalVideoUrls.length===0&&canBackfillVideos&&<div className="ebay-video-backfill-row"><small>服务器产品页暂无视频块（该档案可能下载于视频链路上线前）。</small><button type="button" disabled={backfillingVideos} onClick={onBackfillVideos}>{backfillingVideos?'正在重新下载图文…':'重新下载补视频'}</button></div>}
+      {noticeVisibility.showBackfill&&<div className="ebay-video-backfill-row"><small>服务器产品页暂无视频块（该档案可能下载于视频链路上线前）。</small><button type="button" disabled={backfillingVideos} onClick={onBackfillVideos}>{backfillingVideos?'正在重新下载图文…':'重新下载补视频'}</button></div>}
     </section>
 
-    {!imagesReady&&<div className="ebay-video-studio-warning">请先在03图片优化中确认最终图片并通过检查，视频只能使用已确认的商品素材。</div>}
-    {configuration&&!configuration.connected&&<div className="ebay-video-studio-warning">{configuration.message}</div>}
+    {noticeVisibility.showImagesWarning&&<div className="ebay-video-studio-warning">请先在03图片优化中确认最终图片并通过检查，视频只能使用已确认的商品素材。</div>}
+    {noticeVisibility.showConfigurationWarning&&configuration&&!configuration.connected&&<div className="ebay-video-studio-warning">{configuration.message}</div>}
     {error&&<div className="ebay-video-studio-error">{error}</div>}
 
     {/* 原视频模式：显示视频预览 */}

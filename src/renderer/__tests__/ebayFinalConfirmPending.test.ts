@@ -48,7 +48,7 @@ describe('确认后待检提示与保存门禁豁免', () => {
   it('重检按钮保留：检查未返回即可点，与是否确认无关', () => {
     expect(app).toContain('{!pricingImageStageBlockers.length&&finalImageCheckPendingRaw?<button type="button" disabled={finalImageChecking} onClick={()=>void runFinalImageInspectionNow()}>立即重新检查最终图集</button>:null}')
   })
-  it('检查未返回时存入成功文案不谎报「通过自动检查」', () => {
-    expect(app).toContain("张${finalImageInspection?'通过自动检查':'已确认（自动检查稍后回填）'}并转存自有服务器")
+  it('只有实际自动检查通过才在成功文案中写「通过自动检查」', () => {
+    expect(app).toContain("张${finalImageInspectionPassed?'通过自动检查':'已由人工确认'}并转存自有服务器")
   })
 })

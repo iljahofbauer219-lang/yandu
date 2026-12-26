@@ -1,7 +1,7 @@
 /**
  * 最终图集检查「确认态已过仍被推回图片优化」根因守卫：
  * 按钮显示「✓ 已确认所有最终图片 · 点击撤销」即视为图片优化已过——检查未返回只提示、绝不阻断存入、
- * 绝不渲染跳回图片优化的按钮；真需要回图片优化的（四类未确认/图集为空/未通过/待人工确认/死链）照旧拦。
+ * 绝不渲染跳回图片优化的按钮；人工确认豁免未通过/待人工确认，四类未确认/图集为空/死链照旧拦。
  * 检查结果丢失（被取消或失败）后必须能自动补跑、也能手动重试，错误必须是完整中文。
  */
 import { readFileSync } from 'node:fs'
@@ -32,8 +32,9 @@ describe('售价设定 · 确认态已过不再被推回图片优化', () => {
     expect(app).toContain('const pricingImageStageBlockers=[')
     const slice = blockersSlice()
     expect(slice).toContain("!imageAdoptionComplete?`四类图片仅确认 ${acceptedImagePurposes.length}/${ebayImagePurposes.length} 类")
-    expect(slice).toContain('finalImageInspection?.blocked?')
-    expect(slice).toContain('finalImageInspection?.review?')
+    expect(app).toContain('const pricingFinalImageIssues=resolveFinalImageInspectionIssues(imageAdoptionComplete,finalImageInspection)')
+    expect(slice).toContain('pricingFinalImageIssues.blocked?')
+    expect(slice).toContain('pricingFinalImageIssues.review?')
     expect(slice).toContain('deadFinalPositions.length?')
   })
 
