@@ -4,9 +4,9 @@
 
 主帐号可在应用顶栏「设置」右侧的「开发规则」按钮查看与修改各功能页的流程框架规则。规则真值源保存在仓库 `docs/dev-rules/<pageKey>.md`（前端入口映射定义在 `src/shared/devRules.ts`）。
 
-1. **修改任何已配置功能页相关代码前（含渲染层、主进程、共享规则模块），必须先完整读取该页对应的 `docs/dev-rules/*.md` 文件**，并在实现与自检中严格遵守其中的流程、事实源、门禁与禁止事项，不得凭通用习惯偏离本页既定规则。
+1. **修改任何已配置功能页相关代码前（含渲染层、主进程、共享规则模块），必须先完整读取该页对应的 `docs/dev-rules/*.md` 文件**，并在实现与自检中严格遵守其中的流程、事实源、门禁与禁止事项，不得凭通用习惯偏离本页既定规则。货盘采集平台专属逻辑（平台入口/域名会话/适配器提取差异）还须遵守对应平台独立规则（`collect-platform-*`）：改平台专属代码须同读公共规则+本平台规则；改规则只写本平台文件，不得把单平台规则写进 7 篇公共规则或其它平台规则文件。
 2. 若用户的新指令与本页开发规则冲突，先向用户列出「旧条款 vs 新条款」对照并给出三选一：①单卡替换旧条款 ②并存追加新节并注明对旧条的例外 ③本次特例不改规则文件（只改代码）；用户确认修改规则后必须同步写盘对应的 `docs/dev-rules/*.md`（不要只改代码不改规则文件）。
-3. 新增页面规则时：在 `src/shared/devRules.ts` 的 `DEV_RULE_REGISTRY` 注册 pageKey 与 `.md` 文件名、补充 `resolveDevRuleKey` 映射，并在下表登记；同时把规则真值文件 `docs/dev-rules/<pageKey>.md` 一并提交版本库（提交需用户口令）。
+3. 新增页面规则时：在 `src/shared/devRules.ts` 的 `DEV_RULE_REGISTRY` 注册 pageKey 与 `.md` 文件名、补充 `resolveDevRuleKey` 映射（货盘平台独立规则另用 `resolveCollectPlatformRuleKey` 按 `supplyGroup` 归一，经弹窗内平台下拉切换编辑，`resolveDevRuleKey` 默认仍返回公共规则 key），并在下表登记；同时把规则真值文件 `docs/dev-rules/<pageKey>.md` 一并提交版本库（提交需用户口令）。
 4. **新规则沉淀与冲突保存（AI 开发对话中主动提示）**：在帮用户开发或修复的过程中，一旦识别到可沉淀为长期约束的新规则（如用户纠正流程、强调门禁、明确禁止事项），或与现有规则文件冲突的口径，必须主动在对话中提示，不得默默只改代码或直接落盘：
    - **已配置规则文件的页面**（当前见下方映射表）：先给出按「适用场景 + 必须/不得/禁止」整理好的精简条款预览并询问是否保存；用户确认后才写入对应 `.md`。新增条款一律追加为文末新的 `##` 节并按序续编号，保持文件头说明、既有章节编号与其它章节正文逐字不动；冲突时按第 2 条三选一执行（选①只替换对应 `##` 节，选②追加新节并在其中注明对旧条的例外）。
    - **未配置规则文件的页面**：沉淀出可复用规则时，先询问用户是否为其建立规则文件；确认后按第 3 条创建 `docs/dev-rules/<pageKey>.md`、注册映射并更新下表（页面定位同时写清中文路径与代码取值，如 `page='ebay'`、`activeTab='optimize'`）。
@@ -42,6 +42,8 @@
 | `system-admin-crawler` | 系统管理（`page='system-admin'`）→ 文章抓取（`subTab='crawler'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-crawler.md` |
 | `system-admin-org` | 系统管理（`page='system-admin'`）→ 组织信息（`subTab='org'`，组件内 `AdminTab`） | `docs/dev-rules/system-admin-org.md` |
 | `collect-eliminated` | 货盘采集 → 淘汰产品（`page='eliminated'`，优选产品/采集候选页入口） | `docs/dev-rules/collect-eliminated.md` |
+| `collect-platform-gigacloud` | 货盘采集 → 平台独立规则 → 大健云仓（`page='ai-collect'` 等 7 个货盘页弹窗内下拉选择，`supplyGroup='GIGACLOUD'` 时默认选中；公共规则仍由当前子页决定） | `docs/dev-rules/collect-platform-gigacloud.md` |
+| `collect-platform-saleyee` | 货盘采集 → 平台独立规则 → 赛盈（`page='ai-collect'` 等 7 个货盘页弹窗内下拉选择，`supplyGroup='SALEYEE_*'` 即 6 个赛盈地区码归一默认选中） | `docs/dev-rules/collect-platform-saleyee.md` |
 | `warehouse-inbound` | 货盘仓库（`page='ai-hub-warehouse'`）→ 入库处理（`subTab='入库处理'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-inbound.md` |
 | `warehouse-all` | 货盘仓库（`page='ai-hub-warehouse'`）→ 全部产品（`subTab='全部产品'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-all.md` |
 | `warehouse-region` | 货盘仓库（`page='ai-hub-warehouse'`）→ 地区货盘（`subTab='地区货盘'`，组件内 `hubTab`） | `docs/dev-rules/warehouse-region.md` |

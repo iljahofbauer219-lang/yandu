@@ -132,7 +132,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     }
   })
 
-  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9 节、system-admin-crawler 已确认追加第 5、6 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 67 行', () => {
+  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9 节、system-admin-crawler 已确认追加第 5、6 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 69 行（含 2 篇平台独立规则样板）', () => {
     const keys = [
       'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
@@ -145,7 +145,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     ]
     const agents = readFileSync(agentsPath, 'utf8')
     const mappingRows = agents.split('\n').filter(line => /^\| `[a-z0-9-]+` \| .+ \| `docs\/dev-rules\/[a-z0-9-]+\.md` \|$/.test(line))
-    expect(mappingRows).toHaveLength(67)
+    expect(mappingRows).toHaveLength(69)
     for (const key of keys) {
       const entry = DEV_RULE_REGISTRY[key]
       expect(entry).toBeDefined()
@@ -160,6 +160,47 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 9 : key === 'system-admin-crawler' ? 6 : 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
+    }
+  })
+
+  it('货盘平台独立规则 collect-platform-gigacloud / collect-platform-saleyee 已落盘（各 4 个标准 ## 卡）且 AGENTS.md 写明平台隔离阅读与修改边界', () => {
+    const agents = readFileSync(agentsPath, 'utf8')
+    const expectedHeadings = [
+      '## 1. 页面定位与代码锚点',
+      '## 2. 流程框架与上下游衔接',
+      '## 3. 硬门禁与禁止事项',
+      '## 4. 错误文案与持久化边界'
+    ]
+    const specs = [
+      { key: 'collect-platform-gigacloud', label: '货盘采集 → 平台独立规则 → 大健云仓', scope: "supplyGroup='GIGACLOUD'", needles: ['gigab2b.com', 'persist:supply:GIGACLOUD:default', 'startCollector', 'confirmCollector', 'collectGigaList', 'menu.collect.gigacloud', 'GIGA_INDEX'] },
+      { key: 'collect-platform-saleyee', label: '货盘采集 → 平台独立规则 → 赛盈', scope: "supplyGroup='SALEYEE_*'", needles: ['SALEYEE_NA', 'SALEYEE_EU', 'global.saleyee.com', 'saleyee.com', 'persist:supply-site:saleyee.com', 'COLLECTOR_ADAPTERS', '.goods_box', String.raw`-p\\d+\\.html$`, 'menu.collect.saleyeena'] }
+    ]
+    for (const { key, label, scope, needles } of specs) {
+      const entry = DEV_RULE_REGISTRY[key]
+      expect(entry).toBeDefined()
+      expect(entry.label).toBe(label)
+      expect(entry.fileName).toBe(`${key}.md`)
+      expect(entry.relativePath).toBe(`docs/dev-rules/${key}.md`)
+      const row = agents.split('\n').find(line => line.startsWith(`| \`${key}\` |`))
+      expect(row).toBeDefined()
+      expect(row).toMatch(new RegExp(`^\\| \`${key}\` \\| .+ \\| \`docs/dev-rules/${key}\\.md\` \\|$`))
+      expect(row).toContain("page='ai-collect'")
+      expect(row).toContain(scope)
+
+      const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
+      expect(doc.startsWith(`# 开发规则：${label}\n`)).toBe(true)
+      expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
+      expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
+      expect(doc.match(/^## .*$/gm)).toEqual(expectedHeadings)
+      expect(doc.length).toBeGreaterThan(1200)
+      expect(doc).not.toContain('功能建设中')
+      for (const needle of needles) expect(doc, `${key} 缺少事实锚点 ${needle}`).toContain(needle)
+    }
+    expect(agents).toContain('resolveCollectPlatformRuleKey')
+    expect(agents).toContain('改平台专属代码须同读公共规则+本平台规则')
+    expect(agents).toContain('改规则只写本平台文件')
+    for (const publicKey of ['collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated']) {
+      expect(resolveDevRuleKey({ page: { 'collect-home': 'ai-collect', 'collect-tasks': 'tasks', 'collect-candidates': 'ozon', 'collect-selection': 'comparison', 'collect-comparison': 'sourcing', 'collect-review': 'review', 'collect-eliminated': 'eliminated' }[publicKey]! })).toBe(publicKey)
     }
   })
 

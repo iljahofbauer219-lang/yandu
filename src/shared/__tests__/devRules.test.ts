@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEV_RULE_REGISTRY, devRuleFileName, resolveDevRuleKey } from '../devRules'
+import { COLLECT_PLATFORM_RULE_OPTIONS, DEV_RULE_REGISTRY, devRuleFileName, isCollectPublicRuleKey, resolveCollectPlatformRuleKey, resolveDevRuleKey } from '../devRules'
 
 describe('devRules 页面映射与文件名白名单', () => {
   it('eBay AI优化下 5 个 optimizeMode 各自映射到对应规则页，非 optimize 或未识别模式返回 null', () => {
@@ -33,7 +33,7 @@ describe('devRules 页面映射与文件名白名单', () => {
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "ai-support", "ai-tasks", "ai-video-home", "art-image-studio", "art-realshift", "article-crawler", "catalog", "cb-news", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-review", "collect-selection", "collect-tasks", "compliance-knowledge", "crossborder-home", "crossborder-nav-portal", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "feishu", "finance", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "ops-knowledge", "procurement", "publishing", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "ai-support", "ai-tasks", "ai-video-home", "art-image-studio", "art-realshift", "article-crawler", "catalog", "cb-news", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-platform-gigacloud", "collect-platform-saleyee", "collect-review", "collect-selection", "collect-tasks", "compliance-knowledge", "crossborder-home", "crossborder-nav-portal", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "feishu", "finance", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "ops-knowledge", "procurement", "publishing", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
     for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
@@ -62,6 +62,47 @@ describe('devRules 页面映射与文件名白名单', () => {
     for (const page of ['warehouse-dashboard', 'erp-collect', 'ozon-search', 'supply-search']) {
       expect(resolveDevRuleKey({ page })).toBeNull()
     }
+  })
+
+  it('货盘采集平台独立规则注册与归一：GIGACLOUD/赛盈各地区码归一，公共映射与公共规则 key 判定不变', () => {
+    expect(DEV_RULE_REGISTRY['collect-platform-gigacloud']).toMatchObject({
+      pageKey: 'collect-platform-gigacloud',
+      fileName: 'collect-platform-gigacloud.md',
+      relativePath: 'docs/dev-rules/collect-platform-gigacloud.md',
+      label: '货盘采集 → 平台独立规则 → 大健云仓'
+    })
+    expect(DEV_RULE_REGISTRY['collect-platform-saleyee']).toMatchObject({
+      pageKey: 'collect-platform-saleyee',
+      fileName: 'collect-platform-saleyee.md',
+      relativePath: 'docs/dev-rules/collect-platform-saleyee.md',
+      label: '货盘采集 → 平台独立规则 → 赛盈'
+    })
+    expect(devRuleFileName('collect-platform-gigacloud')).toBe('collect-platform-gigacloud.md')
+    expect(devRuleFileName('collect-platform-saleyee')).toBe('collect-platform-saleyee.md')
+
+    expect(COLLECT_PLATFORM_RULE_OPTIONS).toEqual([
+      { pageKey: 'collect-platform-gigacloud', label: '大健云仓' },
+      { pageKey: 'collect-platform-saleyee', label: '赛盈' }
+    ])
+
+    expect(resolveCollectPlatformRuleKey('GIGACLOUD')).toBe('collect-platform-gigacloud')
+    for (const code of ['SALEYEE_NA', 'SALEYEE_EU', 'SALEYEE_AS', 'SALEYEE_OCE', 'SALEYEE_LATAM', 'SALEYEE_ME']) {
+      expect(resolveCollectPlatformRuleKey(code)).toBe('collect-platform-saleyee')
+    }
+    for (const unmatched of [undefined, null, '', '1688', 'OZON', 'KJDS', 'SALEYEE', 'SALEYEE_UNKNOWN']) {
+      expect(resolveCollectPlatformRuleKey(unmatched)).toBeNull()
+    }
+
+    expect(resolveDevRuleKey({ page: 'tasks', collectRuleScope: 'platform', supplyGroup: 'SALEYEE_EU' })).toBe('collect-platform-saleyee')
+    expect(resolveDevRuleKey({ page: 'ai-collect', collectRuleScope: 'platform', supplyGroup: 'GIGACLOUD' })).toBe('collect-platform-gigacloud')
+    expect(resolveDevRuleKey({ page: 'review', collectRuleScope: 'platform', supplyGroup: '1688' })).toBe('collect-review')
+    expect(resolveDevRuleKey({ page: 'tasks', supplyGroup: 'SALEYEE_NA' })).toBe('collect-tasks')
+    expect(resolveDevRuleKey({ page: 'ebay', ebayTab: 'local', collectRuleScope: 'platform', supplyGroup: 'GIGACLOUD' })).toBe('ebay-local')
+
+    expect(isCollectPublicRuleKey('collect-home')).toBe(true)
+    expect(isCollectPublicRuleKey('collect-eliminated')).toBe(true)
+    expect(isCollectPublicRuleKey('collect-platform-gigacloud')).toBe(false)
+    expect(isCollectPublicRuleKey(null)).toBe(false)
   })
 
   it('货盘仓库（ai-hub-warehouse）按 hubTab（subTab）映射 9 篇规则，空值/未知 tab 返回 null 且与我的货盘隔离', () => {

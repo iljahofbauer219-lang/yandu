@@ -16,7 +16,7 @@ import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from 
 import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
 import DevRuleModal from './DevRuleModal'
 import { installModalBrowserSuppression } from './modalSuppression'
-import { DEV_RULE_REGISTRY, resolveDevRuleKey } from '../shared/devRules'
+import { COLLECT_PLATFORM_RULE_OPTIONS, DEV_RULE_REGISTRY, isCollectPublicRuleKey, resolveCollectPlatformRuleKey, resolveDevRuleKey } from '../shared/devRules'
 import { versionBaselineSuffix } from '../shared/versionBadge'
 import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
@@ -1435,6 +1435,7 @@ export function App() {
   keepAliveRef.current.visit(page)
   const alive = (key: AppPage) => keepAliveRef.current.alive(key)
   const [ebayEntryTab, setEbayEntryTab] = useState<EbayWorkspaceTab|undefined>(undefined)
+  const [supplyGroup,setSupplyGroup]=useState('')
   const [devRuleModalOpen,setDevRuleModalOpen]=useState(false)
   const [ebayRuleLocation,setEbayRuleLocation]=useState<{activeTab:string|null;optimizeMode:string|null}>({activeTab:null,optimizeMode:null})
   const [myPalletRuleTab,setMyPalletRuleTab]=useState<string|null>('全部产品')
@@ -1444,13 +1445,21 @@ export function App() {
   const [devRuleContent,setDevRuleContent]=useState('')
   const [devRuleLoading,setDevRuleLoading]=useState(false)
   const [devRuleError,setDevRuleError]=useState('')
-  const activeDevRuleKey=resolveDevRuleKey({page,ebayTab:ebayRuleLocation.activeTab,optimizeMode:ebayRuleLocation.optimizeMode,subTab:page==='ai-hub-my-pallet'?myPalletRuleTab:page==='ai-hub-warehouse'?warehouseRuleTab:page==='system-admin'?systemAdminRuleTab:page==='ie-browser'?ieBrowserNavRuleTab:undefined})
+  const pagePublicDevRuleKey=resolveDevRuleKey({page,ebayTab:ebayRuleLocation.activeTab,optimizeMode:ebayRuleLocation.optimizeMode,subTab:page==='ai-hub-my-pallet'?myPalletRuleTab:page==='ai-hub-warehouse'?warehouseRuleTab:page==='system-admin'?systemAdminRuleTab:page==='ie-browser'?ieBrowserNavRuleTab:undefined})
+  const collectRuleScopeOptions=isCollectPublicRuleKey(pagePublicDevRuleKey)?[{pageKey:pagePublicDevRuleKey!,label:'当前页公共规则'},...COLLECT_PLATFORM_RULE_OPTIONS.map(o=>({pageKey:o.pageKey,label:o.label}))]:undefined
+  const defaultDevRuleKey=collectRuleScopeOptions?resolveCollectPlatformRuleKey(supplyGroup)??pagePublicDevRuleKey:pagePublicDevRuleKey
+  const [devRuleScopeChoice,setDevRuleScopeChoice]=useState<{baseKey:string|null;pageKey:string}|null>(null)
+  const activeDevRuleKey=devRuleScopeChoice&&devRuleScopeChoice.baseKey===pagePublicDevRuleKey?devRuleScopeChoice.pageKey:defaultDevRuleKey
+  const handleDevRuleScopeChange=useCallback((pageKey:string)=>{setDevRuleScopeChoice({baseKey:pagePublicDevRuleKey,pageKey})},[pagePublicDevRuleKey])
+  const devRuleLoadSeqRef=useRef(0)
   const loadDevRule=useCallback(async(pageKey:string)=>{
+    const seq=++devRuleLoadSeqRef.current
     setDevRuleLoading(true);setDevRuleError('')
     try{
       const doc=await window.desktop.devRules.read(pageKey,getTokens()?.accessToken??'')
+      if(seq!==devRuleLoadSeqRef.current)return
       setDevRuleContent(doc.content)
-    }catch(reason){setDevRuleError(readableError(reason,'开发规则读取失败（仅主帐号可用）'))}finally{setDevRuleLoading(false)}
+    }catch(reason){if(seq===devRuleLoadSeqRef.current)setDevRuleError(readableError(reason,'开发规则读取失败（仅主帐号可用）'))}finally{if(seq===devRuleLoadSeqRef.current)setDevRuleLoading(false)}
   },[])
   useEffect(()=>{if(devRuleModalOpen&&activeDevRuleKey)void loadDevRule(activeDevRuleKey)},[devRuleModalOpen,activeDevRuleKey,loadDevRule])
   useEffect(()=>installModalBrowserSuppression(document,(token,suppressed)=>{const bridge=window.desktop.browser as {setModalSuppressed?: (id:string,flag:boolean)=>Promise<void>};if(bridge.setModalSuppressed)void bridge.setModalSuppressed(token,suppressed).catch(()=>{})}),[])
@@ -2154,7 +2163,6 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [supplyErrorModal])
 
-  const [supplyGroup,setSupplyGroup]=useState('')
   const activateBrowserTab = (tab: BrowserTab) => {
     setPlatform(tab.platform)
     if(tab.group)setSupplyGroup(tab.group)
@@ -2668,7 +2676,7 @@ export function App() {
 
   return <div className="app-shell">
     <UpdateStatusPill />
-    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>setDevRuleModalOpen(false)} />
+    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>{setDevRuleScopeChoice(null);setDevRuleModalOpen(false)}} ruleOptions={collectRuleScopeOptions} onPageKeyChange={collectRuleScopeOptions?handleDevRuleScopeChange:undefined} />
     {updateHint && <div className="update-pill update-pill--info" role="status" aria-live="polite">
       <span>{updateHint}</span>
       <button type="button" className="update-pill-close" aria-label="关闭提示" onClick={() => setUpdateHint('')}>×</button>

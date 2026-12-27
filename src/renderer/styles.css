@@ -1058,6 +1058,11 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .dev-rule-modal-header code{padding:2px 8px;border-radius:6px;background:rgba(20,184,166,.1);color:#0f766e;font-size:12px}
 .dev-rule-close{border:none;background:transparent;font-size:26px;line-height:1;cursor:pointer;color:#64748b}
 .dev-rule-modal-hint{font-size:12px;color:#56706d;background:rgba(20,184,166,.07);border-radius:8px;padding:8px 12px;flex:none}
+.dev-rule-scope-bar{display:flex;align-items:center;gap:10px;flex:none;font-size:13px;color:#0f766e}
+.dev-rule-scope-bar label{font-weight:600;white-space:nowrap}
+.dev-rule-scope-bar select{padding:7px 12px;border:1px solid #c8dedb;border-radius:8px;background:#fff;color:#0f766e;font-size:13px;outline:none;cursor:pointer}
+.dev-rule-scope-bar select:focus{border-color:#14b8a6;box-shadow:0 0 0 3px rgba(20,184,166,.12)}
+.dev-rule-scope-bar select:disabled{opacity:.55;cursor:not-allowed}
 .dev-rule-modal-body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:2px 4px 6px 2px}
 .dev-rule-card,.dev-rule-new-card{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid #cde5e1;border-radius:12px;background:#fbfefe}
 .dev-rule-new-card{border-style:dashed;border-color:#8fd4cb;background:rgba(20,184,166,.03)}

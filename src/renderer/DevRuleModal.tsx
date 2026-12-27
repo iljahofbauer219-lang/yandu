@@ -14,6 +14,8 @@ export interface DevRuleModalProps {
   onOptimize: (draft: string) => Promise<string>
   onReload: () => void
   onClose: () => void
+  ruleOptions?: ReadonlyArray<{ pageKey: string; label: string }>
+  onPageKeyChange?: (pageKey: string) => void
 }
 
 interface CardDraft {
@@ -23,7 +25,7 @@ interface CardDraft {
 
 const editorRows = (body: string): number => Math.min(10, Math.max(3, body.split('\n').length + 1))
 
-export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loading, error, onSaveSection, onAppend, onOptimize, onReload, onClose }: DevRuleModalProps) {
+export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loading, error, onSaveSection, onAppend, onOptimize, onReload, onClose, ruleOptions, onPageKeyChange }: DevRuleModalProps) {
   const [drafts, setDrafts] = useState<Record<number, CardDraft>>({})
   const [savingIndex, setSavingIndex] = useState<number | null>(null)
   const [optimizingKey, setOptimizingKey] = useState<string | null>(null)
@@ -115,6 +117,14 @@ export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loadi
           </div>
           <button type="button" className="dev-rule-close" aria-label="关闭开发规则" onClick={onClose}>×</button>
         </header>
+        {ruleOptions && ruleOptions.length > 0 && onPageKeyChange ? (
+          <div className="dev-rule-scope-bar">
+            <label htmlFor="dev-rule-scope-select">规则范围</label>
+            <select id="dev-rule-scope-select" aria-label="规则范围" value={pageKey ?? ''} disabled={loading || savingIndex !== null} onChange={event => onPageKeyChange(event.target.value)}>
+              {ruleOptions.map(option => <option key={option.pageKey} value={option.pageKey}>{option.label}</option>)}
+            </select>
+          </div>
+        ) : null}
         {!pageKey ? (
           <div className="dev-rule-unconfigured">
             <b>本页暂未配置开发规则</b>

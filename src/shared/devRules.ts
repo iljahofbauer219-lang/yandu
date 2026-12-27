@@ -104,6 +104,18 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     relativePath: 'docs/dev-rules/collect-review.md',
     label: '货盘采集 → 正式入库'
   },
+  'collect-platform-gigacloud': {
+    pageKey: 'collect-platform-gigacloud',
+    fileName: 'collect-platform-gigacloud.md',
+    relativePath: 'docs/dev-rules/collect-platform-gigacloud.md',
+    label: '货盘采集 → 平台独立规则 → 大健云仓'
+  },
+  'collect-platform-saleyee': {
+    pageKey: 'collect-platform-saleyee',
+    fileName: 'collect-platform-saleyee.md',
+    relativePath: 'docs/dev-rules/collect-platform-saleyee.md',
+    label: '货盘采集 → 平台独立规则 → 赛盈'
+  },
   'my-pallet-all': {
     pageKey: 'my-pallet-all',
     fileName: 'my-pallet-all.md',
@@ -417,6 +429,8 @@ export interface DevRuleLocation {
   ebayTab?: string | null
   optimizeMode?: string | null
   subTab?: string | null
+  supplyGroup?: string | null
+  collectRuleScope?: 'public' | 'platform'
 }
 
 const EBAY_OPTIMIZE_RULE_MODES: Record<string, string> = {
@@ -505,6 +519,31 @@ const DIRECT_PAGE_RULE_PAGES: Record<string, string> = {
   publishing: 'publishing'
 }
 
+const COLLECT_PLATFORM_KEYS_BY_SUPPLY_GROUP: Record<string, string> = {
+  GIGACLOUD: 'collect-platform-gigacloud',
+  SALEYEE_NA: 'collect-platform-saleyee',
+  SALEYEE_EU: 'collect-platform-saleyee',
+  SALEYEE_AS: 'collect-platform-saleyee',
+  SALEYEE_OCE: 'collect-platform-saleyee',
+  SALEYEE_LATAM: 'collect-platform-saleyee',
+  SALEYEE_ME: 'collect-platform-saleyee'
+}
+
+export const COLLECT_PLATFORM_RULE_OPTIONS: ReadonlyArray<{ pageKey: string; label: string }> = [
+  { pageKey: 'collect-platform-gigacloud', label: '大健云仓' },
+  { pageKey: 'collect-platform-saleyee', label: '赛盈' }
+]
+
+export function resolveCollectPlatformRuleKey(supplyGroup?: string | null): string | null {
+  if (typeof supplyGroup !== 'string' || !supplyGroup) return null
+  return COLLECT_PLATFORM_KEYS_BY_SUPPLY_GROUP[supplyGroup] ?? null
+}
+
+export function isCollectPublicRuleKey(pageKey: string | null | undefined): boolean {
+  if (!pageKey) return false
+  return Object.values(COLLECT_PAGE_RULE_PAGES).includes(pageKey)
+}
+
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {
   if (location.page === 'ebay') {
     if (!location.ebayTab) return null
@@ -513,7 +552,10 @@ export function resolveDevRuleKey(location: DevRuleLocation): string | null {
     }
     return EBAY_TAB_RULE_PAGES[location.ebayTab] ?? null
   }
-  if (COLLECT_PAGE_RULE_PAGES[location.page]) return COLLECT_PAGE_RULE_PAGES[location.page]
+  if (COLLECT_PAGE_RULE_PAGES[location.page]) {
+    if (location.collectRuleScope === 'platform') return resolveCollectPlatformRuleKey(location.supplyGroup) ?? COLLECT_PAGE_RULE_PAGES[location.page]
+    return COLLECT_PAGE_RULE_PAGES[location.page]
+  }
   if (location.page === 'ie-browser' && location.subTab === 'nav-portal') return 'crossborder-nav-portal'
   if (DIRECT_PAGE_RULE_PAGES[location.page]) return DIRECT_PAGE_RULE_PAGES[location.page]
   if (location.page === 'online-advisor') return 'online-advisor'
