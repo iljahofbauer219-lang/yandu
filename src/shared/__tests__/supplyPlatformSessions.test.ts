@@ -15,6 +15,14 @@ describe('货盘平台会话罐隔离', () => {
     expect(supplySessionPartitionForUrl(PALLET_HOME_URLS.SALEYEE_EU)).toBe(supplySessionPartitionForUrl(PALLET_HOME_URLS.SALEYEE_NA))
     expect(supplyPartitionForGroup('SALEYEE_EU')).toBe(supplyPartitionForGroup('SALEYEE_NA'))
   })
+  it('6 个赛盈入口首页统一为 https://www.saleyee.com/ 且仍共用 saleyee.com 会话罐', () => {
+    const codes = ['SALEYEE_NA', 'SALEYEE_EU', 'SALEYEE_AS', 'SALEYEE_OCE', 'SALEYEE_LATAM', 'SALEYEE_ME']
+    for (const code of codes) {
+      expect(PALLET_HOME_URLS[code]).toBe('https://www.saleyee.com/')
+      expect(supplySessionPartitionForUrl(PALLET_HOME_URLS[code])).toBe('persist:supply-site:saleyee.com')
+      expect(supplyPartitionForGroup(code)).toBe('persist:supply-site:saleyee.com')
+    }
+  })
   it('多级后缀域名取注册域', () => {
     expect(supplySessionPartitionForUrl('https://home.droplatam.com.br/')).toBe('persist:supply-site:droplatam.com.br')
     expect(supplySessionPartitionForUrl('https://dcmshop.easyseller.com/')).toBe('persist:supply-site:easyseller.com')

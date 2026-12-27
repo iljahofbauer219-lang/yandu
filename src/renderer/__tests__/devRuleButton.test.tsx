@@ -173,7 +173,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     ]
     const specs = [
       { key: 'collect-platform-gigacloud', label: '货盘采集 → 平台独立规则 → 大健云仓', scope: "supplyGroup='GIGACLOUD'", needles: ['gigab2b.com', 'persist:supply:GIGACLOUD:default', 'startCollector', 'confirmCollector', 'collectGigaList', 'menu.collect.gigacloud', 'GIGA_INDEX'] },
-      { key: 'collect-platform-saleyee', label: '货盘采集 → 平台独立规则 → 赛盈', scope: "supplyGroup='SALEYEE_*'", needles: ['SALEYEE_NA', 'SALEYEE_EU', 'global.saleyee.com', 'saleyee.com', 'persist:supply-site:saleyee.com', 'COLLECTOR_ADAPTERS', '.goods_box', String.raw`-p\\d+\\.html$`, 'menu.collect.saleyeena'] }
+      { key: 'collect-platform-saleyee', label: '货盘采集 → 平台独立规则 → 赛盈', scope: "supplyGroup='SALEYEE_*'", needles: ['SALEYEE_NA', 'SALEYEE_EU', 'www.saleyee.com', 'saleyee.com', 'persist:supply-site:saleyee.com', 'COLLECTOR_ADAPTERS', '.goods_box', String.raw`-p\\d+\\.html$`, 'menu.collect.saleyeena'] }
     ]
     for (const { key, label, scope, needles } of specs) {
       const entry = DEV_RULE_REGISTRY[key]
