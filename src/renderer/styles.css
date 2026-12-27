@@ -25,6 +25,7 @@ body { background:var(--canvas); }
 .app-titlebar { grid-area:titlebar; position:relative; z-index:710; display:flex; align-items:center; justify-content:space-between; padding:0 12px; background:var(--yd-surface); border-bottom:1px solid var(--border-soft); -webkit-app-region:drag; }
 .app-titlebar-left { display:flex; align-items:center; gap:8px; margin-left:76px; min-width:0; }
 .version-chip { align-self:center; margin-right:8px; max-width:120px; padding:4px 8px; color:#1d4ed8; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; border:1px solid #bcd4f0; border-radius:var(--yd-radius-control); background:#f0f7ff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
+.version-chip--mismatch { max-width: none; color:#92400e; border-color:#f59e0b; background:#fef3c7; }
 .app-titlebar-left .build-stamp, .app-titlebar-left .ip-chip { margin-right:0; }
 .app-titlebar-title { font-size:13px; font-weight:600; color:var(--text-primary); letter-spacing:.02em; }
 .app-titlebar-actions { display:flex; align-items:center; gap:4px; -webkit-app-region:no-drag; }

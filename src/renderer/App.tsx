@@ -17,6 +17,7 @@ import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverAp
 import DevRuleModal from './DevRuleModal'
 import { installModalBrowserSuppression } from './modalSuppression'
 import { DEV_RULE_REGISTRY, resolveDevRuleKey } from '../shared/devRules'
+import { versionBaselineSuffix } from '../shared/versionBadge'
 import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
 import { MENU_PERMISSION_TREE, hasMenuAccess } from '../shared/menuPermissionTree'
@@ -2676,7 +2677,7 @@ export function App() {
       <div className="app-titlebar-left">
         <strong className="app-titlebar-title">砚都跨境</strong>
         {profile && <span className="operator-chip" title={`当前操作账号：${profile.name}（${profile.email}）`}>👤 {profile.name}</span>}
-        {mainStamp && <span className="version-chip" title={`运行构建 v${mainStamp.version}${mainStamp.hot ? '（热更）' : '（内置）'} · ${formatStampLocal(mainStamp.builtAt)}｜安装基线 v${mainStamp.installedVersion}${mainStamp.installedBuiltAt ? ` · ${formatStampLocal(mainStamp.installedBuiltAt)}` : ''}`}>v{mainStamp.version}</span>}
+        {mainStamp && <span className={mainStamp.version !== mainStamp.installedVersion ? 'version-chip version-chip--mismatch' : 'version-chip'} title={`运行构建 v${mainStamp.version}${mainStamp.hot ? '（热更）' : '（内置）'} · ${formatStampLocal(mainStamp.builtAt)}｜安装基线 v${mainStamp.installedVersion}${mainStamp.installedBuiltAt ? ` · ${formatStampLocal(mainStamp.installedBuiltAt)}` : ''}`}>v{mainStamp.version}{versionBaselineSuffix(mainStamp.version, mainStamp.installedVersion)}</span>}
         <button type="button" className="ip-chip" title={publicIp ? `${publicIp.ip} · ${publicIp.country}${publicIp.isVpn ? ' (VPN)' : ''} · 点击刷新` : '点击查询出口 IP'} disabled={publicIpLoading} onClick={() => refreshPublicIp()}>
           {publicIpLoading ? '⏳' : publicIp ? `🌐 ${publicIp.ip.includes(':') ? 'IPv6 网络' : publicIp.ip} · ${publicIp.country}${publicIp.isVpn ? ' (VPN)' : ''}` : '🌐 未知'}
         </button>
