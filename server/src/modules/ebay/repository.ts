@@ -6,6 +6,16 @@ import { ComplianceRepository } from '../compliance/repository.js'
 import { complianceCheckFingerprint } from '../compliance/engine.js'
 import type { ComplianceCheckRequest } from '../compliance/types.js'
 import { ebayCountryForMarketplace, rebuildEbayImageVisualReport, uniqueEbayImages } from './utils.js'
+import {
+  EBAY_VERSION_CONFLICT_MESSAGE,
+  computeEbayExternalStoreKey,
+  isEbayOptimisticConflict,
+  normalizeEbayLocalProductExtras,
+  normalizeEbayMarketplaceId,
+  shouldAcceptFirstSyncSnapshot,
+  stripEbayMediaLocalPaths
+} from './cloudSync.js'
+import type { EbayLocalProductExtrasData, EbayLocalProductRowExtras } from './cloudSync.js'
 import type {
   EbayAcceptanceBatch,
   EbayCategoryChange,
@@ -23,6 +33,7 @@ import type {
   EbayListing,
   EbayListingsReportImportResult,
   EbayLocalProduct,
+  EbayLocalProductRowMetaPatch,
   EbayLocalProductSnapshot,
   EbayLocalProductSnapshotInput,
   EbayMarketResearchDecisionRequest,
@@ -39,10 +50,23 @@ import type {
   EbayStoreCategory,
   EbayTitleDecision,
   EbayTitleDecisionInput,
+  EbayTitleStageDraftRecord,
   EbayTitleHandoff
 } from './types.js'
 
 type Db = PrismaClient | Prisma.TransactionClient
+
+function toJsonValue(value: unknown): Prisma.JsonValue {
+  return JSON.parse(JSON.stringify(value ?? null)) as Prisma.JsonValue
+}
+
+function toJsonObject(value: unknown): Prisma.JsonObject {
+  return (toJsonValue(value) || {}) as Prisma.JsonObject
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
 const CHECKPOINT_ACTIVE_STATUSES = ['RUNNING', 'PAUSED', 'INTERRUPTED', 'NEEDS_ATTENTION']
 
@@ -67,7 +91,7 @@ export class EbayRepository {
   // ---------------------------------------------------------------- 店铺扩展
 
   async getEbayStores(): Promise<EbayStore[]> {
-    const stores = await this.db.ebayStore.findMany({ where: { orgId: this.orgId }, orderBy: { createdAt: 'asc' } })
+    const stores = await this.db.ebayStore.findMany({ where: { orgId: this.orgId, mergedIntoStoreId: null }, orderBy: { createdAt: 'asc' } })
     if (!stores.length) return []
     const storeIds = stores.map(store => store.id)
     const credentials = await this.db.marketplaceAccountCredential.findMany({
@@ -94,9 +118,286 @@ export class EbayRepository {
         status: store.status as EbayStore['status'],
         lastSyncAt: store.lastSyncAt || undefined,
         syncError: store.syncError || undefined,
-        listingCount: countMap.get(store.id) || 0
+        listingCount: countMap.get(store.id) || 0,
+        externalStoreKey: store.externalStoreKey || undefined
       }
     })
+  }
+
+  /**
+   * 跨机解析同一家 eBay 店：按稳定 externalStoreKey 归一（登录名优先、sellerId 兜底），
+   * 多台机器各自建的本地不同名店铺非破坏归并到同一主店（主店取有权限候选中最早创建者）。
+   * 非破坏：loser 行只标 mergedIntoStoreId、externalStoreKey 置空，不物理删除店铺或凭据。
+   */
+  async resolveEbayCloudStore(input: {
+    name: string
+    loginUsername?: string
+    sellerId?: string
+    marketplaceId?: string
+    canCreate: boolean
+    storeScope: string[] | null
+  }): Promise<EbayStore> {
+    const key = computeEbayExternalStoreKey({ loginUsername: input.loginUsername, sellerId: input.sellerId, marketplaceId: input.marketplaceId })
+    if (!key) throw httpError(400, 'EXTERNAL_STORE_KEY_MISSING', '该店铺缺少 eBay 登录帐号或卖家 ID，暂不能跨机同步，请补全店铺登录信息')
+
+    const allStores = await this.db.ebayStore.findMany({ where: { orgId: this.orgId } })
+    const storeById = new Map(allStores.map(store => [store.id, store]))
+    const credentials = allStores.length
+      ? await this.db.marketplaceAccountCredential.findMany({ where: { orgId: this.orgId, accountId: { in: allStores.map(store => `ebay:${store.id}`) } } })
+      : []
+    const credentialMap = new Map(credentials.map(row => [row.accountId, row]))
+
+    const effectiveKeyOf = (store: (typeof allStores)[number]): string | null =>
+      store.externalStoreKey || computeEbayExternalStoreKey({
+        loginUsername: credentialMap.get(`ebay:${store.id}`)?.username,
+        sellerId: store.sellerId,
+        marketplaceId: store.marketplaceId
+      })
+
+    const rootOf = (start: (typeof allStores)[number]) => {
+      let current = start
+      for (let hop = 0; hop < 10 && current.mergedIntoStoreId; hop++) {
+        const next = storeById.get(current.mergedIntoStoreId)
+        if (!next || next.id === current.id) break
+        current = next
+      }
+      return current
+    }
+
+    const rootMap = new Map<string, (typeof allStores)[number]>()
+    for (const store of allStores) {
+      if (effectiveKeyOf(store) !== key) continue
+      const root = rootOf(store)
+      if (!root.mergedIntoStoreId) rootMap.set(root.id, root)
+    }
+    const activeRoots = Array.from(rootMap.values())
+
+    if (!activeRoots.length) {
+      if (!input.canCreate) throw httpError(403, 'STORE_CREATE_FORBIDDEN', '当前帐号没有新建店铺权限，请联系主帐号同步店铺或开通权限')
+      const id = randomUUID()
+      try {
+        await this.db.ebayStore.create({
+          data: {
+            id,
+            orgId: this.orgId,
+            name: (input.name || '').trim() || 'eBay 店铺',
+            sellerId: input.sellerId?.trim() || '待同步',
+            marketplaceId: normalizeEbayMarketplaceId(input.marketplaceId),
+            status: 'PENDING',
+            externalStoreKey: key
+          }
+        })
+        return await this.requireStoreDto(id)
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'P2002') throw error
+        const raced = await this.db.ebayStore.findFirst({ where: { orgId: this.orgId, externalStoreKey: key } })
+        if (raced) return this.requireStoreDto(rootOf(raced).id)
+        throw error
+      }
+    }
+
+    const pool = input.storeScope === null ? activeRoots : activeRoots.filter(store => input.storeScope!.includes(store.id))
+    if (!pool.length) throw httpError(403, 'STORE_ACCESS_DENIED', '当前帐号未被授权操作该店铺，请联系主帐号在成员管理中开通店铺权限')
+
+    pool.sort((a, b) => {
+      const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      return diff !== 0 ? diff : a.id.localeCompare(b.id)
+    })
+    const winner = pool[0]!
+    const losers = pool.slice(1)
+    const loserMap = new Map<string, (typeof allStores)[number]>(losers.map(store => [store.id, store]))
+    for (const store of allStores) {
+      if (store.mergedIntoStoreId && !loserMap.has(store.id) && rootOf(store).id === winner.id && effectiveKeyOf(store) === key) {
+        loserMap.set(store.id, store)
+      }
+    }
+
+    await this.inTx(async repo => {
+      for (const loser of loserMap.values()) {
+        await repo.consolidateStoreIntoWinner(winner.id, loser.id)
+        if (!loser.mergedIntoStoreId || loser.externalStoreKey) {
+          await repo.db.ebayStore.update({
+            where: { id: loser.id },
+            data: { externalStoreKey: null, mergedIntoStoreId: winner.id }
+          })
+        }
+      }
+      await repo.db.ebayStore.update({ where: { id: winner.id }, data: { externalStoreKey: key } })
+    })
+
+    return this.requireStoreDto(winner.id)
+  }
+
+  /** 已归并店铺的行读取/写入统一落到根店，兼容尚未刷新本地店铺映射的旧客户端 */
+  private async resolveStoreRootId(storeId: string): Promise<string> {
+    let currentId = storeId
+    for (let hop = 0; hop < 10; hop++) {
+      const row = await this.db.ebayStore.findFirst({ where: { id: currentId, orgId: this.orgId }, select: { mergedIntoStoreId: true } })
+      if (!row?.mergedIntoStoreId || row.mergedIntoStoreId === currentId) break
+      currentId = row.mergedIntoStoreId
+    }
+    return currentId
+  }
+
+  private async requireStoreDto(storeId: string): Promise<EbayStore> {
+    const found = (await this.getEbayStores()).find(store => store.id === storeId)
+    if (found) return found
+    const row = await this.db.ebayStore.findFirst({ where: { id: storeId, orgId: this.orgId } })
+    if (!row) throw httpError(404, 'STORE_NOT_FOUND', '店铺不存在')
+    const credential = await this.db.marketplaceAccountCredential.findFirst({ where: { accountId: `ebay:${row.id}` } })
+    return {
+      id: row.id, name: row.name, sellerId: row.sellerId, publicStoreUrl: row.publicStoreUrl || '',
+      publicStoreVerifiedAt: row.publicStoreVerifiedAt || undefined, loginUsername: credential?.username || '',
+      passwordSaved: Boolean(credential?.encryptedPassword), marketplaceId: row.marketplaceId,
+      status: row.status as EbayStore['status'], listingCount: 0, externalStoreKey: row.externalStoreKey || undefined
+    }
+  }
+
+  /** 在事务仓储实例上把 loser 店铺业务资产并入 winner（重复项新者胜），不调用 store.manage 等越权写接口 */
+  private async consolidateStoreIntoWinner(winnerId: string, loserId: string): Promise<void> {
+    if (winnerId === loserId) return
+    const orgId = this.orgId
+
+    const loserProducts = await this.db.ebayLocalProduct.findMany({ where: { orgId, storeId: loserId } })
+    for (const lLp of loserProducts) {
+      const wLp = await this.db.ebayLocalProduct.findFirst({
+        where: { orgId, storeId: winnerId, marketplaceId: lLp.marketplaceId, listingId: lLp.listingId }
+      })
+      if (!wLp) {
+        await this.db.ebayLocalProduct.update({ where: { id: lLp.id }, data: { storeId: winnerId } })
+        const snapshots = await this.db.ebayLocalProductSnapshot.findMany({ where: { orgId, localProductId: lLp.id } })
+        for (const snap of snapshots) {
+          const payload = isRecord(snap.payload) ? { ...snap.payload } : {}
+          const listing = isRecord(payload.sourceListing) ? { ...payload.sourceListing, storeId: winnerId } : payload.sourceListing
+          payload.sourceListing = listing
+          await this.db.ebayLocalProductSnapshot.update({ where: { id: snap.id }, data: { payload: toJsonObject(payload) } })
+        }
+      } else {
+        if (isEbayOptimisticConflict(String(lLp.updatedAt), String(wLp.updatedAt)) && lLp.latestSnapshotId) {
+          const lSnap = await this.db.ebayLocalProductSnapshot.findFirst({ where: { id: lLp.latestSnapshotId } })
+          if (lSnap) {
+            const snapshotId = randomUUID()
+            const version = wLp.versionCount + 1
+            const basePayload = isRecord(lSnap.payload) ? lSnap.payload : {}
+            const listing = isRecord(basePayload.sourceListing) ? { ...basePayload.sourceListing, storeId: winnerId } : undefined
+            const snapshotPayload = { ...basePayload, ...(listing ? { sourceListing: listing } : {}), id: snapshotId, localProductId: wLp.id, version }
+            await this.db.ebayLocalProductSnapshot.create({
+              data: { id: snapshotId, orgId, localProductId: wLp.id, version, payload: toJsonObject(snapshotPayload), contentHash: lSnap.contentHash, capturedAt: lSnap.capturedAt }
+            })
+            const mediaRows = await this.db.ebayLocalProductMedia.findMany({ where: { orgId, snapshotId: lSnap.id } })
+            if (mediaRows.length) {
+              await this.db.ebayLocalProductMedia.createMany({
+                data: mediaRows.map(row => ({
+                  id: randomUUID(), mediaKey: row.mediaKey, orgId, snapshotId, mediaType: row.mediaType,
+                  sortOrder: row.sortOrder, remoteUrl: row.remoteUrl, localPath: '', mimeType: row.mimeType,
+                  width: row.width, height: row.height, fileSize: row.fileSize || 0, sha256: row.sha256, downloadStatus: row.downloadStatus
+                }))
+              })
+            }
+            await this.db.ebayLocalProduct.update({
+              where: { id: wLp.id },
+              data: {
+                categoryId: lLp.categoryId, categoryName: lLp.categoryName, title: lLp.title, status: lLp.status,
+                versionCount: version, latestSnapshotId: snapshotId, downloadedAt: lLp.downloadedAt, updatedAt: lLp.updatedAt,
+                extras: toJsonValue(lLp.extras ?? wLp.extras ?? {}) as Prisma.InputJsonValue
+              }
+            })
+          }
+        }
+        await this.db.ebayLocalProduct.delete({ where: { id: lLp.id } })
+      }
+    }
+
+    interface SimpleRowDelegate {
+      findMany: (args?: Record<string, unknown>) => Promise<Array<Record<string, any>>>
+      findFirst: (args?: Record<string, unknown>) => Promise<Record<string, any> | null>
+      update: (args: Record<string, unknown>) => Promise<unknown>
+      delete: (args: Record<string, unknown>) => Promise<unknown>
+    }
+    const draftPairs: Array<{ model: SimpleRowDelegate; matchSource: boolean }> = [
+      { model: this.db.ebayOptimizationDraft as unknown as SimpleRowDelegate, matchSource: false },
+      { model: this.db.ebayTitleDecision as unknown as SimpleRowDelegate, matchSource: false },
+      { model: this.db.ebayContentOptimizationRecord as unknown as SimpleRowDelegate, matchSource: false },
+      { model: this.db.ebayTitleStageDraft as unknown as SimpleRowDelegate, matchSource: true }
+    ]
+    for (const { model, matchSource } of draftPairs) {
+      const loserRows = await model.findMany({ where: { orgId, storeId: loserId } })
+      for (const lRow of loserRows) {
+        const whereWinner: Record<string, unknown> = { orgId, storeId: winnerId, listingId: lRow.listingId }
+        if (matchSource) whereWinner.source = lRow.source
+        const wRow = await model.findFirst({ where: whereWinner })
+        const fixPayload = (raw: unknown, rowId: string) => {
+          const p: Record<string, unknown> = isRecord(raw) ? { ...raw } : {}
+          p.storeId = winnerId
+          if (typeof p.id === 'string') p.id = rowId
+          if (isRecord(p.listing)) p.listing = { ...p.listing, storeId: winnerId }
+          return toJsonObject(p)
+        }
+        const lNewer = wRow ? isEbayOptimisticConflict(String(lRow.updatedAt), String(wRow.updatedAt)) : false
+        if (!wRow) {
+          await model.update({ where: { id: lRow.id }, data: { storeId: winnerId, payload: fixPayload(lRow.payload, String(lRow.id)) } })
+        } else {
+          if (lNewer) {
+            const data: Record<string, unknown> = { payload: fixPayload(lRow.payload, String(wRow.id)), updatedAt: lRow.updatedAt }
+            if (lRow.status !== undefined) data.status = lRow.status
+            if (lRow.selectedTitle !== undefined) data.selectedTitle = lRow.selectedTitle
+            if (lRow.fingerprint !== undefined) data.fingerprint = lRow.fingerprint
+            await model.update({ where: { id: wRow.id }, data })
+          }
+          await model.delete({ where: { id: lRow.id } })
+        }
+      }
+    }
+
+    const loserListings = await this.db.ebayListing.findMany({ where: { orgId, storeId: loserId } })
+    for (const lL of loserListings) {
+      const wL = await this.db.ebayListing.findFirst({
+        where: { orgId, storeId: winnerId, marketplaceId: lL.marketplaceId, listingId: lL.listingId }
+      })
+      if (!wL) {
+        const payload = isRecord(lL.payload) ? { ...lL.payload, storeId: winnerId } : lL.payload
+        await this.db.ebayListing.update({ where: { id: lL.id }, data: { storeId: winnerId, payload: toJsonObject(payload) } })
+      } else {
+        if (isEbayOptimisticConflict(String(lL.updatedAt), String(wL.updatedAt))) {
+          const payload = isRecord(lL.payload) ? { ...lL.payload, id: wL.id, storeId: winnerId } : lL.payload
+          await this.db.ebayListing.update({
+            where: { id: wL.id },
+            data: {
+              sku: lL.sku, title: lL.title, price: lL.price, currency: lL.currency, quantity: lL.quantity,
+              imageUrl: lL.imageUrl, categoryId: lL.categoryId, categoryName: lL.categoryName,
+              status: lL.status, viewUrl: lL.viewUrl, updatedAt: lL.updatedAt, payload: toJsonObject(payload)
+            }
+          })
+        }
+        await this.db.ebayListing.delete({ where: { id: lL.id } })
+      }
+    }
+
+    const loserSyncStates = await this.db.ebayListingSyncState.findMany({ where: { orgId, storeId: loserId } })
+    for (const lS of loserSyncStates) {
+      const wS = await this.db.ebayListingSyncState.findFirst({ where: { orgId, storeId: winnerId, listingId: lS.listingId } })
+      if (!wS) {
+        await this.db.ebayListingSyncState.update({ where: { id: lS.id }, data: { storeId: winnerId } })
+      } else {
+        const lNewer = isEbayOptimisticConflict(String(lS.updatedAt), String(wS.updatedAt))
+        const merged = lNewer
+          ? { ...(isRecord(wS.payload) ? wS.payload : {}), ...(isRecord(lS.payload) ? lS.payload : {}) }
+          : { ...(isRecord(lS.payload) ? lS.payload : {}), ...(isRecord(wS.payload) ? wS.payload : {}) }
+        await this.db.ebayListingSyncState.update({
+          where: { id: wS.id },
+          data: { payload: toJsonObject(merged), updatedAt: lNewer ? lS.updatedAt : wS.updatedAt }
+        })
+        await this.db.ebayListingSyncState.delete({ where: { id: lS.id } })
+      }
+    }
+
+    const loserGrants = await this.db.userStoreGrant.findMany({ where: { storeId: loserId } })
+    for (const grant of loserGrants) {
+      const existing = await this.db.userStoreGrant.findFirst({ where: { userId: grant.userId, storeId: winnerId } })
+      const loserKey = { userId_storeId: { userId: grant.userId, storeId: loserId } }
+      if (existing) await this.db.userStoreGrant.delete({ where: loserKey })
+      else await this.db.userStoreGrant.update({ where: loserKey, data: { storeId: winnerId } })
+    }
   }
 
   private async requireStore(storeId: string) {
@@ -108,9 +409,17 @@ export class EbayRepository {
   async createEbayStore(name: string, username: string, encryptedPassword: string, marketplaceId = 'EBAY_US'): Promise<EbayStore> {
     const id = randomUUID()
     const now = new Date().toISOString()
+    const externalStoreKey = computeEbayExternalStoreKey({ loginUsername: username, marketplaceId })
+    if (externalStoreKey) {
+      const existing = await this.db.ebayStore.findFirst({ where: { orgId: this.orgId, externalStoreKey, mergedIntoStoreId: null } })
+      if (existing) {
+        const dto = (await this.getEbayStores()).find(item => item.id === existing.id)
+        if (dto) return dto
+      }
+    }
     await this.inTx(async repo => {
       await repo.db.ebayStore.create({
-        data: { id, orgId: repo.orgId, name, sellerId: '待同步', marketplaceId, status: 'PENDING' }
+        data: { id, orgId: repo.orgId, name, sellerId: '待同步', marketplaceId, status: 'PENDING', externalStoreKey: externalStoreKey || null }
       })
       await repo.db.marketplaceAccountCredential.create({
         data: { accountId: `ebay:${id}`, orgId: repo.orgId, platformCode: 'EBAY', username, encryptedPassword, automationMode: 'AUTO_FILL', updatedAt: now }
@@ -858,8 +1167,9 @@ export class EbayRepository {
   // ---------------------------------------------------------------- 本地产品库 / 快照
 
   async getEbayLocalProducts(storeId?: string): Promise<EbayLocalProduct[]> {
+    const scopedStoreId = storeId && storeId !== 'all' ? await this.resolveStoreRootId(storeId) : undefined
     const products = await this.db.ebayLocalProduct.findMany({
-      where: { orgId: this.orgId, ...(storeId && storeId !== 'all' ? { storeId } : {}) },
+      where: { orgId: this.orgId, stageRemovedAt: '', ...(scopedStoreId ? { storeId: scopedStoreId } : {}) },
       orderBy: { updatedAt: 'desc' }
     })
     if (!products.length) return []
@@ -871,6 +1181,7 @@ export class EbayRepository {
     return products
       .filter(product => snapshotMap.has(product.latestSnapshotId))
       .map(product => ({
+        ...normalizeEbayLocalProductExtras(product.extras as unknown as EbayLocalProductRowExtras | null),
         id: product.id,
         storeId: product.storeId,
         marketplaceId: product.marketplaceId,
@@ -903,6 +1214,7 @@ export class EbayRepository {
     })
     if (!snapshot) return null
     return {
+      ...normalizeEbayLocalProductExtras(product.extras as unknown as EbayLocalProductRowExtras | null),
       id: product.id,
       storeId: product.storeId,
       marketplaceId: product.marketplaceId,
@@ -928,12 +1240,44 @@ export class EbayRepository {
   }
 
   async saveEbayLocalProductSnapshot(input: EbayLocalProductSnapshotInput): Promise<EbayLocalProduct> {
-    const listing = input.listing
-    const localProductId = await this.inTx(async repo => {
+    return (await this.syncEbayLocalProductSnapshot(input)).product
+  }
+
+  /** 跨机快照同步：localPath 不落云（仅远端引用/storageKey），支持乐观锁 baseUpdatedAt、首次同步新者胜与 contentHash 幂等 */
+  async syncEbayLocalProductSnapshot(
+    input: EbayLocalProductSnapshotInput,
+    options?: { baseUpdatedAt?: string | null; firstSync?: boolean; extras?: EbayLocalProductRowExtras }
+  ): Promise<{ outcome: 'created' | 'updated' | 'unchanged' | 'skipped-older' | 'conflict'; product: EbayLocalProduct }> {
+    const rootStoreId = await this.resolveStoreRootId(input.listing.storeId)
+    const listing = rootStoreId === input.listing.storeId ? input.listing : { ...input.listing, storeId: rootStoreId }
+    const cleanMedia = stripEbayMediaLocalPaths(input.media)
+    const txResult = await this.inTx(async repo => {
       const existing = await repo.db.ebayLocalProduct.findFirst({
-        where: { orgId: repo.orgId, storeId: listing.storeId, marketplaceId: listing.marketplaceId, listingId: listing.listingId },
-        select: { id: true, versionCount: true }
+        where: { orgId: repo.orgId, storeId: listing.storeId, marketplaceId: listing.marketplaceId, listingId: listing.listingId }
       })
+      if (existing && !options?.firstSync && isEbayOptimisticConflict(existing.updatedAt, options?.baseUpdatedAt)) {
+        return { outcome: 'conflict' as const, localProductId: existing.id }
+      }
+      if (existing && options?.firstSync && !shouldAcceptFirstSyncSnapshot(existing.updatedAt, input.capturedAt)) {
+        return { outcome: 'skipped-older' as const, localProductId: existing.id }
+      }
+
+      const extras = options?.extras !== undefined
+        ? normalizeEbayLocalProductExtras({ ...normalizeEbayLocalProductExtras(existing?.extras as unknown as EbayLocalProductRowExtras | null), ...options.extras })
+        : normalizeEbayLocalProductExtras(existing?.extras as unknown as EbayLocalProductRowExtras | null)
+      const extrasJson = toJsonObject(extras)
+
+      if (existing && existing.stageRemovedAt === '' && existing.extras !== undefined) {
+        const latestSnap = await repo.db.ebayLocalProductSnapshot.findFirst({
+          where: { id: existing.latestSnapshotId, orgId: repo.orgId },
+          select: { contentHash: true }
+        })
+        const sameExtras = JSON.stringify(toJsonValue(normalizeEbayLocalProductExtras(existing.extras as unknown as EbayLocalProductRowExtras | null))) === JSON.stringify(toJsonValue(extras))
+        if (latestSnap?.contentHash === input.contentHash && sameExtras) {
+          return { outcome: 'unchanged' as const, localProductId: existing.id }
+        }
+      }
+
       const localProductId = existing?.id || randomUUID()
       const snapshotId = randomUUID()
       const version = (existing?.versionCount || 0) + 1
@@ -944,7 +1288,7 @@ export class EbayRepository {
         version,
         sourceListing: listing,
         details: input.details,
-        media: input.media,
+        media: cleanMedia,
         completeness: input.completeness,
         missingFields: input.missingFields,
         contentHash: input.contentHash,
@@ -965,7 +1309,9 @@ export class EbayRepository {
           versionCount: version,
           latestSnapshotId: snapshotId,
           downloadedAt: input.capturedAt,
-          updatedAt: input.capturedAt
+          updatedAt: input.capturedAt,
+          stageRemovedAt: '',
+          extras: extrasJson
         },
         update: {
           categoryId: listing.categoryId,
@@ -975,7 +1321,9 @@ export class EbayRepository {
           versionCount: version,
           latestSnapshotId: snapshotId,
           downloadedAt: input.capturedAt,
-          updatedAt: input.capturedAt
+          updatedAt: input.capturedAt,
+          stageRemovedAt: '',
+          extras: extrasJson
         }
       })
       await repo.db.ebayLocalProductSnapshot.create({
@@ -989,10 +1337,9 @@ export class EbayRepository {
           capturedAt: input.capturedAt
         }
       })
-      if (input.media.length) {
+      if (cleanMedia.length) {
         await repo.db.ebayLocalProductMedia.createMany({
-          data: input.media.map(media => ({
-            // id 是代理键：逻辑媒体 id 会被下一版快照继承复用，直接当主键会撞 P2002 使整次编辑失败
+          data: cleanMedia.map(media => ({
             id: randomUUID(),
             mediaKey: media.id,
             orgId: repo.orgId,
@@ -1000,7 +1347,7 @@ export class EbayRepository {
             mediaType: media.mediaType,
             sortOrder: media.sortOrder,
             remoteUrl: media.remoteUrl,
-            localPath: media.localPath,
+            localPath: '',
             mimeType: media.mimeType,
             width: media.width,
             height: media.height,
@@ -1010,17 +1357,159 @@ export class EbayRepository {
           }))
         })
       }
-      return localProductId
+      return { outcome: (existing ? 'updated' : 'created') as 'updated' | 'created', localProductId }
     })
-    const product = (await this.getEbayLocalProducts(listing.storeId)).find(item => item.id === localProductId)
+    const product = await this.getEbayLocalProduct(txResult.localProductId)
     if (!product) throw httpError(500, 'LOCAL_PRODUCT_SAVE_FAILED', '本地产品保存失败')
-    return product
+    return { outcome: txResult.outcome, product }
   }
 
-  async removeEbayLocalProduct(localProductId: string) {
+  /** 本地产品行级元数据同步（stageRemovedAt 互斥标记、平台类目/核心词/publishRef/中文标题/草稿数量等 extras） */
+  async updateEbayLocalProductRowMeta(
+    localProductId: string,
+    patch: EbayLocalProductRowMetaPatch,
+    baseUpdatedAt?: string | null
+  ): Promise<{ outcome: 'updated' | 'conflict'; product: EbayLocalProduct }> {
+    const row = await this.db.ebayLocalProduct.findFirst({ where: { id: localProductId, orgId: this.orgId } })
+    if (!row) throw httpError(404, 'LOCAL_PRODUCT_NOT_FOUND', '本地产品不存在或已删除')
+    if (isEbayOptimisticConflict(row.updatedAt, baseUpdatedAt)) {
+      const current = await this.getEbayLocalProduct(localProductId)
+      if (!current) throw httpError(404, 'LOCAL_PRODUCT_NOT_FOUND', '本地产品不存在或已删除')
+      return { outcome: 'conflict', product: current }
+    }
+
+    const merged = { ...normalizeEbayLocalProductExtras(row.extras as unknown as EbayLocalProductRowExtras | null) } as Record<string, unknown>
+    const extraKeys: Array<keyof EbayLocalProductRowMetaPatch> = [
+      'platformCategoryId', 'platformCategoryName', 'coreTermZh', 'coreTermEn', 'publishRef',
+      'draftSavedAt', 'titleZh', 'titleZhAt', 'draftQuantity', 'draftQuantityAt'
+    ]
+    for (const key of extraKeys) {
+      if (patch[key] !== undefined) merged[key] = patch[key]
+    }
+    const extrasJson = toJsonObject(normalizeEbayLocalProductExtras(merged as EbayLocalProductRowExtras))
+    const data: Record<string, unknown> = { extras: extrasJson, updatedAt: new Date().toISOString() }
+    if (patch.categoryId !== undefined) data.categoryId = patch.categoryId
+    if (patch.categoryName !== undefined) data.categoryName = patch.categoryName
+    if (patch.stageRemovedAt !== undefined) data.stageRemovedAt = patch.stageRemovedAt
+
+    await this.db.ebayLocalProduct.update({ where: { id: localProductId }, data })
+
+    if ((patch.categoryId !== undefined || patch.categoryName !== undefined) && row.latestSnapshotId) {
+      const snap = await this.db.ebayLocalProductSnapshot.findFirst({ where: { id: row.latestSnapshotId, orgId: this.orgId } })
+      if (snap && isRecord(snap.payload)) {
+        const payload = { ...snap.payload }
+        if (isRecord(payload.sourceListing)) {
+          payload.sourceListing = {
+            ...payload.sourceListing,
+            ...(patch.categoryId !== undefined ? { categoryId: patch.categoryId } : {}),
+            ...(patch.categoryName !== undefined ? { categoryName: patch.categoryName } : {})
+          }
+        }
+        await this.db.ebayLocalProductSnapshot.update({ where: { id: snap.id }, data: { payload: toJsonObject(payload) } })
+      }
+    }
+
+    const product = await this.getEbayLocalProduct(localProductId)
+    if (!product) throw httpError(500, 'LOCAL_PRODUCT_SAVE_FAILED', '本地产品保存失败')
+    return { outcome: 'updated', product }
+  }
+
+  async removeEbayLocalProduct(localProductId: string, baseUpdatedAt?: string | null) {
+    if (baseUpdatedAt !== undefined) {
+      const row = await this.db.ebayLocalProduct.findFirst({ where: { id: localProductId, orgId: this.orgId } })
+      if (!row) throw httpError(404, 'LOCAL_PRODUCT_NOT_FOUND', '本地产品不存在或已删除')
+      if (isEbayOptimisticConflict(row.updatedAt, baseUpdatedAt)) {
+        throw httpError(409, 'VERSION_CONFLICT', EBAY_VERSION_CONFLICT_MESSAGE)
+      }
+    }
     const result = await this.db.ebayLocalProduct.deleteMany({ where: { id: localProductId, orgId: this.orgId } })
     if (!result.count) throw httpError(404, 'LOCAL_PRODUCT_NOT_FOUND', '本地产品不存在或已删除')
     return true
+  }
+
+  // ---------------------------------------------------------------- 跨机标题阶段草稿与列表级采纳/假设状态
+
+  async getEbayTitleStageDrafts(storeId: string, listingId?: string): Promise<EbayTitleStageDraftRecord[]> {
+    const rows = await this.db.ebayTitleStageDraft.findMany({
+      where: { orgId: this.orgId, storeId, ...(listingId ? { listingId } : {}) },
+      orderBy: { updatedAt: 'desc' }
+    })
+    return rows.map(row => row.payload as unknown as EbayTitleStageDraftRecord)
+  }
+
+  async saveEbayTitleStageDraft(
+    input: Partial<EbayTitleStageDraftRecord> & { storeId: string; listingId: string; source: 'ORIGINAL_FACTS' | 'MARKET' },
+    baseUpdatedAt?: string | null
+  ): Promise<{ outcome: 'saved' | 'conflict'; draft: EbayTitleStageDraftRecord }> {
+    await this.requireStore(input.storeId)
+    const existing = await this.db.ebayTitleStageDraft.findFirst({
+      where: { orgId: this.orgId, storeId: input.storeId, listingId: input.listingId, source: input.source }
+    })
+    if (existing && isEbayOptimisticConflict(existing.updatedAt, baseUpdatedAt)) {
+      return { outcome: 'conflict', draft: existing.payload as unknown as EbayTitleStageDraftRecord }
+    }
+    const now = new Date().toISOString()
+    const draft: EbayTitleStageDraftRecord = {
+      ...input,
+      id: existing?.id || input.id || randomUUID(),
+      fingerprint: input.fingerprint ?? (existing?.fingerprint || ''),
+      selectedTitle: input.selectedTitle ?? (existing?.selectedTitle || ''),
+      result: input.result !== undefined ? input.result : (existing ? (existing.payload as Record<string, unknown>).result : {}),
+      translations: input.translations || (existing ? ((existing.payload as Record<string, unknown>).translations as Record<string, string> || {}) : {}),
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    }
+    await this.db.ebayTitleStageDraft.upsert({
+      where: { storeId_listingId_source: { storeId: draft.storeId, listingId: draft.listingId, source: draft.source } },
+      create: {
+        id: draft.id, orgId: this.orgId, storeId: draft.storeId, listingId: draft.listingId, source: draft.source,
+        fingerprint: draft.fingerprint, selectedTitle: draft.selectedTitle,
+        payload: toJsonObject(draft), createdAt: draft.createdAt, updatedAt: draft.updatedAt
+      },
+      update: {
+        fingerprint: draft.fingerprint, selectedTitle: draft.selectedTitle,
+        payload: toJsonObject(draft), updatedAt: draft.updatedAt
+      }
+    })
+    return { outcome: 'saved', draft }
+  }
+
+  async getEbayListingSyncStates(storeId?: string): Promise<Array<Record<string, unknown> & { storeId: string; listingId: string; updatedAt: string }>> {
+    const rows = await this.db.ebayListingSyncState.findMany({
+      where: { orgId: this.orgId, ...(storeId ? { storeId } : {}) },
+      orderBy: { updatedAt: 'desc' }
+    })
+    return rows.map(row => ({
+      ...(isRecord(row.payload) ? row.payload : {}),
+      storeId: row.storeId,
+      listingId: row.listingId,
+      updatedAt: row.updatedAt
+    }))
+  }
+
+  /** 列表级图片采纳/利润假设同步：只覆盖本次提供的字段，另一字段保留，避免两页互相冲掉 */
+  async saveEbayListingSyncState(
+    input: { storeId: string; listingId: string; imageSimplified?: unknown; profitAssumptions?: unknown },
+    baseUpdatedAt?: string | null
+  ): Promise<{ outcome: 'saved' | 'conflict'; state: Record<string, unknown> & { storeId: string; listingId: string; updatedAt: string } }> {
+    await this.requireStore(input.storeId)
+    const existing = await this.db.ebayListingSyncState.findFirst({
+      where: { orgId: this.orgId, storeId: input.storeId, listingId: input.listingId }
+    })
+    if (existing && isEbayOptimisticConflict(existing.updatedAt, baseUpdatedAt)) {
+      const state = { ...(isRecord(existing.payload) ? existing.payload : {}), storeId: existing.storeId, listingId: existing.listingId, updatedAt: existing.updatedAt }
+      return { outcome: 'conflict', state }
+    }
+    const merged: Record<string, unknown> = { ...(existing && isRecord(existing.payload) ? existing.payload : {}) }
+    if (input.imageSimplified !== undefined) merged.imageSimplified = input.imageSimplified
+    if (input.profitAssumptions !== undefined) merged.profitAssumptions = input.profitAssumptions
+    const updatedAt = new Date().toISOString()
+    await this.db.ebayListingSyncState.upsert({
+      where: { storeId_listingId: { storeId: input.storeId, listingId: input.listingId } },
+      create: { id: randomUUID(), orgId: this.orgId, storeId: input.storeId, listingId: input.listingId, payload: toJsonObject(merged), updatedAt },
+      update: { payload: toJsonObject(merged), updatedAt }
+    })
+    return { outcome: 'saved', state: { ...merged, storeId: input.storeId, listingId: input.listingId, updatedAt } }
   }
 
   // ---------------------------------------------------------------- 图片视觉检查
@@ -1402,18 +1891,34 @@ export class EbayRepository {
   }
 
   async saveEbayOptimizationDraft(input: EbayOptimizationDraftInput): Promise<EbayOptimizationDraft> {
+    return (await this.syncEbayOptimizationDraft(input)).draft
+  }
+
+  /** 优品/优化草稿同步写入（带可选乐观锁）：冲突时不落库、原样返回云端最新草稿供调用方核对 */
+  async syncEbayOptimizationDraft(input: EbayOptimizationDraftInput, baseUpdatedAt?: string | null): Promise<{ outcome: 'saved' | 'conflict'; draft: EbayOptimizationDraft }> {
+    const cleanInput = { ...(input as unknown as Record<string, unknown>) }
+    delete cleanInput.baseUpdatedAt
+    const typedInput = cleanInput as unknown as EbayOptimizationDraftInput
     const existing = await this.db.ebayOptimizationDraft.findFirst({
-      where: { orgId: this.orgId, storeId: input.storeId, listingId: input.listingId },
-      select: { id: true, createdAt: true }
+      where: { orgId: this.orgId, storeId: typedInput.storeId, listingId: typedInput.listingId }
     })
+    if (existing && isEbayOptimisticConflict(existing.updatedAt, baseUpdatedAt)) {
+      return { outcome: 'conflict', draft: existing.payload as unknown as EbayOptimizationDraft }
+    }
     const now = new Date().toISOString()
-    const draft: EbayOptimizationDraft = { ...input, id: existing?.id || randomUUID(), status: 'PREMIUM', createdAt: existing?.createdAt || now, updatedAt: now }
+    const draft: EbayOptimizationDraft = {
+      ...typedInput,
+      id: existing?.id || randomUUID(),
+      status: 'PREMIUM',
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    }
     await this.db.ebayOptimizationDraft.upsert({
       where: { storeId_listingId: { storeId: draft.storeId, listingId: draft.listingId } },
-      create: { id: draft.id, orgId: this.orgId, storeId: draft.storeId, listingId: draft.listingId, status: draft.status, payload: draft as unknown as Prisma.JsonObject, createdAt: draft.createdAt, updatedAt: draft.updatedAt },
-      update: { status: draft.status, payload: draft as unknown as Prisma.JsonObject, updatedAt: draft.updatedAt }
+      create: { id: draft.id, orgId: this.orgId, storeId: draft.storeId, listingId: draft.listingId, status: draft.status, payload: toJsonObject(draft), createdAt: draft.createdAt, updatedAt: draft.updatedAt },
+      update: { status: draft.status, payload: toJsonObject(draft), updatedAt: draft.updatedAt }
     })
-    return draft
+    return { outcome: 'saved', draft }
   }
 
   /**

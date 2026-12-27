@@ -4,7 +4,7 @@
 
 主帐号可在应用顶栏「设置」右侧的「开发规则」按钮查看与修改各功能页的流程框架规则。规则真值源保存在仓库 `docs/dev-rules/<pageKey>.md`（前端入口映射定义在 `src/shared/devRules.ts`）。
 
-1. **修改任何已配置功能页相关代码前（含渲染层、主进程、共享规则模块），必须先完整读取该页对应的 `docs/dev-rules/*.md` 文件**，并在实现与自检中严格遵守其中的流程、事实源、门禁与禁止事项，不得凭通用习惯偏离本页既定规则。货盘采集平台专属逻辑（平台入口/域名会话/适配器提取差异）还须遵守对应平台独立规则（`collect-platform-*`）：改平台专属代码须同读公共规则+本平台规则；改规则只写本平台文件，不得把单平台规则写进 7 篇公共规则或其它平台规则文件。
+1. **修改任何已配置功能页相关代码前（含渲染层、主进程、共享规则模块），必须先完整读取该页对应的 `docs/dev-rules/*.md` 文件**，并在实现与自检中严格遵守其中的流程、事实源、门禁与禁止事项，不得凭通用习惯偏离本页既定规则。货盘采集平台专属逻辑（平台入口/域名会话/适配器提取差异）还须遵守对应平台独立规则（`collect-platform-*`）：改平台专属代码须同读公共规则+本平台规则；改规则只写本平台文件，不得把单平台规则写进 7 篇公共规则或其它平台规则文件。**eBay 跨机云同步总纲同读约定**：修改 AI跨境（eBay平台）本地产品（`ebay-local`）、AI优化 5 模式（`ebay-title`/`ebay-content`/`ebay-image`/`ebay-video`/`ebay-pricing`）、优品仓库（`ebay-premium`）、线上发布（`ebay-publish`）、线上产品（`ebay-library`）共 9 页相关代码（含渲染层、主进程、preload、共享模块与服务端 ebay 同步接口）时，除本页规则外必须同时完整阅读并遵守 `docs/dev-rules/ebay-cloud-sync.md`（店铺跨机身份归并、服务端真源与乐观锁、媒体同步回填 `localPath`、定时调度开关留本机等）；上述 9 页弹窗内可下拉切换「当前页规则 / 跨机云同步总纲」。
 2. 若用户的新指令与本页开发规则冲突，先向用户列出「旧条款 vs 新条款」对照并给出三选一：①单卡替换旧条款 ②并存追加新节并注明对旧条的例外 ③本次特例不改规则文件（只改代码）；用户确认修改规则后必须同步写盘对应的 `docs/dev-rules/*.md`（不要只改代码不改规则文件）。
 3. 新增页面规则时：在 `src/shared/devRules.ts` 的 `DEV_RULE_REGISTRY` 注册 pageKey 与 `.md` 文件名、补充 `resolveDevRuleKey` 映射（货盘平台独立规则另用 `resolveCollectPlatformRuleKey` 按 `supplyGroup` 归一，经弹窗内平台下拉切换编辑，`resolveDevRuleKey` 默认仍返回公共规则 key），并在下表登记；同时把规则真值文件 `docs/dev-rules/<pageKey>.md` 一并提交版本库（提交需用户口令）。
 4. **新规则沉淀与冲突保存（AI 开发对话中主动提示）**：在帮用户开发或修复的过程中，一旦识别到可沉淀为长期约束的新规则（如用户纠正流程、强调门禁、明确禁止事项），或与现有规则文件冲突的口径，必须主动在对话中提示，不得默默只改代码或直接落盘：
@@ -85,6 +85,7 @@
 | `ai-video-home` | AI视频 → 栏目首页（`page='ai-video'`，Watch Skill / Resource2Skill 入口，外层权限 `menu.video`） | `docs/dev-rules/ai-video-home.md` |
 | `catalog` | 货盘采集 → 目录管理（`page='catalog'`，组件 `CatalogManager`，从 1688/大健云仓货盘工作台「目录管理」进入） | `docs/dev-rules/catalog.md` |
 | `publishing` | AI发布工作台（`page='publishing'`，组件 `PublishingWorkspace`，从入库/采购页「查看AI发布」等入口进入） | `docs/dev-rules/publishing.md` |
+| `ebay-cloud-sync` | AI跨境（eBay平台）（`page='ebay'`）→ 跨机云同步总纲（9 个 eBay 业务页同读公共约束，弹窗内下拉切换或 `subTab='cloud-sync'` 映射） | `docs/dev-rules/ebay-cloud-sync.md` |
 
 ## 常用校验命令
 

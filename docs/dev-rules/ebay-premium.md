@@ -44,3 +44,9 @@
 - 所有失败经 `readableError` / `reportEbayFailure` 中文上屏并给出可操作指引，禁止英文异常栈；既有文案口径：「已打回本地产品：…」「按优品草稿重建本地版本失败：…」「该优品已存在在线商品（全流程后本地行已移除属预期），进入发布改为打开 eBay 修改页（ReviseItem），不重复新建。」「该优品尚未同步为本地产品」。
 - 成功与状态文案不得谎称上架或修改线上商品：优品仓库只保存与流转草稿记录（`EbayOptimizationDraft`），线上发布与最终 eBay 提交发生在后续环节；本地产品移入优品或打回本地只在本地数据库与优品草稿间流转，不结束、不修改 eBay 在架 listing。
 - 持久化边界：优品草稿通过 `optimizationDrafts(storeId)` 与 `saveOptimizationDraft` 持久化（含 `returnedAt` 历史标记与 `publishRef`）；打回本地后原优品草稿记录保留为历史。修改上述展示互斥、就绪门禁或流转链路前须先经用户确认并同步更新本文件及关联的 `ebay-pricing.md` / `ebay-local.md`。
+
+## 5. 跨机云同步落点与优品草稿流转衔接
+- 本页纳入跨机云同步范围，实现与硬门禁统一遵守 `docs/dev-rules/ebay-cloud-sync.md`（改本页代码前须同读该总纲）。
+- 云端落点：优品草稿 `EbayOptimizationDraft`（含 `returnedAt` 历史标记与 `publishRef`）读写服务端 `/api/ebay/drafts` 接口；「优品仓库与本地产品互斥展示」以服务端数据为准——移入优品后云端本地产品有效行同步移除（或标记转入优品），打回本地后云端恢复本地产品并保留优品历史记录，另一端刷新即一致。
+- 打回本地衔接：第 2 节「按优品草稿重建本地版本」在云端执行重建服务端 `EbayLocalProduct` 与快照，并触发图片下载回填各端本机 `localPath`；各端本机 SQLite 与媒体目录只作重建结果的本机缓存。
+- 对第 4 节持久化边界的衔接：`optimizationDrafts(storeId)` / `saveOptimizationDraft` 的 `storeId` 指按 `externalStoreKey` 归并后的云端 `storeId`；「只在本地数据库与优品草稿间流转，不修改 eBay 在架 listing」中「不修改 eBay 在架 listing」不变，持久化位置改为服务端真源优先。断网时禁止移入/打回并提示联网后操作，严禁本机单边流转造成两端互斥状态分裂。

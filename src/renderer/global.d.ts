@@ -15,6 +15,7 @@ import type { EbayTitleFactsPreview } from '../shared/contracts'
 import type { WorkflowHistoryExport, WorkflowMigrationResult } from '../shared/contracts'
 import type { AdvisorDesktopApi } from '../shared/advisor'
 import type { DevRuleAppendResult, DevRuleDocument, DevRuleOptimizeResult, DevRuleSectionSaveResult } from '../shared/devRules'
+import type { EbayListingSyncState } from '../shared/contracts'
 import type { AiEmployeeAskRequest, AiEmployeeChatModelProfile, AiEmployeePickResult } from '../shared/aiEmployee'
 import type { KbAgentKey, KbDocsView, KbListView, KbView } from '../shared/knowledge'
 import type { GuardianRunEvent, GuardianRunLog, GuardianSkill, GuardianSkillInput, GuardianState } from '../shared/kbGuardian'
@@ -471,6 +472,10 @@ declare global {
         specificsLlmSuggestions(input:{title:string;descriptionText:string;slots:Array<{name:string;control:string;options:string[];maxLength:number}>}):Promise<Array<{name:string;value:string}>>
         removeLocalProduct(localProductId:string):Promise<boolean>
         removeLocalProductFromStage(localProductId:string):Promise<boolean>
+        pushEbayCloudSession(session:{accessToken?:string;orgId?:string;scopeKey?:string;isOwner?:boolean}):void
+        cloudSyncStatus():Promise<{online:boolean;lastSyncAt:string|null;message:string;offlineCacheMessage:string;warnings:string[]}>
+        listingSyncStates(storeId:string):Promise<EbayListingSyncState[]>
+        saveListingSyncState(input:{storeId:string;listingId:string;imageSimplified?:unknown;profitAssumptions?:unknown;baseUpdatedAt?:string}):Promise<EbayListingSyncState>
         migratePublished(storeId:string,localProductId:string,itemId:string):Promise<{migrated:boolean;title:string;itemId:string}>
         verifyPublishDrafts(storeId:string):Promise<import('../shared/ebayDraftDedup').EbayVerifiedPublishDraft[]>
         orphanPublishDrafts(storeId:string):Promise<import('../shared/ebayOrphanDrafts').OrphanPublishDraft[]>

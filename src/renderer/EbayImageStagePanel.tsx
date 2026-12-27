@@ -133,6 +133,7 @@ interface Props {
   onRemoveFromSelection?: (url: string) => void
   /** 可选：原图转存成功后把新地址回传给持有原图列表的一方（面板回写不了 props.sourceImages） */
   onAssetsStored?: (items: Array<{ sourceUrl: string; url: string }>) => void
+  onPersisted?: (state: Record<string, unknown>) => void
 }
 
 async function mapWithLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>, onProgress?: (done: number, total: number) => void): Promise<R[]> {
@@ -286,6 +287,7 @@ function EbayImageStageSession(props: Props) {
     const state = { ...latest.current, ...next }
     latest.current = state
     try { localStorage.setItem(`ebay-image-simplified:v1:${props.listingId}`, JSON.stringify(state)) } catch { /* 忽略配额错误 */ }
+    try { props.onPersisted?.(state as unknown as Record<string, unknown>) } catch { /* 云同步失败不阻断本机操作 */ }
   }
 
   // One transaction replaces references in every collection, preserving user edits made while IPC was pending.

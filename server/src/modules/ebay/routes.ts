@@ -5,6 +5,8 @@ import { httpError } from '../../lib/errors.js'
 import { prisma } from '../../lib/prisma.js'
 import { hasStoreAccess, type CurrentUser } from '../../plugins/auth.js'
 import { EbayRepository } from './repository.js'
+import { EBAY_VERSION_CONFLICT_MESSAGE, isEbayOptimisticConflict } from './cloudSync.js'
+import type { EbayLocalProductRowExtras } from './cloudSync.js'
 import { completeEbayLocalSnapshot, ebayImageFormatSupported } from './utils.js'
 import type {
   EbayAcceptanceBatch,
@@ -101,7 +103,34 @@ const localProductMediaSchema = z.object({
   height: z.number().int().nonnegative().default(0),
   fileSize: z.number().int().nonnegative().default(0),
   sha256: z.string().default(''),
-  downloadStatus: z.enum(['DOWNLOADED', 'FAILED'])
+  downloadStatus: z.enum(['DOWNLOADED', 'FAILED']),
+  storageKey: z.string().optional()
+})
+
+const localProductExtrasSchema = z.object({
+  platformCategoryId: z.string().optional(),
+  platformCategoryName: z.string().optional(),
+  coreTermZh: z.string().optional(),
+  coreTermEn: z.string().optional(),
+  publishRef: z.object({ kind: z.enum(['draft', 'listing']), id: z.string().default(''), at: z.string().default(''), url: z.string().optional() }).nullable().optional(),
+  draftSavedAt: z.string().nullable().optional(),
+  titleZh: z.string().optional(),
+  titleZhAt: z.string().optional(),
+  draftQuantity: z.number().nullable().optional(),
+  draftQuantityAt: z.string().optional()
+})
+
+const syncSnapshotSchema = z.object({
+  listing: listingSchema,
+  details: productDetailsSchema,
+  media: z.array(localProductMediaSchema).default([]),
+  completeness: z.number().min(0).max(100),
+  missingFields: z.array(z.string()).default([]),
+  contentHash: z.string().min(1),
+  capturedAt: z.string().min(1),
+  baseUpdatedAt: z.string().nullable().optional(),
+  firstSync: z.boolean().default(false),
+  extras: localProductExtrasSchema.optional()
 })
 
 const snapshotInputSchema = z.object({
@@ -210,7 +239,8 @@ const draftInputSchema = z.object({
   description: z.string().default(''),
   imageUrl: z.string().default(''),
   scoreBefore: z.number().default(0),
-  scoreAfter: z.number().default(0)
+  scoreAfter: z.number().default(0),
+  baseUpdatedAt: z.string().optional()
 }).passthrough()
 
 const publishTaskSchema = z.object({
@@ -256,7 +286,35 @@ const localProductUpdateSchema = z.object({
   descriptionHtml: z.string().max(400000).default(''),
   price: z.string().max(40),
   currency: z.string().max(8),
-  media: z.array(localProductMediaSchema).max(50)
+  media: z.array(localProductMediaSchema).max(50),
+  baseUpdatedAt: z.string().optional()
+})
+
+const localProductSyncMetaSchema = localProductExtrasSchema.extend({
+  categoryId: z.string().max(80).optional(),
+  categoryName: z.string().max(200).optional(),
+  stageRemovedAt: z.string().max(80).optional(),
+  baseUpdatedAt: z.string().optional()
+})
+
+const titleStageDraftSchema = z.object({
+  id: z.string().optional(),
+  storeId: z.string().min(1),
+  listingId: z.string().min(1),
+  source: z.enum(['ORIGINAL_FACTS', 'MARKET']),
+  fingerprint: z.string().default(''),
+  selectedTitle: z.string().default(''),
+  result: z.record(z.unknown()).optional(),
+  translations: z.record(z.string()).default({}),
+  baseUpdatedAt: z.string().optional()
+}).passthrough()
+
+const listingSyncStateInputSchema = z.object({
+  storeId: z.string().min(1),
+  listingId: z.string().min(1),
+  imageSimplified: z.unknown().optional(),
+  profitAssumptions: z.unknown().optional(),
+  baseUpdatedAt: z.string().optional()
 })
 
 // ---------------------------------------------------------------- 路由
@@ -538,11 +596,12 @@ export async function ebayRoutes(app: FastifyInstance) {
 
   app.delete('/local-products/:localProductId', { preHandler: [app.requirePermission('product.edit')] }, async request => {
     const { localProductId } = request.params as { localProductId: string }
+    const { baseUpdatedAt } = request.query as { baseUpdatedAt?: string }
     const repo = repoOf(request.currentUser.orgId)
     const storeId = await repo.findLocalProductStoreId(localProductId)
     if (!storeId) throw httpError(404, 'LOCAL_PRODUCT_NOT_FOUND', '本地产品不存在或已删除')
     assertStoreAccess(request.currentUser, storeId)
-    await repo.removeEbayLocalProduct(localProductId)
+    await repo.removeEbayLocalProduct(localProductId, baseUpdatedAt)
     await audit(request, 'ebay.local-product.remove', 'local_product', localProductId, {})
     return { ok: true }
   })
@@ -551,13 +610,16 @@ export async function ebayRoutes(app: FastifyInstance) {
    * 本地产品编辑：校验规则与快照构建移植自原 main.ts updateEbayLocalProduct。
    * 编辑不落字段补丁，而是以最新快照为底构建新版本快照（版本化审计与旧行为一致）。
    */
-  app.patch('/local-products/:localProductId', { preHandler: [app.requirePermission('product.edit')] }, async request => {
+  app.patch('/local-products/:localProductId', { preHandler: [app.requirePermission('product.edit')] }, async (request, reply) => {
     const { localProductId } = request.params as { localProductId: string }
     const repo = repoOf(request.currentUser.orgId)
     const product = await repo.getEbayLocalProduct(localProductId)
     if (!product) throw httpError(404, 'LOCAL_PRODUCT_NOT_FOUND', '本地产品不存在或已删除')
     assertStoreAccess(request.currentUser, product.storeId)
     const changes = localProductUpdateSchema.parse(request.body)
+    if (isEbayOptimisticConflict(product.updatedAt, changes.baseUpdatedAt)) {
+      return reply.code(409).send({ error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, latest: product })
+    }
     const title = changes.title.trim()
     const validationErrors: string[] = []
     if (!title) validationErrors.push('物品标题不能为空')
@@ -722,11 +784,15 @@ export async function ebayRoutes(app: FastifyInstance) {
     return draft
   })
 
-  app.put('/drafts', { preHandler: [app.requirePermission('product.edit')] }, async request => {
-    const body = draftInputSchema.parse(request.body)
-    assertStoreAccess(request.currentUser, body.storeId)
-    const draft = await repoOf(request.currentUser.orgId).saveEbayOptimizationDraft(body as unknown as EbayOptimizationDraftInput)
-    await audit(request, 'ebay.draft.save', 'store', body.storeId, { listingId: body.listingId, draftId: draft.id })
+  app.put('/drafts', { preHandler: [app.requirePermission('product.edit')] }, async (request, reply) => {
+    const { baseUpdatedAt, ...draftBody } = draftInputSchema.parse(request.body)
+    assertStoreAccess(request.currentUser, draftBody.storeId)
+    const result = await repoOf(request.currentUser.orgId).syncEbayOptimizationDraft(draftBody as unknown as EbayOptimizationDraftInput, baseUpdatedAt)
+    if (result.outcome === 'conflict') {
+      return reply.code(409).send({ error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, latest: result.draft })
+    }
+    const draft = result.draft
+    await audit(request, 'ebay.draft.save', 'store', draft.storeId, { listingId: draft.listingId, draftId: draft.id })
     return draft
   })
 
@@ -769,5 +835,91 @@ export async function ebayRoutes(app: FastifyInstance) {
     const batch = await repoOf(request.currentUser.orgId).saveEbayAcceptanceBatch(body as unknown as EbayAcceptanceBatch)
     await audit(request, 'ebay.acceptance.save', 'store', body.storeId, { batchId: batch.id, status: batch.status })
     return batch
+  })
+
+  // ---------------- 跨机云同步（稳定店铺身份解析 / 快照同步 / 行 meta / 标题阶段草稿 / 列表级状态） ----------------
+
+  app.post('/stores/cloud-resolve', async request => {
+    const user = request.currentUser
+    const body = z.object({
+      name: z.string().trim().max(50).default('eBay 店铺'),
+      loginUsername: z.string().default(''),
+      sellerId: z.string().default(''),
+      marketplaceId: z.string().default('EBAY_US')
+    }).parse(request.body)
+    const canCreate = user.isOwner || user.permissions.has('store.manage')
+    const store = await repoOf(user.orgId).resolveEbayCloudStore({ ...body, canCreate, storeScope: user.storeScope })
+    await audit(request, 'ebay.store.cloud-resolve', 'store', store.id, { name: store.name, externalStoreKey: store.externalStoreKey || '' })
+    return store
+  })
+
+  app.post('/local-products/sync-snapshots', { preHandler: [app.requirePermission('product.edit')] }, async (request, reply) => {
+    const body = syncSnapshotSchema.parse(request.body)
+    assertStoreAccess(request.currentUser, body.listing.storeId)
+    const { baseUpdatedAt, firstSync, extras, ...snapshotInput } = body
+    const result = await repoOf(request.currentUser.orgId).syncEbayLocalProductSnapshot(
+      snapshotInput as unknown as Parameters<EbayRepository['syncEbayLocalProductSnapshot']>[0],
+      { baseUpdatedAt, firstSync, ...(extras !== undefined ? { extras: extras as EbayLocalProductRowExtras } : {}) }
+    )
+    if (result.outcome === 'conflict') {
+      return reply.code(409).send({ error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, outcome: result.outcome, latest: result.product })
+    }
+    if (result.outcome === 'created' || result.outcome === 'updated') {
+      await audit(request, 'ebay.local-product.sync', 'local_product', result.product.id, { listingId: result.product.listingId, version: result.product.versionCount })
+    }
+    return result
+  })
+
+  app.patch('/local-products/:localProductId/sync-meta', { preHandler: [app.requirePermission('product.edit')] }, async (request, reply) => {
+    const { localProductId } = request.params as { localProductId: string }
+    const repo = repoOf(request.currentUser.orgId)
+    const storeId = await repo.findLocalProductStoreId(localProductId)
+    if (!storeId) throw httpError(404, 'LOCAL_PRODUCT_NOT_FOUND', '本地产品不存在或已删除')
+    assertStoreAccess(request.currentUser, storeId)
+    const { baseUpdatedAt, ...patch } = localProductSyncMetaSchema.parse(request.body)
+    const result = await repo.updateEbayLocalProductRowMeta(localProductId, patch, baseUpdatedAt)
+    if (result.outcome === 'conflict') {
+      return reply.code(409).send({ error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, outcome: result.outcome, latest: result.product })
+    }
+    await audit(request, 'ebay.local-product.sync-meta', 'local_product', localProductId, {})
+    return result
+  })
+
+  app.get('/stores/:storeId/listings/:listingId/title-stage-drafts', async request => {
+    const { storeId, listingId } = request.params as { storeId: string; listingId: string }
+    assertStoreAccess(request.currentUser, storeId)
+    return repoOf(request.currentUser.orgId).getEbayTitleStageDrafts(storeId, listingId)
+  })
+
+  app.put('/title-stage-drafts', { preHandler: [app.requirePermission('product.edit')] }, async (request, reply) => {
+    const { baseUpdatedAt, ...draftInput } = titleStageDraftSchema.parse(request.body)
+    assertStoreAccess(request.currentUser, draftInput.storeId)
+    const result = await repoOf(request.currentUser.orgId).saveEbayTitleStageDraft(
+      draftInput as unknown as Parameters<EbayRepository['saveEbayTitleStageDraft']>[0],
+      baseUpdatedAt
+    )
+    if (result.outcome === 'conflict') {
+      return reply.code(409).send({ error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, outcome: result.outcome, latest: result.draft })
+    }
+    await audit(request, 'ebay.title-stage-draft.save', 'store', draftInput.storeId, { listingId: draftInput.listingId, source: draftInput.source })
+    return result
+  })
+
+  app.get('/listing-sync-states', async request => {
+    const { storeId } = request.query as { storeId?: string }
+    if (storeId && storeId !== 'all') assertStoreAccess(request.currentUser, storeId)
+    const items = await repoOf(request.currentUser.orgId).getEbayListingSyncStates(storeId && storeId !== 'all' ? storeId : undefined)
+    return request.currentUser.storeScope === null ? items : items.filter(item => request.currentUser.storeScope!.includes(item.storeId))
+  })
+
+  app.put('/listing-sync-states', { preHandler: [app.requirePermission('product.edit')] }, async (request, reply) => {
+    const { baseUpdatedAt, ...stateInput } = listingSyncStateInputSchema.parse(request.body)
+    assertStoreAccess(request.currentUser, stateInput.storeId)
+    const result = await repoOf(request.currentUser.orgId).saveEbayListingSyncState(stateInput, baseUpdatedAt)
+    if (result.outcome === 'conflict') {
+      return reply.code(409).send({ error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, outcome: result.outcome, latest: result.state })
+    }
+    await audit(request, 'ebay.listing-sync-state.save', 'store', stateInput.storeId, { listingId: stateInput.listingId })
+    return result
   })
 }

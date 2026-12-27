@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COLLECT_PLATFORM_RULE_OPTIONS, DEV_RULE_REGISTRY, devRuleFileName, isCollectPublicRuleKey, resolveCollectPlatformRuleKey, resolveDevRuleKey } from '../devRules'
+import { COLLECT_PLATFORM_RULE_OPTIONS, DEV_RULE_REGISTRY, EBAY_CLOUD_SYNC_PAGE_KEYS, EBAY_CLOUD_SYNC_RULE_KEY, EBAY_CLOUD_SYNC_RULE_OPTIONS, devRuleFileName, isCollectPublicRuleKey, resolveCollectPlatformRuleKey, resolveDevRuleKey } from '../devRules'
 
 describe('devRules 页面映射与文件名白名单', () => {
   it('eBay AI优化下 5 个 optimizeMode 各自映射到对应规则页，非 optimize 或未识别模式返回 null', () => {
@@ -33,7 +33,7 @@ describe('devRules 页面映射与文件名白名单', () => {
   it('已注册 pageKey 对应固定 .md 文件名，未注册或路径穿越一律拒绝', () => {
     expect(devRuleFileName('ebay-title')).toBe('ebay-title.md')
     expect(DEV_RULE_REGISTRY['ebay-title'].relativePath).toBe('docs/dev-rules/ebay-title.md')
-    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "ai-support", "ai-tasks", "ai-video-home", "art-image-studio", "art-realshift", "article-crawler", "catalog", "cb-news", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-platform-gigacloud", "collect-platform-saleyee", "collect-review", "collect-selection", "collect-tasks", "compliance-knowledge", "crossborder-home", "crossborder-nav-portal", "ebay-browser", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "feishu", "finance", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "ops-knowledge", "procurement", "publishing", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
+    expect(Object.keys(DEV_RULE_REGISTRY).sort()).toEqual(["advisor-sample-library", "ai-hq-home", "ai-planet-home", "ai-support", "ai-tasks", "ai-video-home", "art-image-studio", "art-realshift", "article-crawler", "catalog", "cb-news", "collect-candidates", "collect-comparison", "collect-eliminated", "collect-home", "collect-platform-gigacloud", "collect-platform-saleyee", "collect-review", "collect-selection", "collect-tasks", "compliance-knowledge", "crossborder-home", "crossborder-nav-portal", "ebay-browser", "ebay-cloud-sync", "ebay-content", "ebay-image", "ebay-library", "ebay-local", "ebay-premium", "ebay-pricing", "ebay-publish", "ebay-title", "ebay-video", "employee-guardian", "employee-hub", "employee-listing", "employee-researcher", "feishu", "finance", "hq-amazon-data-source", "hq-bailian-mall", "hq-linduo-mall", "hq-llm-keys", "ie-browser", "my-pallet-all", "my-pallet-arriving", "my-pallet-delisted", "my-pallet-region", "online-advisor", "ops-knowledge", "procurement", "publishing", "search-collect-ebay", "search-collect-home", "system-admin-crawler", "system-admin-members", "system-admin-org", "system-admin-review", "video-resource2skill", "video-watch-skill", "warehouse-all", "warehouse-arriving", "warehouse-delisted", "warehouse-hot", "warehouse-inbound", "warehouse-new", "warehouse-promo", "warehouse-region", "warehouse-seasonal"])
     for (const key of Object.keys(DEV_RULE_REGISTRY)) {
       expect(devRuleFileName(key)).toBe(`${key}.md`)
       expect(DEV_RULE_REGISTRY[key].relativePath).toBe(`docs/dev-rules/${key}.md`)
@@ -243,6 +243,31 @@ describe('devRules 页面映射与文件名白名单', () => {
     expect(resolveDevRuleKey({ page: 'online-advisor', ebayTab: 'optimize', optimizeMode: 'title' })).toBe('online-advisor')
     expect(resolveDevRuleKey({ page: 'ai-hub-my-pallet', subTab: '全部产品', ebayTab: 'local' })).toBe('my-pallet-all')
     expect(resolveDevRuleKey({ page: 'dashboard', ebayTab: 'local', optimizeMode: 'title' })).toBeNull()
+  })
+
+  it('跨机云同步总纲 ebay-cloud-sync 注册并经 ebay + subTab=cloud-sync 精确映射，不抢占 9 个业务页默认规则', () => {
+    expect(EBAY_CLOUD_SYNC_RULE_KEY).toBe('ebay-cloud-sync')
+    expect(DEV_RULE_REGISTRY['ebay-cloud-sync']).toMatchObject({
+      pageKey: 'ebay-cloud-sync',
+      fileName: 'ebay-cloud-sync.md',
+      relativePath: 'docs/dev-rules/ebay-cloud-sync.md',
+      label: 'AI跨境（eBay平台）→ 跨机云同步总纲'
+    })
+    expect(devRuleFileName('ebay-cloud-sync')).toBe('ebay-cloud-sync.md')
+    expect(resolveDevRuleKey({ page: 'ebay', subTab: 'cloud-sync' })).toBe('ebay-cloud-sync')
+    expect(resolveDevRuleKey({ page: 'ebay', subTab: 'cloud-sync', ebayTab: 'optimize', optimizeMode: 'title' })).toBe('ebay-cloud-sync')
+    expect(EBAY_CLOUD_SYNC_PAGE_KEYS.size).toBe(9)
+    for (const key of EBAY_CLOUD_SYNC_PAGE_KEYS) {
+      const mode = key.replace('ebay-', '')
+      if (['title', 'content', 'image', 'video', 'pricing'].includes(mode)) {
+        expect(resolveDevRuleKey({ page: 'ebay', ebayTab: 'optimize', optimizeMode: mode, subTab: 'home' })).toBe(key)
+      } else {
+        expect(resolveDevRuleKey({ page: 'ebay', ebayTab: mode, subTab: 'home' })).toBe(key)
+      }
+    }
+    expect(EBAY_CLOUD_SYNC_RULE_OPTIONS).toEqual([{ pageKey: 'ebay-cloud-sync', label: '跨机云同步总纲' }])
+    expect(resolveDevRuleKey({ page: 'dashboard', subTab: 'cloud-sync' })).toBeNull()
+    expect(resolveDevRuleKey({ page: 'online-advisor', subTab: 'cloud-sync' })).toBe('online-advisor')
   })
 
   it('独立跨境导航站规则 crossborder-nav-portal 经 ie-browser + subTab=nav-portal 精确映射且不抢占既有页面规则', () => {

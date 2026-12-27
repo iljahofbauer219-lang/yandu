@@ -2,6 +2,7 @@
 // 仅包含服务端数据层需要的类型；浏览器动作 / AI 生成请求类型不在此列
 
 import type { ComplianceCheckResult, ComplianceGateStatus, ComplianceReleasePermit } from '../compliance/types.js'
+import type { EbayLocalProductExtrasData } from './cloudSync.js'
 
 export interface EbayStore {
   id: string
@@ -16,6 +17,7 @@ export interface EbayStore {
   lastSyncAt?: string
   syncError?: string
   listingCount: number
+  externalStoreKey?: string
 }
 
 export type EbayTitleSource = 'EBAY_STORE_LINK' | 'EBAY_STRUCTURED_DATA' | 'EBAY_API' | 'EBAY_REPORT' | 'UNVERIFIED_PAGE_TEXT'
@@ -78,6 +80,7 @@ export interface EbayLocalProductMedia {
   fileSize: number
   sha256: string
   downloadStatus: 'DOWNLOADED' | 'FAILED'
+  storageKey?: string
 }
 
 export interface EbayLocalProductSnapshot {
@@ -93,7 +96,7 @@ export interface EbayLocalProductSnapshot {
   capturedAt: string
 }
 
-export interface EbayLocalProduct {
+export interface EbayLocalProduct extends EbayLocalProductExtrasData {
   id: string
   storeId: string
   marketplaceId: string
@@ -464,6 +467,35 @@ export interface EbayOptimizationDraft {
 }
 
 export type EbayOptimizationDraftInput = Omit<EbayOptimizationDraft, 'id' | 'status' | 'createdAt' | 'updatedAt'>
+
+export interface EbayLocalProductRowMetaPatch {
+  categoryId?: string
+  categoryName?: string
+  stageRemovedAt?: string
+  platformCategoryId?: string
+  platformCategoryName?: string
+  coreTermZh?: string
+  coreTermEn?: string
+  publishRef?: EbayLocalProductExtrasData['publishRef']
+  draftSavedAt?: string | null
+  titleZh?: string
+  titleZhAt?: string
+  draftQuantity?: number | null
+  draftQuantityAt?: string
+}
+
+export interface EbayTitleStageDraftRecord {
+  id: string
+  storeId: string
+  listingId: string
+  source: 'ORIGINAL_FACTS' | 'MARKET'
+  fingerprint: string
+  selectedTitle: string
+  result: unknown
+  translations: Record<string, string>
+  createdAt: string
+  updatedAt: string
+}
 
 export interface EbayPublishComplianceValidation {
   draft: EbayOptimizationDraft

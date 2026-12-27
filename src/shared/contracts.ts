@@ -243,6 +243,8 @@ export interface EbayLocalProductMedia {
   fileSize:number
   sha256:string
   downloadStatus:'DOWNLOADED'|'FAILED'
+  /** 云端媒体存储对象 key（跨机同步下载凭据）；仅存本机时为空 */
+  storageKey?:string
 }
 
 export interface EbayLocalProductSnapshot {
@@ -328,6 +330,16 @@ export interface EbayLocalProductUpdateInput {
   handlingTime?:string
   itemSpecifics?:EbayItemSpecific[]
   policyIds?:EbayLocalProductPolicySelection
+  /** 云端乐观锁基线版本时间；不传则由主进程同步服务取最近同步版本 */
+  baseUpdatedAt?:string
+}
+
+export interface EbayListingSyncState {
+  storeId:string
+  listingId:string
+  imageSimplified?:unknown
+  profitAssumptions?:unknown
+  updatedAt:string
 }
 
 export interface EbayLocalProductMediaUploadInput {

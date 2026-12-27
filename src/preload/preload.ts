@@ -10,6 +10,7 @@ import type { EbayBusinessPolicyKind, EbayLocalListingRequirements, EbayLocalRev
 import type { EbayItemSpecificsSection } from '../shared/ebayItemSpecificsModel'
 import type { EbayTitleDecision, EbayTitleDecisionInput } from '../shared/contracts'
 import type { EbayTitleFactsPreview } from '../shared/contracts'
+import type { EbayListingSyncState } from '../shared/contracts'
 import type { ImagePackageTextExtractionRequest, ImagePackageTextExtractionResult, LinduoChatModelView, LinduoMemberTierView, LinduoModelTierView, UserLinduoExceptionView } from '../shared/contracts'
 import type { AdvisorApprovalDecision, AdvisorChatEvent, AdvisorChatRequest, AdvisorIncomingDocument, AdvisorIncomingImage, AdvisorPersonalizationSettings, AdvisorRemoteSession } from '../shared/advisor'
 import type { AiEmployeeAskRequest, AiEmployeeChatModelProfile, AiEmployeePickResult } from '../shared/aiEmployee'
@@ -538,6 +539,10 @@ contextBridge.exposeInMainWorld('desktop', {
     specificsLlmSuggestions: (input:{title:string;descriptionText:string;slots:Array<{name:string;control:string;options:string[];maxLength:number}>}):Promise<Array<{name:string;value:string}>> => ipcRenderer.invoke('ebay:specifics-llm',input),
     removeLocalProduct: (localProductId:string):Promise<boolean> => ipcRenderer.invoke('ebay:local-products:remove',localProductId),
     removeLocalProductFromStage: (localProductId:string):Promise<boolean> => ipcRenderer.invoke('ebay:local-products:remove-from-stage',localProductId),
+    pushEbayCloudSession: (session:{accessToken?:string;orgId?:string;scopeKey?:string;isOwner?:boolean}):void => { ipcRenderer.send('ebay:cloud-session',session) },
+    cloudSyncStatus: ():Promise<{online:boolean;lastSyncAt:string|null;message:string;offlineCacheMessage:string;warnings:string[]}> => ipcRenderer.invoke('ebay:cloud-sync:status'),
+    listingSyncStates: (storeId:string):Promise<EbayListingSyncState[]> => ipcRenderer.invoke('ebay:listing-sync-states:list',storeId),
+    saveListingSyncState: (input:{storeId:string;listingId:string;imageSimplified?:unknown;profitAssumptions?:unknown;baseUpdatedAt?:string}):Promise<EbayListingSyncState> => ipcRenderer.invoke('ebay:listing-sync-states:save',input),
     migratePublished: (storeId:string, localProductId:string, itemId:string):Promise<{migrated:boolean;title:string;itemId:string}> => ipcRenderer.invoke('ebay:local-products:migrate-published',storeId,localProductId,itemId),
     verifyPublishDrafts: (storeId:string):Promise<import('../shared/ebayDraftDedup').EbayVerifiedPublishDraft[]> => ipcRenderer.invoke('ebay:local-products:verify-publish-drafts',storeId),
     orphanPublishDrafts: (storeId:string):Promise<import('../shared/ebayOrphanDrafts').OrphanPublishDraft[]> => ipcRenderer.invoke('ebay:local-products:orphan-publish-drafts',storeId),

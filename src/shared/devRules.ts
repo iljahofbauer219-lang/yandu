@@ -44,6 +44,12 @@ export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
     relativePath: 'docs/dev-rules/ebay-browser.md',
     label: 'AI跨境（eBay平台）→ 店铺浏览'
   },
+  'ebay-cloud-sync': {
+    pageKey: 'ebay-cloud-sync',
+    fileName: 'ebay-cloud-sync.md',
+    relativePath: 'docs/dev-rules/ebay-cloud-sync.md',
+    label: 'AI跨境（eBay平台）→ 跨机云同步总纲'
+  },
   'ebay-local': {
     pageKey: 'ebay-local',
     fileName: 'ebay-local.md',
@@ -492,6 +498,16 @@ export const SYSTEM_ADMIN_RULE_OPTIONS: ReadonlyArray<{ pageKey: string; label: 
   { pageKey: 'system-admin-org', label: '组织信息' }
 ]
 
+export const EBAY_CLOUD_SYNC_RULE_KEY = 'ebay-cloud-sync'
+
+export const EBAY_CLOUD_SYNC_PAGE_KEYS: ReadonlySet<string> = new Set([
+  'ebay-local', 'ebay-title', 'ebay-content', 'ebay-image', 'ebay-video', 'ebay-pricing', 'ebay-premium', 'ebay-publish', 'ebay-library'
+])
+
+export const EBAY_CLOUD_SYNC_RULE_OPTIONS: ReadonlyArray<{ pageKey: string; label: string }> = [
+  { pageKey: EBAY_CLOUD_SYNC_RULE_KEY, label: '跨机云同步总纲' }
+]
+
 const DIRECT_PAGE_RULE_PAGES: Record<string, string> = {
   'ai-employee-workspace': 'employee-researcher',
   'ai-employee-listing': 'employee-listing',
@@ -553,6 +569,7 @@ export function isCollectPublicRuleKey(pageKey: string | null | undefined): bool
 
 export function resolveDevRuleKey(location: DevRuleLocation): string | null {
   if (location.page === 'ebay') {
+    if (location.subTab === 'cloud-sync') return EBAY_CLOUD_SYNC_RULE_KEY
     if (!location.ebayTab) return null
     if (location.ebayTab === 'optimize') {
       return location.optimizeMode ? EBAY_OPTIMIZE_RULE_MODES[location.optimizeMode] ?? null : null

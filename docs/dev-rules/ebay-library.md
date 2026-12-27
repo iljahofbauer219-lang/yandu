@@ -48,3 +48,9 @@
 - 报错中文可读、走 `readableError` 兜底，典型文案：「eBay商品同步失败」「eBay店铺目录同步失败」「下载本地产品失败」「删除线上产品失败」；同步目录失败时附友好诊断与动作入口（`friendlyEbayError`），不把原始英文异常栈直接甩给用户。
 - 空态文案固定区分：无商品时 `selectedCategoryId === 'ALL'` 显示「暂无已上架商品」，否则「当前目录暂无商品」；描述按有无 `activeStore` 给「可切换其他目录，本页展示已发布到 eBay 的商品。」或「请先在顶部添加或选择具体店铺。」；未同步目录时左侧显示「请先在“店铺采集”中同步目录」。
 - 持久化边界：`listings`（本地线上产品库）、`categoryWorkspace`（店铺目录及上次同步摘要）、增量同步 checkpoint 与同步运行历史均存后端数据库；`search`、选中目录、弹窗勾选与进度态为会话内 UI 状态。修改本页删除语义、安全下架判定或同步保护逻辑前须先经用户确认并同步更新本文件。
+
+## 5. 跨机云同步落点与 listings/目录持久化衔接
+- 本页纳入跨机云同步范围，实现与硬门禁统一遵守 `docs/dev-rules/ebay-cloud-sync.md`（改本页代码前须同读该总纲）。
+- 云端落点：`listings` 与 `categoryWorkspace`（店铺目录 `EbayStoreCategory`、同步摘要）以服务端 `/api/ebay/listings`、`/api/ebay/stores/:storeId/categories/workspace`、`PUT /categories` 为跨机真源，按 `orgId` 与云端 `storeId`（`externalStoreKey` 归并后）隔离；本机 SQLite 的 `listings` 与目录表仅作本机缓存与 eBay 浏览器同步执行工作集。
+- 删除与下架语义衔接：第 2/3 节安全下架判定与删除保护不变；`removeLocalListing` 等本机移除操作不得等同于删除组织共享的云端真源——本机缓存清理只清本机副本，业务性删除须调用带权限与 `baseUpdatedAt` 校验的服务端接口，且绝不自动改动 eBay 线上在架商品。目录归类变更写服务端成功后各端可见。
+- 对第 4 节「均存后端数据库」的衔接：此处「后端数据库」明确指中央服务端 PostgreSQL（不再单指本机后端进程 SQLite）；本机缓存断网时可只读展示并标注最后同步时间，目录修改、同步归类写入等操作断网一律拒绝并提示联网重试。

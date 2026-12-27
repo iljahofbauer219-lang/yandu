@@ -81,6 +81,8 @@ model Organization {
   ebayAcceptanceBatches          EbayAcceptanceBatch[]
   ebayMarketResearches           EbayMarketResearch[]
   ebayMarketResearchHistories    EbayMarketResearchHistory[]
+  ebayTitleStageDrafts           EbayTitleStageDraft[]
+  ebayListingSyncStates          EbayListingSyncState[]
   complianceSources              ComplianceSource[]
   complianceSourceChanges        ComplianceSourceChange[]
   complianceRules                ComplianceRule[]
@@ -191,6 +193,8 @@ model EbayStore {
   syncError                  String?                         @map("sync_error")
   publicStoreUrl             String                          @default("") @map("public_store_url")
   publicStoreVerifiedAt      String?                         @map("public_store_verified_at")
+  externalStoreKey           String?                         @map("external_store_key")
+  mergedIntoStoreId          String?                         @map("merged_into_store_id")
   createdAt                  DateTime                        @default(now()) @map("created_at")
   updatedAt                  DateTime                        @updatedAt @map("updated_at")
   org                        Organization                    @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -212,7 +216,9 @@ model EbayStore {
   marketResearches           EbayMarketResearch[]
   marketResearchHistories    EbayMarketResearchHistory[]
 
+  @@unique([orgId, externalStoreKey])
   @@index([orgId])
+  @@index([orgId, mergedIntoStoreId])
   @@map("ebay_stores")
 }
 
@@ -1184,6 +1190,8 @@ model EbayLocalProduct {
   latestSnapshotId  String                      @default("") @map("latest_snapshot_id")
   downloadedAt      String                      @map("downloaded_at")
   updatedAt         String                      @map("updated_at")
+  stageRemovedAt    String                      @default("") @map("stage_removed_at")
+  extras            Json?
   org               Organization                @relation(fields: [orgId], references: [id], onDelete: Cascade)
   store             EbayStore                   @relation(fields: [storeId], references: [id], onDelete: Cascade)
   snapshots         EbayLocalProductSnapshot[]
@@ -1192,7 +1200,40 @@ model EbayLocalProduct {
   @@unique([storeId, marketplaceId, listingId])
   @@index([storeId, categoryId, updatedAt(sort: Desc)])
   @@index([orgId])
+  @@index([storeId, stageRemovedAt])
   @@map("ebay_local_products")
+}
+
+model EbayTitleStageDraft {
+  id            String       @id
+  orgId         String       @map("org_id")
+  storeId       String       @map("store_id")
+  listingId     String       @map("listing_id")
+  source        String
+  fingerprint   String       @default("")
+  selectedTitle String       @default("") @map("selected_title")
+  payload       Json
+  createdAt     String       @map("created_at")
+  updatedAt     String       @map("updated_at")
+  org           Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, listingId, source])
+  @@index([orgId, storeId])
+  @@map("ebay_title_stage_drafts")
+}
+
+model EbayListingSyncState {
+  id        String       @id
+  orgId     String       @map("org_id")
+  storeId   String       @map("store_id")
+  listingId String       @map("listing_id")
+  payload   Json
+  updatedAt String       @map("updated_at")
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, listingId])
+  @@index([orgId, storeId])
+  @@map("ebay_listing_sync_states")
 }
 
 model EbayLocalProductSnapshot {

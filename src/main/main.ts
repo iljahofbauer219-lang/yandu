@@ -36,6 +36,8 @@ import { attachUpdaterDiagnostics, formatDownloadProgress } from './updateDiagno
 import { FeishuBotService } from './services/FeishuBotService'
 import { RealShiftService } from './services/RealShiftService'
 import { EbayService } from './services/EbayService'
+import { EbayCloudClient } from './services/EbayCloudClient'
+import { EbayCloudSyncService, type EbayCloudDbPort } from './services/EbayCloudSyncService'
 import { EbayOptimizationService } from './services/EbayOptimizationService'
 import { EbayVideoService } from './services/EbayVideoService'
 import { ArkVideoService } from './services/ArkVideoService'
@@ -1916,13 +1918,36 @@ async function ensureEbayStoreLogin(storeId:string) {
   return workspace.ensureEbayLogin(accountId,row?.username||'',password,row?.automation_mode==='AUTO_FILL')
 }
 
+let ebayCloudSyncService: EbayCloudSyncService | null = null
+function getEbayCloudSyncService(): EbayCloudSyncService | null {
+  if(!database)return null
+  if(!ebayCloudSyncService){
+    const client=new EbayCloudClient({
+      baseUrl:readServerUrl(),
+      fetchImpl:((input:Parameters<typeof fetch>[0],init?:RequestInit)=>net.fetch(input instanceof Request?input.url:String(input),init)) as typeof fetch,
+      getAccessToken:()=>ebayCloudSyncService?.getAccessToken()||null
+    })
+    ebayCloudSyncService=new EbayCloudSyncService({
+      db:database as unknown as EbayCloudDbPort,
+      client,
+      mediaRootDir:path.join(app.getPath('userData'),'ebay-local-products'),
+      stateFilePath:path.join(app.getPath('userData'),'ebay-cloud-sync-state.json'),
+      completeSnapshot:input=>completeEbayLocalSnapshot(input),
+      removeLocalCacheRow:id=>removeEbayLocalProduct(id),
+      stageRemoveLocalCacheRow:id=>removeEbayLocalProductFromStage(id)
+    })
+  }
+  return ebayCloudSyncService
+}
+
 async function syncEbayStoreCategories(storeId:string) {
   if(!database)throw new Error('数据库尚未初始化')
   if(!workspace)throw new Error('应用内浏览器尚未初始化')
   const store=database.getEbayStores().find(item=>item.id===storeId)
   if(!store)throw new Error('eBay 店铺不存在')
   const categories=await workspace.readEbayStoreCategories(`ebay:${storeId}`)
-  return database.saveEbayStoreCategories(storeId,categories)
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.syncCategoriesToCloud(storeId,categories):database.saveEbayStoreCategories(storeId,categories)
 }
 
 async function authorizeEbayStore(storeId:string) {
@@ -3777,21 +3802,53 @@ ipcMain.handle('ebay:seller-hub:open', (_event, storeId:string) => openEbaySelle
 ipcMain.handle('ebay:browser-tab:new', (_event, storeId:string) => newEbayBrowserTab(storeId))
 ipcMain.handle('ebay:product:open', (_event, storeId:string, url:string, title:string) => openEbayProductTab(storeId,url,title))
 ipcMain.handle('ebay:login:ensure', (_event, storeId:string) => ensureEbayStoreLogin(storeId))
-ipcMain.handle('ebay:listings:list', (_event, storeId?:string) => database?.getEbayListings(storeId) ?? [])
-ipcMain.handle('ebay:local-products:list', (_event, storeId?:string) => withEbayLocalMediaFileSizes(withServerProductPageAssets(database?.getEbayLocalProducts(storeId) ?? [])))
+ipcMain.on('ebay:cloud-session', (_event, payload?:{accessToken?:string;orgId?:string;scopeKey?:string;isOwner?:boolean}) => {
+  getEbayCloudSyncService()?.setSession(payload||{})
+})
+ipcMain.handle('ebay:cloud-sync:status', () => getEbayCloudSyncService()?.getStatus() ?? {online:true,lastSyncAt:null,message:'',offlineCacheMessage:'',warnings:[]})
+ipcMain.handle('ebay:listing-sync-states:list', (_event, storeId:string) => getEbayCloudSyncService()?.listListingSyncStates(storeId) ?? [])
+ipcMain.handle('ebay:listing-sync-states:save', (_event, input:{storeId:string;listingId:string;imageSimplified?:unknown;profitAssumptions?:unknown;baseUpdatedAt?:string}) => {
+  const service=getEbayCloudSyncService()
+  if(!service)throw new Error('eBay 云同步尚未初始化，请稍后重试')
+  return service.saveListingSyncState(input)
+})
+ipcMain.handle('ebay:listings:list', async (_event, storeId?:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.listListings(storeId):(database?.getEbayListings(storeId)??[])
+})
+ipcMain.handle('ebay:local-products:list', async (_event, storeId?:string) => {
+  const cloud=getEbayCloudSyncService()
+  const rows=cloud?await cloud.listLocalProducts(storeId):(database?.getEbayLocalProducts(storeId)??[])
+  return withEbayLocalMediaFileSizes(withServerProductPageAssets(rows))
+})
 ipcMain.handle('ebay:local-products:snapshots', (_event, localProductId:string) => database?.getEbayLocalProductSnapshots(localProductId) ?? [])
-ipcMain.handle('ebay:local-products:download', (_event, storeId:string, listingId:string) => downloadEbayLocalProduct(storeId,listingId))
+ipcMain.handle('ebay:local-products:download', async (_event, storeId:string, listingId:string) => {
+  const downloaded=await downloadEbayLocalProduct(storeId,listingId)
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.syncLocalProductToCloud(downloaded.id):downloaded
+})
 ipcMain.handle('ebay:product:read-url', (_event, storeId:string, url:string) => readEbayProductByUrl(storeId,url))
-ipcMain.handle('ebay:local-products:update', (_event, localProductId:string, changes:EbayLocalProductUpdateInput) => updateEbayLocalProduct(localProductId,changes))
+ipcMain.handle('ebay:local-products:update', (_event, localProductId:string, changes:EbayLocalProductUpdateInput) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.updateLocalProduct(localProductId,changes):updateEbayLocalProduct(localProductId,changes)
+})
 ipcMain.handle('ebay:local-products:seed-from-premium', async (_event, storeId:string, draft:EbayOptimizationDraft, draftId:string) => {
   const seeded=seedEbayLocalProductFromPremiumDraft(storeId,draft,draftId)
-  if(seeded.coreTermZh||seeded.coreTermEn)return seeded
-  const fetched=await fetchLocalCoreTerms(seeded.title)
-  if(!fetched.terms)return seeded
-  return database!.setEbayLocalProductCoreTerms(seeded.id,fetched.terms.zh,fetched.terms.en)
+  let result=seeded
+  if(!seeded.coreTermZh&&!seeded.coreTermEn){
+    const fetched=await fetchLocalCoreTerms(seeded.title)
+    if(fetched.terms)result=database!.setEbayLocalProductCoreTerms(seeded.id,fetched.terms.zh,fetched.terms.en)
+  }
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.syncLocalProductToCloud(result.id):result
 })
-ipcMain.handle('ebay:local-products:set-category', (_event, localProductId:string, categoryId:string, categoryName:string) => database?.setEbayLocalProductCategory(localProductId, categoryId, categoryName))
+ipcMain.handle('ebay:local-products:set-category', (_event, localProductId:string, categoryId:string, categoryName:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.setLocalCategory(localProductId,categoryId,categoryName):database?.setEbayLocalProductCategory(localProductId,categoryId,categoryName)
+})
 ipcMain.handle('ebay:local-products:set-meta', (_event, localProductId:string, meta:{titleZh?:string;titleZhAt?:string;draftQuantity?:number|null;draftQuantityAt?:string}) => {
+  const cloud=getEbayCloudSyncService()
+  if(cloud)return cloud.setLocalMeta(localProductId,meta)
   if(!database)throw new Error('数据库尚未初始化')
   return database.setEbayLocalProductMeta(localProductId,meta)
 })
@@ -3803,7 +3860,10 @@ ipcMain.handle('ebay:local-products:draft-quantity-background', async (_event, s
   if(!workspace)throw new Error('浏览器工作区尚未就绪，请稍后重试')
   return workspace.readEbayDraftQuantityBackground(`ebay:${storeId}`,listingId||'',title||'')
 })
-ipcMain.handle('ebay:local-products:set-platform-category', (_event, localProductId:string, categoryId:string, categoryName:string) => database?.setEbayLocalProductPlatformCategory(localProductId, categoryId, categoryName))
+ipcMain.handle('ebay:local-products:set-platform-category', (_event, localProductId:string, categoryId:string, categoryName:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.setLocalPlatformCategory(localProductId,categoryId,categoryName):database?.setEbayLocalProductPlatformCategory(localProductId,categoryId,categoryName)
+})
 ipcMain.handle('ebay:local-products:platform-categories', async (_event, storeId:string, query:string) => {
   if(!workspace)throw new Error('浏览器工作区尚未就绪，请稍后重试')
   return workspace.readEbayPlatformCategories(`ebay:${storeId}`, query)
@@ -3826,7 +3886,13 @@ ipcMain.handle('ebay:local-products:auto-classify', async (_event, localProductI
   // 只返回建议不落库：与入库卡同语义，采纳/确定时才经 setLocalCategory 写店铺类目
   return {product,engine:result.engine,categoryId:result.categoryId,categoryName:result.categoryName,reason:result.reason}
 })
-ipcMain.handle('ebay:local-products:retry-media', (_event, localProductId:string) => retryFailedLocalMedia(localProductId))
+ipcMain.handle('ebay:local-products:retry-media', async (_event, localProductId:string) => {
+  const cloud=getEbayCloudSyncService()
+  if(cloud)await cloud.retryCloudMedia(localProductId).catch(()=>undefined)
+  const product=await retryFailedLocalMedia(localProductId)
+  if(!cloud)return product
+  try{ return await cloud.syncLocalProductToCloud(localProductId) }catch{ return product }
+})
 ipcMain.handle('ebay:local-products:core-terms', async (_event, localProductId:string) => {
   if(!database)throw new Error('数据库尚未初始化')
   const product=database.getEbayLocalProducts().find(item=>item.id===localProductId)
@@ -3834,7 +3900,9 @@ ipcMain.handle('ebay:local-products:core-terms', async (_event, localProductId:s
   if(product.coreTermZh||product.coreTermEn)return {product,reason:''}
   const fetched=await fetchLocalCoreTerms(product.title)
   if(!fetched.terms)return {product,reason:fetched.reason||'千问未返回核心商品词'}
-  return {product:database.setEbayLocalProductCoreTerms(product.id,fetched.terms.zh,fetched.terms.en),reason:''}
+  const cloud=getEbayCloudSyncService()
+  const updated=cloud?await cloud.setLocalCoreTerms(product.id,fetched.terms.zh,fetched.terms.en):database.setEbayLocalProductCoreTerms(product.id,fetched.terms.zh,fetched.terms.en)
+  return {product:updated,reason:''}
 })
 ipcMain.handle('ebay:local-products:media-data', (_event, localProductId:string, mediaId:string) => readEbayLocalProductMedia(localProductId,mediaId))
 ipcMain.handle('ebay:local-products:media-add', (_event, localProductId:string, input:EbayLocalProductMediaUploadInput) => addEbayLocalProductMedia(localProductId,input))
@@ -4122,6 +4190,7 @@ function startEbayBackgroundScheduler(){
         scheduledRunningMain.set(id,true)
         void (async()=>{
           try{
+            if(typeof ebayCloudSyncService!=='undefined'&&ebayCloudSyncService){const cloudSkip=await ebayCloudSyncService.shouldSkipScheduledPublish(product).catch(()=>true);if(cloudSkip)return}
             await openEbaySellerHub(cfg.storeId).catch(()=>undefined)
             workspace!.ensureEbayScopeViewBounds(`ebay:${cfg.storeId}`)
             const activeHit=await workspace.findEbayActiveListingIdByTitle(product.title,`ebay:${cfg.storeId}`).catch(()=>null)
@@ -4184,8 +4253,14 @@ ipcMain.handle('ebay:read-current-settings', async (_event, storeId:string) => {
   return workspace.readCurrentEbaySettings(`ebay:${storeId}`)
 })
 ipcMain.handle('ebay:specifics-llm', (_event, input:{title:string;descriptionText:string;slots:Array<{name:string;control:string;options:string[];maxLength:number}>}) => aiEmployeeChatService.deriveEbaySpecifics(input))
-ipcMain.handle('ebay:local-products:remove', (_event, localProductId:string) => removeEbayLocalProduct(localProductId))
-ipcMain.handle('ebay:local-products:remove-from-stage', (_event, localProductId:string) => removeEbayLocalProductFromStage(localProductId))
+ipcMain.handle('ebay:local-products:remove', (_event, localProductId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.removeLocalProduct(localProductId):removeEbayLocalProduct(localProductId)
+})
+ipcMain.handle('ebay:local-products:remove-from-stage', (_event, localProductId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.stageRemoveLocalProduct(localProductId):removeEbayLocalProductFromStage(localProductId)
+})
 // 落线上产品的库存/价格兜底：eBay 物品页不提供库存与刊登价，用本地行的发布用值回填（刊登页填的就是它）
 function ebayLocalProductLandHints(product:EbayLocalProduct|undefined):{quantity:number;price:string;currency:string}|undefined {
   const details=product?.snapshot?.details
@@ -4336,10 +4411,15 @@ ipcMain.handle('ebay:local-products:reconcile-published', async (_event, storeId
   }finally{reconcileInFlight.delete(storeId)}
 })
 ipcMain.handle('ebay:listings:remove-local', (_event, storeId:string, listingId:string) => {
+  const cloud=getEbayCloudSyncService()
+  if(cloud)return cloud.removeListingLocalCache(storeId,listingId)
   if(!database)throw new Error('eBay 产品库尚未初始化')
   return database.removeEbayListingLocal(storeId,listingId)
 })
-ipcMain.handle('ebay:listings:category:update', (_event, storeId:string, listingId:string, categoryId:string) => database?.updateEbayListingCategory(storeId,listingId,categoryId))
+ipcMain.handle('ebay:listings:category:update', (_event, storeId:string, listingId:string, categoryId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.updateListingCategory(storeId,listingId,categoryId):database?.updateEbayListingCategory(storeId,listingId,categoryId)
+})
 ipcMain.handle('ebay:listings:details:sync', (_event, storeId:string, listingId:string) => syncEbayProductDetails(storeId,listingId))
 ipcMain.handle('ebay:market-research:get', (_event, storeId:string, listingId:string) => database?.getEbayMarketResearch(storeId,listingId))
 ipcMain.handle('ebay:market-research:history', (_event, storeId:string, listingId:string) => database?.getEbayMarketResearchHistory(storeId,listingId) ?? [])
@@ -4373,7 +4453,10 @@ ipcMain.handle('ebay:market-research:gloss', async (_event, storeId:string, list
   return {translations:outcome.translations,unavailable:outcome.unavailable,failed:outcome.failed,error:outcome.error}
 })
 ipcMain.handle('ebay:market-research:backfill-report', () => ebayMarketBackfillReport)
-ipcMain.handle('ebay:title-decision:get', (_event, storeId:string, listingId:string) => database?.getEbayTitleDecision(storeId,listingId))
+ipcMain.handle('ebay:title-decision:get', async (_event, storeId:string, listingId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.getTitleDecision(storeId,listingId):database?.getEbayTitleDecision(storeId,listingId)
+})
 ipcMain.handle('ebay:title-decision:confirm', async (_event, input:EbayTitleDecisionInput, accessToken?:string) => {
   if(!database)throw new Error('数据库尚未初始化')
   const factsOnly=input.source==='ORIGINAL_FACTS'
@@ -4395,9 +4478,14 @@ ipcMain.handle('ebay:title-decision:confirm', async (_event, input:EbayTitleDeci
   const confirmedTerms=factsOnly?[]:confirmedEbayMarketTerms(snapshot!)
   const audit=auditEbayTitle(input.selectedTitle,originalTitle,confirmedTerms,input.verifiedFacts||[],input.manuallyVerifiedTerms||[])
   if(!audit.passed)throw new Error('所选标题未通过字符、重复词、商品事实或市场词检查')
-  return database.saveEbayTitleDecision({...input,originalTitle,researchSnapshotId:factsOnly?'':input.researchSnapshotId},audit)
+  const cloud=getEbayCloudSyncService()
+  const payload={...input,originalTitle,researchSnapshotId:factsOnly?'':input.researchSnapshotId}
+  return cloud?cloud.saveTitleDecision(payload,audit,typeof accessToken==='string'?accessToken:undefined):database.saveEbayTitleDecision(payload,audit)
 })
-ipcMain.handle('ebay:categories:get', (_event, storeId:string) => database?.getEbayCategoryWorkspace(storeId) ?? {categories:[]})
+ipcMain.handle('ebay:categories:get', async (_event, storeId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.getCategoryWorkspace(storeId):(database?.getEbayCategoryWorkspace(storeId) ?? {categories:[]})
+})
 ipcMain.handle('ebay:categories:sync', (_event, storeId:string) => syncEbayStoreCategories(storeId))
 ipcMain.handle('ebay:product-sync-runs:list', (_event, storeId:string) => database?.getEbayProductSyncRuns(storeId) ?? [])
 ipcMain.handle('ebay:category-products:pending', (_event, storeId:string) => database?.getPendingEbayProductSyncCheckpoint(storeId))
@@ -4642,13 +4730,23 @@ ipcMain.handle('ebay:optimize:content', async (_event, request:EbayContentOptimi
     throw error
   }
 })
-ipcMain.handle('ebay:content-optimization:get', (_event, storeId:string,listingId:string) => database?.getEbayContentOptimizationRecord(storeId,listingId))
+ipcMain.handle('ebay:content-optimization:get', async (_event, storeId:string,listingId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.getContentOptimization(storeId,listingId):database?.getEbayContentOptimizationRecord(storeId,listingId)
+})
 ipcMain.handle('ebay:content-optimization:save', (_event, input:EbayContentOptimizationRecordInput) => {
+  const cloud=getEbayCloudSyncService()
+  if(cloud)return cloud.saveContentOptimization(input)
   if(!database)throw new Error('数据库尚未初始化')
   return database.saveEbayContentOptimizationRecord(input)
 })
-ipcMain.handle('ebay:title-stage-draft:list', (_event, storeId:string, listingId:string) => database?.getEbayTitleStageDrafts(storeId,listingId)??[])
+ipcMain.handle('ebay:title-stage-draft:list', async (_event, storeId:string, listingId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.listTitleStageDrafts(storeId,listingId):(database?.getEbayTitleStageDrafts(storeId,listingId)??[])
+})
 ipcMain.handle('ebay:title-stage-draft:save', (_event, input:EbayTitleStageDraftInput) => {
+  const cloud=getEbayCloudSyncService()
+  if(cloud)return cloud.saveTitleStageDraft(input)
   if(!database)throw new Error('数据库尚未初始化')
   return database.saveEbayTitleStageDraft(input)
 })
@@ -4663,11 +4761,18 @@ ipcMain.handle('ebay:optimization:export', async (_event, input:EbayOptimization
   fs.writeFileSync(selected.filePath,JSON.stringify({...input,exportedAt:new Date().toISOString(),schemaVersion:'EBAY-AI-CONTENT-V2'},null,2),'utf8')
   return {filePath:selected.filePath}
 })
-ipcMain.handle('ebay:optimization-drafts:list', (_event, storeId?:string) => database?.getEbayOptimizationDrafts(storeId) ?? [])
+ipcMain.handle('ebay:optimization-drafts:list', async (_event, storeId?:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.listOptimizationDrafts(storeId):(database?.getEbayOptimizationDrafts(storeId) ?? [])
+})
 ipcMain.handle('ebay:optimization-drafts:save', async (_event, input:EbayOptimizationDraftInput, accessToken?:string) => {
   if(!database)throw new Error('数据库尚未初始化')
   try {
-    return await savePersistedOptimizationDraft(input, { serverUrl: readServerUrl(), accessToken: accessToken || '' }, saved => database!.saveEbayOptimizationDraft(saved))
+    return await savePersistedOptimizationDraft(input, { serverUrl: readServerUrl(), accessToken: accessToken || '' }, async saved => {
+      const cloud=getEbayCloudSyncService()
+      if(cloud)return cloud.saveOptimizationDraft({...saved,...(typeof accessToken==='string'&&accessToken?{accessToken}:{})})
+      return database!.saveEbayOptimizationDraft(saved)
+    })
   } catch(error) {
     // IPC 不保留自定义 error.code：会话过期以消息码透传，渲染端刷新后重试一次
     if(error instanceof AiAssetAuthError)throw new Error('SERVER_SESSION_EXPIRED')
@@ -4718,7 +4823,9 @@ ipcMain.handle('ebay:sync', async (_event, storeId:string) => {
   try {
     const token=await ebayAccessToken(storeId)
     const listings=await ebayService.fetchActiveListings(storeId,token)
-    database.saveEbayListings(storeId,listings)
+    const cloud=getEbayCloudSyncService()
+    if(cloud)await cloud.saveListingsFromEbay(storeId,listings)
+    else database.saveEbayListings(storeId,listings)
     const store=database.getEbayStores().find(item=>item.id===storeId)
     return {storeId,imported:listings.length,total:store?.listingCount||listings.length,syncedAt:store?.lastSyncAt||new Date().toISOString()}
   } catch(error) {
