@@ -16,7 +16,7 @@ import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from 
 import { getTokens, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
 import DevRuleModal from './DevRuleModal'
 import { installModalBrowserSuppression } from './modalSuppression'
-import { COLLECT_PLATFORM_RULE_OPTIONS, DEV_RULE_REGISTRY, isCollectPublicRuleKey, resolveCollectPlatformRuleKey, resolveDevRuleKey } from '../shared/devRules'
+import { COLLECT_PLATFORM_RULE_OPTIONS, DEV_RULE_REGISTRY, SYSTEM_ADMIN_RULE_OPTIONS, isCollectPublicRuleKey, resolveCollectPlatformRuleKey, resolveDevRuleKey } from '../shared/devRules'
 import { versionBaselineSuffix } from '../shared/versionBadge'
 import { LinduoAssignmentModal } from './LinduoAssignmentModal'
 import { LinduoPreferenceModal } from './LinduoPreferenceModal'
@@ -1447,6 +1447,8 @@ export function App() {
   const [devRuleError,setDevRuleError]=useState('')
   const pagePublicDevRuleKey=resolveDevRuleKey({page,ebayTab:ebayRuleLocation.activeTab,optimizeMode:ebayRuleLocation.optimizeMode,subTab:page==='ai-hub-my-pallet'?myPalletRuleTab:page==='ai-hub-warehouse'?warehouseRuleTab:page==='system-admin'?systemAdminRuleTab:page==='ie-browser'?ieBrowserNavRuleTab:undefined})
   const collectRuleScopeOptions=isCollectPublicRuleKey(pagePublicDevRuleKey)?[{pageKey:pagePublicDevRuleKey!,label:'当前页公共规则'},...COLLECT_PLATFORM_RULE_OPTIONS.map(o=>({pageKey:o.pageKey,label:o.label}))]:undefined
+  const systemAdminRuleScopeOptions=page==='system-admin'&&pagePublicDevRuleKey?SYSTEM_ADMIN_RULE_OPTIONS:undefined
+  const devRuleScopeOptions=collectRuleScopeOptions??systemAdminRuleScopeOptions
   const defaultDevRuleKey=collectRuleScopeOptions?resolveCollectPlatformRuleKey(supplyGroup)??pagePublicDevRuleKey:pagePublicDevRuleKey
   const [devRuleScopeChoice,setDevRuleScopeChoice]=useState<{baseKey:string|null;pageKey:string}|null>(null)
   const activeDevRuleKey=devRuleScopeChoice&&devRuleScopeChoice.baseKey===pagePublicDevRuleKey?devRuleScopeChoice.pageKey:defaultDevRuleKey
@@ -2676,7 +2678,7 @@ export function App() {
 
   return <div className="app-shell">
     <UpdateStatusPill />
-    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>{setDevRuleScopeChoice(null);setDevRuleModalOpen(false)}} ruleOptions={collectRuleScopeOptions} onPageKeyChange={collectRuleScopeOptions?handleDevRuleScopeChange:undefined} />
+    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>{setDevRuleScopeChoice(null);setDevRuleModalOpen(false)}} ruleOptions={devRuleScopeOptions} onPageKeyChange={devRuleScopeOptions?handleDevRuleScopeChange:undefined} />
     {updateHint && <div className="update-pill update-pill--info" role="status" aria-live="polite">
       <span>{updateHint}</span>
       <button type="button" className="update-pill-close" aria-label="关闭提示" onClick={() => setUpdateHint('')}>×</button>

@@ -135,7 +135,7 @@ describe('货盘开发规则弹窗平台下拉切换', () => {
       )
     })
     expect(container.querySelector('select[aria-label="规则范围"]')).toBeNull()
-    expect(appSource).toContain('ruleOptions={collectRuleScopeOptions}')
+    expect(appSource).toContain('ruleOptions={devRuleScopeOptions}')
     expect(appSource).toContain('onPageKeyChange=')
     expect(appSource).toContain('resolveCollectPlatformRuleKey(supplyGroup)')
   })

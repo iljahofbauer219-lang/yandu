@@ -485,6 +485,13 @@ const SYSTEM_ADMIN_TAB_RULE_PAGES: Record<string, string> = {
   org: 'system-admin-org'
 }
 
+export const SYSTEM_ADMIN_RULE_OPTIONS: ReadonlyArray<{ pageKey: string; label: string }> = [
+  { pageKey: 'system-admin-members', label: '成员管理' },
+  { pageKey: 'system-admin-review', label: '注册审核' },
+  { pageKey: 'system-admin-crawler', label: '文章抓取' },
+  { pageKey: 'system-admin-org', label: '组织信息' }
+]
+
 const DIRECT_PAGE_RULE_PAGES: Record<string, string> = {
   'ai-employee-workspace': 'employee-researcher',
   'ai-employee-listing': 'employee-listing',
