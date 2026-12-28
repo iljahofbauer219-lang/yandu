@@ -83,3 +83,13 @@
 - 适用场景：`submitCreate` 新建子帐号成功后的列表刷新、`openLinduoException` 顺手缓存成员 tier，以及 `LinduoExceptionModal` 回调 `onSaved` 通知父级重拉列表。
 - 必须：`submitCreate` 与 `onSaved` 均走 `load({ silent: true })` 静默重拉服务端列表真值（`onSaved` 不得省略重拉或只信本地草稿）；`openLinduoException` 向 `memberTiers` 写入 `view.tier` 缓存前先递增 `tierLoadSeqRef` 使在途旧批次失效。
 - 不得：上述回调使用非静默 `load()` 置 `loading` 卸载成员表格，冲掉其它成员未保存的编辑面板与勾选草稿；不得让晚到的旧 tier 批次覆盖刚缓存的档位。
+
+## 10. 三级管理等级与授权边界
+
+- 适用场景：系统管理 → 成员管理（含建号、编辑/启停/重置密码/删除、权限修改、店铺授权、Linduo 成员档位与例外、注册审核通过）及涉及成员权限的服务端接口。
+- 等级事实源：必须使用独立 `User.adminLevel`（`'SUPER_ADMIN' | 'NORMAL_ADMIN' | null`）判定管理等级；`null` 为普通成员（不剥夺存量 `adminLevel=null` 持 `member.manage` 成员的原管理能力）；`adminLevel` 不得随自定义角色收敛或 `PUT /:id/permissions` 被洗掉。
+- 授撤门禁：只有主帐号（`isOwner=true`）可授予、变更或撤销 `adminLevel`（建号传 `adminLevel` 与 `PUT /:id/admin-level`），非主帐号调用必须返回 403 `ADMIN_LEVEL_OWNER_ONLY`；主帐号目标仍返回 400 `CANNOT_MODIFY_OWNER`。
+- 超级管理员：权限为全量 `PERMISSIONS`、`storeScope`/`stores` 为 `null`（全店含未来新增店铺）、初始 Linduo 档位设为全开组（`full`，仅初始默认、不硬锁）；除主帐号外可管理普通成员与普通管理员，超管之间不得互管（只有主帐号能管超管）。
+- 普通管理员：仅可管理 `adminLevel=null` 的普通成员（建号、改权限、启停、重置密码、删除、店铺授权、成员 Linduo 档位与例外）；不得管理主帐号、超管、其他普通管理员或自身（前端按钮 `disabled` + 提示，服务端 403 `ADMIN_LEVEL_FORBIDDEN` 双保险）；不得授予 `adminLevel`；默认权限为全量菜单（含 `menu.hq` 展开二级）+ 默认业务操作码（排除 `store.manage`、`role.manage`，保留 `member.manage`），建号后仍可在成员行按需增减。
+- 权限上限：非主帐号调用者在建号、`PUT roleIds`、改权限、审核通过时不得授予超出自身 `permissions` 集合的权限码（服务端 403 `PERMISSION_ABOVE_CALLER`，前端对应勾选项禁用并在提交时收敛）。
+- Linduo 全局边界：全局模型启停（`PATCH /chat-models/:id/enabled`）与档位模型清单（`PUT /tiers/:id/models`）修改必须持 `role.manage`（主/超管）；所有 Linduo 管理 `GET` 接口保持 `member.manage` 门禁。

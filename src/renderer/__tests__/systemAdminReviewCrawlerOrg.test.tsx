@@ -42,6 +42,7 @@ const apiMocks = vi.hoisted(() => {
     rejectMember: vi.fn(),
     resetMemberPassword: vi.fn(),
     setLinduoMemberTier: vi.fn(),
+    setMemberAdminLevel: vi.fn(),
     updateMember: vi.fn(),
     updateMemberPermissions: vi.fn(),
     fetchAllLinduoChatModels: vi.fn(),

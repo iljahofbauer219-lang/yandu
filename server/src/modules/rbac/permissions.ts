@@ -4,7 +4,7 @@ import { MENU_PERMISSION_CODES, MENU_PERMISSION_LABELS } from './menuPermissions
  * 操作类权限码（与侧边栏/栏目入口无关，服务端手工维护）。
  * 菜单类权限码一律来自生成文件，见下。
  */
-const OPERATION_PERMISSIONS = [
+export const OPERATION_PERMISSIONS = [
   'store.manage',
   'member.manage',
   'role.manage',

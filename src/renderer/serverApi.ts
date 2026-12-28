@@ -98,6 +98,7 @@ export interface MemberView {
   email: string
   name: string
   isOwner: boolean
+  adminLevel?: 'SUPER_ADMIN' | 'NORMAL_ADMIN' | null
   status: string
   mustChangePassword: boolean
   lastLoginAt: string | null
@@ -120,8 +121,12 @@ export async function fetchMembers(): Promise<MemberView[]> {
   return apiFetch<MemberView[]>('/api/members', { method: 'GET' })
 }
 
-export async function createMember(input: { email: string; name: string; password: string; roleIds?: string[]; permissions?: string[]; storeIds?: string[] }): Promise<MemberView> {
+export async function createMember(input: { email: string; name: string; password: string; roleIds?: string[]; permissions?: string[]; storeIds?: string[]; adminLevel?: 'SUPER_ADMIN' | 'NORMAL_ADMIN' | null }): Promise<MemberView> {
   return apiFetch<MemberView>('/api/members', { body: input })
+}
+
+export async function setMemberAdminLevel(id: string, adminLevel: 'SUPER_ADMIN' | 'NORMAL_ADMIN' | null): Promise<MemberView> {
+  return apiFetch<MemberView>(`/api/members/${id}/admin-level`, { method: 'PUT', body: { adminLevel } })
 }
 
 export async function updateMember(id: string, input: { name?: string; roleIds?: string[]; status?: 'ACTIVE' | 'DISABLED' }): Promise<MemberView> {

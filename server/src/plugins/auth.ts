@@ -8,8 +8,9 @@ export interface CurrentUser {
   email: string
   name: string
   isOwner: boolean
+  adminLevel?: 'SUPER_ADMIN' | 'NORMAL_ADMIN' | null
   permissions: Set<string>
-  /** null 表示可访问组织内全部店铺（主帐号）；否则为被授权的店铺 id 列表 */
+  /** null 表示可访问组织内全部店铺（主帐号与超级管理员）；否则为被授权的店铺 id 列表 */
   storeScope: string[] | null
 }
 
@@ -62,8 +63,9 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
       email: user.email,
       name: user.name,
       isOwner: user.isOwner,
+      adminLevel: user.adminLevel === 'SUPER_ADMIN' || user.adminLevel === 'NORMAL_ADMIN' ? user.adminLevel : null,
       permissions,
-      storeScope: user.isOwner ? null : user.storeGrants.map(grant => grant.storeId)
+      storeScope: user.isOwner || user.adminLevel === 'SUPER_ADMIN' ? null : user.storeGrants.map(grant => grant.storeId)
     }
   })
 

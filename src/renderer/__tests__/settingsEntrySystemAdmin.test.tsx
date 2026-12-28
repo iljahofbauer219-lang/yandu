@@ -37,9 +37,9 @@ describe('顶栏设置入口改跳系统管理', () => {
 })
 
 describe('模型广场页 Linduo 入口', () => {
-  it('声明 onOpenLinduo prop 并按 member.manage 分支文案', () => {
+  it('声明 onOpenLinduo prop 并按 role.manage 分支文案', () => {
     expect(mallSource).toContain("onOpenLinduo: (mode: 'assignment' | 'preference') => void")
-    expect(mallSource).toContain("hasPermission(profile, 'member.manage')")
+    expect(mallSource).toContain("hasPermission(profile, 'role.manage')")
     expect(mallSource).toContain('模型分配')
     expect(mallSource).toContain('个人偏好')
   })

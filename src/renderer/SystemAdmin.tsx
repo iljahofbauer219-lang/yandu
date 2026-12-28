@@ -4,8 +4,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { MemberView, RoleView } from './serverApi'
-import { ApiError, approveMember, changePassword, createMember, deleteMember, fetchLinduoTiers, fetchMembers, fetchPendingMembers, fetchRoles, hasPermission, rejectMember, resetMemberPassword, setLinduoMemberTier, updateMember, updateMemberPermissions } from './serverApi'
+import type { MemberView, RoleView, UserProfile } from './serverApi'
+import { ApiError, approveMember, changePassword, createMember, deleteMember, fetchLinduoTiers, fetchMembers, fetchPendingMembers, fetchRoles, hasPermission, rejectMember, resetMemberPassword, setLinduoMemberTier, setMemberAdminLevel, updateMember, updateMemberPermissions } from './serverApi'
 import type { LinduoChatModelView, LinduoModelTierView } from '../shared/contracts'
 import { LinduoExceptionModal } from './LinduoExceptionModal'
 import { fetchAllLinduoChatModels, fetchLinduoMemberTier } from './serverApi'
@@ -23,10 +23,10 @@ type AdminTab = 'members' | 'review' | 'crawler' | 'org'
  * 使用权限勾选：只暴露一级栏目勾选框（按侧边栏 / 栏目内入口两组分列）。
  * 二级不再单独勾选——勾选一级即连带授予该栏目全部二级入口，提交时由 expandMenuSelection 补齐码。
  */
-function MenuPermTree(props: { selected: string[]; onChange: (next: string[]) => void; disabled?: boolean }) {
-  const { selected, onChange, disabled } = props
+function MenuPermTree(props: { selected: string[]; onChange: (next: string[]) => void; disabled?: boolean; isCodeAllowed?: (node: MenuPermNode) => boolean }) {
+  const { selected, onChange, disabled, isCodeAllowed } = props
   const renderNode = (node: MenuPermNode) => <label className="role-check menu-perm-level1" key={node.code}>
-    <input type="checkbox" disabled={disabled} checked={selected.includes(node.code)}
+    <input type="checkbox" disabled={disabled || (isCodeAllowed ? !isCodeAllowed(node) : false)} checked={selected.includes(node.code)}
       onChange={e => onChange(e.target.checked ? [...new Set([...selected, node.code])] : selected.filter(code => code !== node.code))} />
     <b>{node.label}</b>
   </label>
@@ -67,13 +67,48 @@ function isStrongPassword(password: string): boolean {
   return password.length >= 8 && password.length <= 72 && /[a-zA-Z]/.test(password) && /\d/.test(password)
 }
 
+function isUnrestrictedViewer(profile: UserProfile | null): boolean {
+  return Boolean(profile && (profile.isOwner || profile.permissions === 'ALL'))
+}
+
+function viewerPermSet(profile: UserProfile | null): Set<string> {
+  if (!profile || profile.permissions === 'ALL') return new Set<string>()
+  return new Set(profile.permissions)
+}
+
+function isNodeAllowedForViewer(node: MenuPermNode, profile: UserProfile | null): boolean {
+  if (isUnrestrictedViewer(profile)) return true
+  const perms = viewerPermSet(profile)
+  return perms.has(node.code) || node.cards.some(card => perms.has(card.code))
+}
+
+function restrictToViewerPermissions(codes: string[], profile: UserProfile | null): string[] {
+  if (isUnrestrictedViewer(profile)) return codes
+  const perms = viewerPermSet(profile)
+  return codes.filter(code => perms.has(code))
+}
+
+function canViewerManageMember(profile: UserProfile | null, member: MemberView): boolean {
+  if (member.isOwner) return false
+  if (member.adminLevel === 'SUPER_ADMIN') return Boolean(profile?.isOwner)
+  if (member.adminLevel === 'NORMAL_ADMIN') return Boolean(profile?.isOwner || profile?.adminLevel === 'SUPER_ADMIN')
+  return true
+}
+
+function adminLevelLabel(level: MemberView['adminLevel']): string {
+  if (level === 'SUPER_ADMIN') return '超级管理员'
+  if (level === 'NORMAL_ADMIN') return '普通管理员'
+  return '普通成员'
+}
+
 // ---------------------------------------------------------------- 注册审核行
 
 function PendingRow(props: {
   member: MemberView
+  profile: UserProfile | null
   onChanged: () => void | Promise<unknown>
 }) {
-  const { member, onChanged } = props
+  const { member, profile, onChanged } = props
   const [perms, setPerms] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
@@ -81,11 +116,12 @@ function PendingRow(props: {
 
   const doApprove = async () => {
     if (busyRef.current) return
-    if (perms.length === 0) { setMessage('请勾选使用权限'); return }
+    const submitted = restrictToViewerPermissions(expandMenuSelection(perms), profile)
+    if (submitted.length === 0) { setMessage('请勾选使用权限'); return }
     busyRef.current = true
     setBusy(true); setMessage('')
     try {
-      await approveMember(member.id, expandMenuSelection(perms))
+      await approveMember(member.id, submitted)
       await onChanged()
     } catch (err) { setMessage(errorText(err, '操作失败')) }
     finally { busyRef.current = false; setBusy(false) }
@@ -109,7 +145,7 @@ function PendingRow(props: {
     <td className="muted">{new Date(member.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
     <td>
       <fieldset className="review-perms"><legend>使用权限</legend>
-        <MenuPermTree selected={perms} onChange={setPerms} disabled={busy} />
+        <MenuPermTree selected={perms} onChange={setPerms} disabled={busy} isCodeAllowed={node => isNodeAllowedForViewer(node, profile)} />
       </fieldset>
     </td>
     <td className="sysadmin-actions">
@@ -125,6 +161,7 @@ function PendingRow(props: {
 function MemberRow(props: {
   member: MemberView
   roles: RoleView[]
+  profile: UserProfile | null
   onChanged: () => void | Promise<unknown>
   /** 全部 tier 列表(主帐号在 useEffect 里拉,传进来给各成员行共享) */
   linduoTiers: LinduoModelTierView[]
@@ -135,7 +172,7 @@ function MemberRow(props: {
   /** 点「Linduo 例外」按钮 → 弹 LinduoExceptionModal */
   onOpenLinduoException: () => void
 }) {
-  const { member, roles, onChanged, linduoTiers, currentMemberTier, onChangeMemberTier, onOpenLinduoException } = props
+  const { member, roles, profile, onChanged, linduoTiers, currentMemberTier, onChangeMemberTier, onOpenLinduoException } = props
   const [editing, setEditing] = useState(false)
   const [changingPwd, setChangingPwd] = useState(false)
   const [name, setName] = useState(member.name)
@@ -144,6 +181,7 @@ function MemberRow(props: {
   const [newPassword, setNewPassword] = useState('')
   const [oldPassword, setOldPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [levelSaving, setLevelSaving] = useState(false)
   const [message, setMessage] = useState('')
 
   // 成员当前全量权限 = 其所有已绑定角色权限点的并集（RoleView.permissions 来自 GET /api/roles，
@@ -158,7 +196,12 @@ function MemberRow(props: {
   // 操作码（erp.* 等）现在面板可见可编辑，避免「UI 同权≠有效同权」漂移
   const currentOps = allPerms.filter(isOperationCode)
 
+  const canManage = canViewerManageMember(profile, member)
+  const viewerUnrestricted = isUnrestrictedViewer(profile)
+  const viewerPerms = viewerPermSet(profile)
+
   const startEdit = () => {
+    if (!canManage) return
     setEditing(true)
     setName(member.name)
     setEditPerms(checkedLevel1Codes(modulePerms))
@@ -168,7 +211,10 @@ function MemberRow(props: {
   }
 
   const saveEdit = async () => {
+    if (!canManage) return
     if (editPerms.length === 0) { setMessage('请至少勾选一个使用权限'); return }
+    const merged = restrictToViewerPermissions(mergePermissionsForSubmit(allPerms, expandMenuSelection(editPerms), editOps), profile)
+    if (merged.length === 0) { setMessage('请至少勾选一个使用权限'); return }
     setBusy(true); setMessage('')
     try {
       // 一级勾选展开为「一级 + 其全部二级」后再与成员现有 menu 码比对：
@@ -183,12 +229,28 @@ function MemberRow(props: {
       if (permsChanged) {
         // PUT /permissions 是全量替换契约：menu 以编辑结果为准、操作码以 editOps 为准，
         // 其余隐藏非 menu 非操作码原样保留（mergePermissionsForSubmit 三参）
-        await updateMemberPermissions(member.id, mergePermissionsForSubmit(allPerms, submitted, editOps))
+        await updateMemberPermissions(member.id, merged)
       }
       setEditing(false)
       setMessage('已保存')
       await onChanged()
     } catch (err) { setMessage(errorText(err, '保存失败')) } finally { setBusy(false) }
+  }
+
+  const handleAdminLevelChange = async (value: string) => {
+    if (!profile?.isOwner || levelSaving) return
+    const nextLevel = value === 'SUPER_ADMIN' || value === 'NORMAL_ADMIN' ? value : null
+    if (nextLevel === (member.adminLevel ?? null)) return
+    if (!window.confirm(`确定将「${member.name}」的管理等级调整为「${adminLevelLabel(nextLevel)}」吗？`)) return
+    setLevelSaving(true); setMessage('')
+    try {
+      await setMemberAdminLevel(member.id, nextLevel)
+      await onChanged()
+    } catch (err) {
+      setMessage(errorText(err, '调整管理等级失败'))
+    } finally {
+      setLevelSaving(false)
+    }
   }
 
   const toggleStatus = async () => {
@@ -259,6 +321,7 @@ function MemberRow(props: {
       <td>
         <b>{member.name}</b>
         {member.isOwner && <StatusBadge className="owner-badge" tone="info">主帐号</StatusBadge>}
+        {!member.isOwner && member.adminLevel && <StatusBadge className="admin-level-badge" tone={member.adminLevel === 'SUPER_ADMIN' ? 'success' : 'info'}>{adminLevelLabel(member.adminLevel)}</StatusBadge>}
         {(member.mustChangePassword || pwdResetDone) && <StatusBadge className="pwd-badge" tone="warning">待改密</StatusBadge>}
       </td>
     <td className="mono">{member.email}</td>
@@ -269,13 +332,13 @@ function MemberRow(props: {
     <td className="sysadmin-actions">
       <div className="member-actions-cell">
         {member.isOwner ? (
-          changingPwd ? <div className="member-actions-row">
-            <button disabled={busy} onClick={() => void doChangeOwnPassword()}>确认修改</button>
-            <button disabled={busy} onClick={() => { setChangingPwd(false); setMessage('') }}>取消</button>
-          </div> : <>
-            <div className="member-actions-row">
+          <>
+            {profile?.id === member.id && (changingPwd ? <div className="member-actions-row">
+              <button disabled={busy} onClick={() => void doChangeOwnPassword()}>确认修改</button>
+              <button disabled={busy} onClick={() => { setChangingPwd(false); setMessage('') }}>取消</button>
+            </div> : <div className="member-actions-row">
               <button onClick={() => { setChangingPwd(true); setOldPassword(''); setNewPassword(''); setMessage('') }}>修改密码</button>
-            </div>
+            </div>)}
             <div className="member-actions-row">
               <label className="linduo-tier-select" title="主帐号默认全开组，不可修改">
                 <span className="linduo-tier-label">Linduo 等级</span>
@@ -286,36 +349,47 @@ function MemberRow(props: {
               <span className="member-action-note">全开组(主帐号)</span>
             </div>
           </>
-        ) : editing ? <div className="member-actions-row">
+        ) : editing && canManage ? <div className="member-actions-row">
           <button disabled={busy} onClick={() => void saveEdit()}>保存</button>
           <button disabled={busy} onClick={() => setEditing(false)}>取消</button>
         </div> : <>
+          {profile?.isOwner && <div className="member-actions-row">
+            <label className="admin-level-select" title="仅主帐号可授予或撤销管理等级">
+              <span className="linduo-tier-label">管理等级</span>
+              <select aria-label={`管理等级-${member.name}`} value={member.adminLevel ?? ''} onChange={e => void handleAdminLevelChange(e.target.value)} disabled={levelSaving || busy}>
+                <option value="">普通成员</option>
+                <option value="SUPER_ADMIN">超级管理员</option>
+                <option value="NORMAL_ADMIN">普通管理员</option>
+              </select>
+            </label>
+          </div>}
           <div className="member-actions-row">
-            <label className="linduo-tier-select" title="选「无」后该成员只能依赖例外 (GRANT/REVOKE)">
+            <label className="linduo-tier-select" title={canManage ? '选「无」后该成员只能依赖例外 (GRANT/REVOKE)' : '当前帐号等级无权调整该成员的 Linduo 等级'}>
               <span className="linduo-tier-label">Linduo 等级</span>
               <select
                 value={currentMemberTier?.id ?? ''}
                 onChange={e => void handleTierChange(e)}
-                disabled={tierSaving || busy}
+                disabled={tierSaving || busy || !canManage || levelSaving}
               >
                 <option value="">无(仅依赖例外)</option>
                 {linduoTiers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </label>
-            <button disabled={busy || tierSaving} onClick={onOpenLinduoException}>Linduo 例外</button>
+            <button disabled={busy || tierSaving || !canManage || levelSaving} onClick={() => { if (canManage) onOpenLinduoException() }}>Linduo 例外</button>
           </div>
           <div className="member-actions-row">
-            <button className="primary" onClick={startEdit}>编辑</button>
+            <button className="primary" disabled={!canManage || levelSaving} onClick={startEdit}>编辑</button>
             {member.status === 'ACTIVE'
-              ? <button className="danger" disabled={busy} onClick={() => void toggleStatus()}>禁用</button>
-              : <button disabled={busy} onClick={() => void toggleStatus()}>启用</button>}
-            <button className="danger" disabled={busy} onClick={() => void doDelete()}>删除</button>
+              ? <button className="danger" disabled={busy || !canManage || levelSaving} onClick={() => void toggleStatus()}>禁用</button>
+              : <button disabled={busy || !canManage || levelSaving} onClick={() => void toggleStatus()}>启用</button>}
+            <button className="danger" disabled={busy || !canManage || levelSaving} onClick={() => void doDelete()}>删除</button>
           </div>
+          {!canManage && <div className="member-actions-row"><span className="member-action-note">当前帐号等级不可管理该成员</span></div>}
         </>}
       </div>
     </td>
     </tr>
-    {editing && !member.isOwner && <tr className="sysadmin-edit-row"><td colSpan={7} className="sysadmin-edit-panel">
+    {editing && canManage && !member.isOwner && <tr className="sysadmin-edit-row"><td colSpan={7} className="sysadmin-edit-panel">
       <div className="edit-panel-wrap">
         <div className="edit-panel-grid">
           <label>姓名<input value={name} onChange={e => setName(e.target.value)} maxLength={30} /></label>
@@ -323,14 +397,14 @@ function MemberRow(props: {
         </div>
         <fieldset className="edit-panel-perms"><legend>使用权限</legend>
           <div className="edit-panel-perms-scroll">
-            <MenuPermTree selected={editPerms} onChange={setEditPerms} />
+            <MenuPermTree selected={editPerms} onChange={setEditPerms} isCodeAllowed={node => isNodeAllowedForViewer(node, profile)} />
           </div>
         </fieldset>
         <fieldset className="edit-panel-perms"><legend>ERP / 操作权限</legend>
           <div className="edit-panel-perms-scroll">
             <div className="menu-perm-level1-list">
               {OPERATION_CODES.map(code => <label className="role-check menu-perm-level1" key={code}>
-                <input type="checkbox" checked={editOps.includes(code)}
+                <input type="checkbox" disabled={!viewerUnrestricted && !viewerPerms.has(code)} checked={editOps.includes(code)}
                   onChange={e => setEditOps(e.target.checked ? [...new Set([...editOps, code])] : editOps.filter(c => c !== code))} />
                 <b>{OPERATION_LABELS[code]}</b>
               </label>)}
@@ -344,7 +418,7 @@ function MemberRow(props: {
         </div>
       </div>
     </td></tr>}
-    {changingPwd && member.isOwner && <tr className="sysadmin-edit-row"><td colSpan={7} className="sysadmin-edit-panel">
+    {changingPwd && member.isOwner && profile?.id === member.id && <tr className="sysadmin-edit-row"><td colSpan={7} className="sysadmin-edit-panel">
       <div className="edit-panel-grid">
         <label>原密码<input type="password" value={oldPassword} onChange={e => setOldPassword(e.target.value)} /></label>
         <label>新密码<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="至少8位含字母数字" /></label>
@@ -654,6 +728,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
   const [cName, setCName] = useState('')
   const [cPassword, setCPassword] = useState('')
   const [cPermissions, setCPermissions] = useState<string[]>([])
+  const [cAdminLevel, setCAdminLevel] = useState<'' | 'SUPER_ADMIN' | 'NORMAL_ADMIN'>('')
   const [creating, setCreating] = useState(false)
   const [createMsg, setCreateMsg] = useState('')
 
@@ -699,11 +774,21 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
     if (!isStrongPassword(cPassword)) { setCreateMsg('密码需为 8~72 位，且同时包含字母和数字'); return }
     setCreating(true); setCreateMsg('')
     try {
-      await createMember({ email: cPhone.trim(), name: cName.trim(), password: cPassword, permissions: expandMenuSelection(cPermissions) })
-      setShowCreate(false); setCPhone(''); setCName(''); setCPassword(''); setCPermissions([])
+      const menuCodes = cAdminLevel === 'SUPER_ADMIN' ? ALL_LEVEL1_MENU_CODES : cPermissions
+      await createMember({
+        email: cPhone.trim(), name: cName.trim(), password: cPassword, permissions: expandMenuSelection(menuCodes),
+        ...(profile?.isOwner && cAdminLevel ? { adminLevel: cAdminLevel } : {})
+      })
+      setShowCreate(false); setCPhone(''); setCName(''); setCPassword(''); setCPermissions([]); setCAdminLevel('')
       setCreateMsg('')
       await load({ silent: true })
     } catch (err) { setCreateMsg(errorText(err, '创建失败')) } finally { setCreating(false) }
+  }
+
+  const handleCreateLevelChange = (value: string) => {
+    const next = value === 'SUPER_ADMIN' || value === 'NORMAL_ADMIN' ? value : ''
+    setCAdminLevel(next)
+    setCPermissions(next ? ALL_LEVEL1_MENU_CODES : [])
   }
 
   const openLinduoException = async (member: MemberView) => {
@@ -772,8 +857,15 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
           <label>手机号<input type="tel" value={cPhone} onChange={e => setCPhone(e.target.value)} placeholder="11位手机号" maxLength={20} required /></label>
           <label>姓名<input value={cName} onChange={e => setCName(e.target.value)} placeholder="成员姓名" maxLength={30} required /></label>
           <label>初始密码<input type="password" value={cPassword} onChange={e => setCPassword(e.target.value)} placeholder="至少8位含字母数字" required /></label>
+          {profile?.isOwner && <label>管理等级
+            <select aria-label="新建成员管理等级" value={cAdminLevel} onChange={e => handleCreateLevelChange(e.target.value)}>
+              <option value="">普通成员</option>
+              <option value="SUPER_ADMIN">超级管理员</option>
+              <option value="NORMAL_ADMIN">普通管理员</option>
+            </select>
+          </label>}
           <fieldset><legend>使用权限（可多选）</legend>
-            <MenuPermTree selected={cPermissions} onChange={setCPermissions} />
+            <MenuPermTree selected={cPermissions} onChange={setCPermissions} isCodeAllowed={node => isNodeAllowedForViewer(node, profile)} />
           </fieldset>
         </div>
         {createMsg && <Notice className="sysadmin-msg" tone="danger" role="alert">{createMsg}</Notice>}
@@ -791,6 +883,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
               key={member.id}
               member={member}
               roles={roles}
+              profile={profile ?? null}
               onChanged={() => load({ silent: true })}
               linduoTiers={linduoTiers}
               currentMemberTier={memberTiers[member.id] ?? null}
@@ -811,7 +904,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
         : <table className="sysadmin-table">
           <thead><tr><th>姓名</th><th>手机号</th><th>申请时间</th><th>分配权限</th><th>操作</th></tr></thead>
           <tbody>
-            {pendingMembers.map(member => <PendingRow key={member.id} member={member} onChanged={() => load({ silent: true })} />)}
+            {pendingMembers.map(member => <PendingRow key={member.id} member={member} profile={profile ?? null} onChanged={() => load({ silent: true })} />)}
           </tbody>
         </table>}
     </>}
@@ -822,7 +915,7 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
       <dl className="sysadmin-org-info">
         <div className="org-item"><dt>组织名称</dt><dd>{profile?.org?.name ?? '—'}</dd></div>
         <div className="org-item"><dt>当前登录</dt><dd>{profile?.name ?? ''}（{profile?.email ?? ''}）</dd></div>
-        <div className="org-item"><dt>身份</dt><dd>{profile?.isOwner ? '主帐号 · 拥有全部权限' : '子帐号'}</dd></div>
+        <div className="org-item"><dt>身份</dt><dd>{profile?.isOwner ? '主帐号 · 拥有全部权限' : profile?.adminLevel === 'SUPER_ADMIN' ? '超级管理员' : profile?.adminLevel === 'NORMAL_ADMIN' ? '普通管理员' : '子帐号'}</dd></div>
         <div className="org-item"><dt>角色列表</dt><dd>{roles.map(r => `${r.name}（${Number.isFinite(r.memberCount) ? r.memberCount : 0}人）`).join('、') || '—'}</dd></div>
       </dl>
     </div>}

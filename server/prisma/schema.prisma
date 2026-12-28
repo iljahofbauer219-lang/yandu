@@ -121,6 +121,7 @@ model User {
   name               String
   passwordHash       String           @map("password_hash")
   isOwner            Boolean          @default(false) @map("is_owner")
+  adminLevel         String?          @map("admin_level")
   status             UserStatus       @default(ACTIVE)
   mustChangePassword Boolean          @default(false) @map("must_change_password")
   lastLoginAt        DateTime?        @map("last_login_at")

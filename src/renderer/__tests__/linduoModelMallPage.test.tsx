@@ -286,7 +286,7 @@ describe('LinduoModelMallPage 价格抓取状态机与错误文案（hq-linduo-m
     expect(errorBanner()).toBeNull()
   })
 
-  it('规则固化文案、member.manage 入口分支与 localStorage 写入边界逐字保留', async () => {
+  it('规则固化文案、role.manage 入口分支与 localStorage 写入边界逐字保留', async () => {
     permState.isAdmin = false
     await mount()
     const toolbarButtons = Array.from(document.querySelectorAll('.linduo-mall-toolbar-actions button')).map(b => b.textContent)

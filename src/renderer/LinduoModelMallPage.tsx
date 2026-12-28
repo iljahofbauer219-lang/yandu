@@ -49,7 +49,7 @@ function formatPricingRefreshError(reason: unknown): string {
 
 export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { onBack: () => void; onOpenLlmKeys: () => void; onOpenLinduo: (mode: 'assignment' | 'preference') => void }) {
   const { profile } = useSession()
-  const linduoAdmin = hasPermission(profile, 'member.manage')
+  const linduoAdmin = hasPermission(profile, 'role.manage')
   const filterPanel = usePanelCollapse('linduo-mall-filter')
   const [vendorFilter, setVendorFilter] = useState<Set<LinduoVendor>>(new Set(VENDORS))
   const [capabilityFilter, setCapabilityFilter] = useState<Set<LinduoCapability>>(new Set(CAPABILITIES))

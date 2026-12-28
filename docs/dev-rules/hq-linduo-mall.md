@@ -58,3 +58,10 @@ pageKey：`hq-linduo-mall`　对应文件：`docs/dev-rules/hq-linduo-mall.md`
 - 适用场景：`LinduoPreferenceModal` 默认模型单选写偏好、「修改我的特例」子弹窗保存后的 `refresh`、首载/保存/刷新错误提示（含模型广场「个人偏好」与在线参谋「个性化」两个入口）。
 - 必须：以 `saving` state + 同步 ref 锁保证任一时刻至多一笔 `PUT /api/linduo/preferred-model` 在途并在函数入口早退；在途期间锁定全部 radio、`✕`、底部「关闭」「修改我的特例」并阻断关闭/开子弹窗回调；特例 `onSaved` 后 `refresh` 必须同时重拉 `me/tier-and-exceptions`、可用 `chat-models` 与 `preferred-model` 并 `setPreferred`（兼容服务端删例外自动清空偏好），起始清除旧错误红条，全部成功才调用 `onChanged`；错误统一走 `errorText`（`ApiError`→`message`、`TypeError`→`无法连接服务器`、其余→`加载失败/设置失败/刷新失败`）。
 - 不得/禁止：不得在保存中关窗重开、并发乱序写偏好或在特例刷新成功后残留过期报错红条；不得把 Linduo 偏好写入 Codex `localStorage`（`deepseek-codex.preferred-model`）；不得裸显 `Failed to fetch` 等英文异常文本。
+
+## 7. 模型分配权限收紧为 role.manage（并存例外节，优先于 L11/L24/L34 中模型分配门禁口径）
+
+- 适用场景：模型广场工具栏「模型分配 / 个人偏好」入口显隐与分支、`LinduoAssignmentModal` 保存 `PUT /api/linduo/tiers/:id/models`，以及全局模型启停 `PATCH /api/linduo/chat-models/:id/enabled`。
+- 例外声明：本节作为对旧条款的明确例外并存生效，取代第 1 节（`linduoAdmin = hasPermission(profile, 'member.manage')`）、第 2 节「`模型分配`（`linduoAdmin` 才可见/可用）」与第 3 节「`模型分配`…必须维持 `linduoAdmin`（`member.manage`）门禁」中的门禁码口径；除门禁码由 `member.manage` 改为 `role.manage` 外，其余事实（`full` tier 只读、默认 `advanced`、穿梭框加载门禁等）不变。
+- 必须：`LinduoModelMallPage` 的 `linduoAdmin` 判定改为 `hasPermission(profile, 'role.manage')`（主帐号/超管为 true）；工具栏仅对持 `role.manage` 者显示「模型分配」，其余成员（含仅持 `member.manage` 的普通管理员）显示并进入「个人偏好」。服务端 `PUT /api/linduo/tiers/:id/models` 与 `PATCH /chat-models/:id/enabled` 必须校验 `role.manage`（属权限收紧加强而非削弱，原「权限校验不得削弱」要求继续满足）；所有 Linduo 管理 `GET` 接口保持 `member.manage` 门禁，成员管理页 Linduo 成员档位调整与单模型例外仍按 `member.manage` + 目标成员等级门禁执行。
+- 不得/禁止：不得把模型分配入口或全局模型写接口回退为仅 `member.manage` 可用；不得给仅持 `member.manage` 的普通管理员暴露保存时必 403 的「模型分配」按钮。

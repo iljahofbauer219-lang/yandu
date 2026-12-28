@@ -2,7 +2,7 @@
  * Linduo 聊天模型选用 + 授权管理 API (M1/R-2):
  * - GET    /api/linduo/chat-models                当前用户可用的 enabled 模型(走 R-2 白名单)
  * - GET    /api/linduo/chat-models/all            全部(含 disabled),需 member.manage
- * - PATCH  /api/linduo/chat-models/:id/enabled    切换 enabled,需 member.manage
+ * - PATCH  /api/linduo/chat-models/:id/enabled    切换 enabled,需 role.manage（主/超管）
  * - GET    /api/linduo/tiers                      列出当前 org 的所有 LinduoModelTier
  * - GET    /api/linduo/tiers/:id/models           该 tier 默认开通的模型
  * - PUT    /api/linduo/tiers/:id/models           body: { modelIds: string[] }
@@ -21,6 +21,7 @@ import { httpError } from '../../lib/errors.js'
 import { writeAudit } from '../../lib/audit.js'
 import type { LinduoChatModelView, LinduoModelTierView, LinduoMemberTierView, UserLinduoExceptionView } from './types.js'
 import { getAvailableModelsForUser, userCanUseModel } from './tier-resolver.js'
+import { assertCanManageAdminTarget } from '../members/adminLevel.js'
 
 // ============== 转换器 ==============
 
@@ -163,8 +164,8 @@ export async function linduoChatModelsRoutes(app: FastifyInstance) {
     return rows.map(toModelView)
   })
 
-  // ----- 切换 enabled -----
-  app.patch('/chat-models/:id/enabled', { preHandler: [app.requirePermission('member.manage')] }, async (request) => {
+  // ----- 切换 enabled（全局开关收归超管/主帐号：role.manage） -----
+  app.patch('/chat-models/:id/enabled', { preHandler: [app.requirePermission('role.manage')] }, async (request) => {
     const id = (request.params as { id: string }).id
     const body = enabledPatchSchema.parse(request.body)
     const row = await prisma.linduoChatModel.findUnique({ where: { id } })
@@ -205,8 +206,8 @@ export async function linduoChatModelsRoutes(app: FastifyInstance) {
     return { tier: toTierView(tier, models), models }
   })
 
-  // ----- 设置 tier 的模型列表(管理员) -----
-  app.put('/tiers/:id/models', { preHandler: [app.requirePermission('member.manage')] }, async (request) => {
+  // ----- 设置 tier 的模型列表（全局档位模型清单收归超管/主帐号：role.manage） -----
+  app.put('/tiers/:id/models', { preHandler: [app.requirePermission('role.manage')] }, async (request) => {
     const id = (request.params as { id: string }).id
     const body = tierModelsPutSchema.parse(request.body)
     const tier = await prisma.linduoModelTier.findFirst({
@@ -259,10 +260,11 @@ export async function linduoChatModelsRoutes(app: FastifyInstance) {
     const id = (request.params as { id: string }).id
     const body = memberTierPutSchema.parse(request.body)
     // 校验 member 存在且属于同一 org
-    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, orgId: true, isOwner: true } })
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, orgId: true, isOwner: true, adminLevel: true } })
     if (!user || user.orgId !== request.currentUser.orgId) {
       throw httpError(404, 'MEMBER_NOT_FOUND', '成员不存在')
     }
+    if (!user.isOwner) assertCanManageAdminTarget(request.currentUser, user)
     // OWNER 必须保持 full tier(spec §12 风险表要求后端也强制,UI 禁用是外层,API 是兜底)
     if (user.isOwner) {
       const fullTier = await prisma.linduoModelTier.findFirst({
@@ -315,7 +317,8 @@ export async function linduoChatModelsRoutes(app: FastifyInstance) {
     const model = await prisma.linduoChatModel.findUnique({ where: { id: body.modelId } })
     if (!model) throw httpError(404, 'MODEL_NOT_FOUND', '模型不存在')
     const user = await prisma.user.findUnique({ where: { id: body.userId } })
-    if (!user) throw httpError(404, 'USER_NOT_FOUND', '用户不存在')
+    if (!user || user.orgId !== request.currentUser.orgId) throw httpError(404, 'USER_NOT_FOUND', '用户不存在')
+    if (!user.isOwner) assertCanManageAdminTarget(request.currentUser, user)
     const exception = await prisma.userLinduoException.upsert({
       where: { userId_modelId: { userId: body.userId, modelId: model.id } },
       create: { userId: body.userId, modelId: model.id, kind: body.kind, grantedBy: request.currentUser.id },
@@ -339,8 +342,10 @@ export async function linduoChatModelsRoutes(app: FastifyInstance) {
     if (!model) throw httpError(404, 'MODEL_NOT_FOUND', '模型不存在')
     const before = await prisma.user.findUnique({
       where: { id: body.userId },
-      select: { preferredLinduoModelId: true }
+      select: { preferredLinduoModelId: true, orgId: true, isOwner: true, adminLevel: true }
     })
+    if (before && before.orgId !== request.currentUser.orgId) throw httpError(404, 'USER_NOT_FOUND', '用户不存在')
+    if (before && !before.isOwner) assertCanManageAdminTarget(request.currentUser, before)
     await prisma.$transaction([
       prisma.userLinduoException.delete({ where: { userId_modelId: { userId: body.userId, modelId: model.id } } }),
       prisma.user.updateMany({

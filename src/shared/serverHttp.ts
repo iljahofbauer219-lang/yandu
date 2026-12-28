@@ -26,6 +26,7 @@ export interface UserProfile {
   email: string
   name: string
   isOwner: boolean
+  adminLevel?: 'SUPER_ADMIN' | 'NORMAL_ADMIN' | null
   status: string
   mustChangePassword: boolean
   lastLoginAt: string | null

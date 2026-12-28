@@ -61,13 +61,14 @@ export async function loadProfile(userId: string) {
     email: user.email,
     name: user.name,
     isOwner: user.isOwner,
+    adminLevel: user.adminLevel === 'SUPER_ADMIN' || user.adminLevel === 'NORMAL_ADMIN' ? user.adminLevel : null,
     status: user.status,
     mustChangePassword: user.mustChangePassword,
     lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
     org: user.org,
     roles: user.roles.map(userRole => ({ id: userRole.role.id, key: userRole.role.key, name: userRole.role.name })),
     permissions: user.isOwner ? ('ALL' as const) : [...permissions],
-    stores: user.isOwner ? null : user.storeGrants.map(grant => grant.store)
+    stores: user.isOwner || user.adminLevel === 'SUPER_ADMIN' ? null : user.storeGrants.map(grant => grant.store)
   }
 }
 

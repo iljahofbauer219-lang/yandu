@@ -182,7 +182,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(appSource).toContain('...EBAY_CLOUD_SYNC_RULE_OPTIONS')
   })
 
-  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9 节、system-admin-crawler 已确认追加第 5、6 节、my-pallet-all 与 my-pallet-region 已确认追加第 5 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 70 行（含 2 篇平台独立规则样板与 1 篇 eBay 云同步总纲）', () => {
+  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9、10 节、system-admin-crawler 已确认追加第 5、6 节、my-pallet-all 与 my-pallet-region 已确认追加第 5 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 70 行（含 2 篇平台独立规则样板与 1 篇 eBay 云同步总纲）', () => {
     const keys = [
       'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
@@ -207,7 +207,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 9 : key === 'system-admin-crawler' ? 6 : key === 'warehouse-all' || key === 'my-pallet-all' || key === 'my-pallet-region' ? 5 : 4)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'system-admin-crawler' ? 6 : key === 'warehouse-all' || key === 'my-pallet-all' || key === 'my-pallet-region' ? 5 : 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }
@@ -318,7 +318,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
         '## 3. 硬门禁与禁止事项',
         '## 4. 错误文案与持久化边界'
       ]
-      if (key === 'hq-linduo-mall') expectedHeadings.push('## 5. 模型分配弹窗等级授权隔离与保存门禁', '## 6. 个人偏好弹窗写入互斥与特例刷新一致性')
+      if (key === 'hq-linduo-mall') expectedHeadings.push('## 5. 模型分配弹窗等级授权隔离与保存门禁', '## 6. 个人偏好弹窗写入互斥与特例刷新一致性', '## 7. 模型分配权限收紧为 role.manage（并存例外节，优先于 L11/L24/L34 中模型分配门禁口径）')
       expect(doc.match(/^## /gm)).toHaveLength(expectedHeadings.length)
       expect(doc.match(/^## .*$/gm)).toEqual(expectedHeadings)
       expect(doc).not.toContain('功能建设中')
