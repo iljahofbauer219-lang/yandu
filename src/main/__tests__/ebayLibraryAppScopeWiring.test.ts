@@ -24,7 +24,7 @@ describe('线上产品「本 APP 上传口径 + 同步确认门禁」接线守�
     expect(main).toContain('upsertListingScopedToCloud')
   })
 
-  it('API 同步 ebay:sync 改走台账过滤 + 局部 upsert，不再整店标 ENDED', () => {
+  it('API 同步 ebay:sync 走店铺全集 scoped-sync 局部 upsert，不再整店标 ENDED', () => {
     const start = main.indexOf("ipcMain.handle('ebay:sync'")
     const end = main.indexOf("ipcMain.handle('compliance:workspace'", start)
     expect(start).toBeGreaterThan(-1)
@@ -34,11 +34,13 @@ describe('线上产品「本 APP 上传口径 + 同步确认门禁」接线守�
     expect(body).not.toContain('database.saveEbayListings(')
   })
 
-  it('目录产品同步 ebay:category-products:sync 读取台账 scope 并同时传给云端与本机', () => {
+  it('目录产品同步 ebay:category-products:sync 不按台账预过滤商品，scopeListingIds 置空并同时传云端与本机', () => {
     const start = main.indexOf("ipcMain.handle('ebay:category-products:sync'")
     expect(start).toBeGreaterThan(-1)
     const body = main.slice(start, start + 12000)
-    expect(body).toContain('listUploadLedger')
+    expect(body).toContain('const scopedProducts=[...productMap.values()]')
+    expect(body).toContain('const scopeListingIds: string[] | undefined = undefined')
+    expect(body).not.toContain('filterEbayListingsByAppScope')
     expect(body).toContain('scopeListingIds')
   })
 

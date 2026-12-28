@@ -86,7 +86,7 @@ describe('ebayLibrarySyncScope · 本 APP 商品范围认定', () => {
 })
 
 describe('ebayLibrarySyncScope · 事前中文确认文案', () => {
-  it('API 同步确认写明下载方向、本 APP 台账口径、不影响非本 APP 与线上刊登', () => {
+  it('API 同步确认写明下载方向、店铺在售全集口径、不影响非本 APP 与线上刊登', () => {
     const text = buildEbayLibraryApiSyncConfirmMessage({ storeName: 'AutoGear Pro Parts', ledgerCount: 12 })
     expect(text).toContain('API同步')
     expect(text).toContain('eBay → APP')
@@ -94,6 +94,7 @@ describe('ebayLibrarySyncScope · 事前中文确认文案', () => {
     expect(text).toContain('12')
     expect(text).toContain('非本 APP')
     expect(text).toContain('不会')
+    expect(text).not.toContain('只收录本 APP')
   })
 
   it('同步目录确认写明仅 eBay→APP 单向下行', () => {
@@ -110,6 +111,7 @@ describe('ebayLibrarySyncScope · 事前中文确认文案', () => {
     expect(down).toContain('5')
     expect(down).toContain('完整读取')
     expect(down).toContain('非本 APP')
+    expect(down).not.toContain('只收录本 APP')
 
     const up = buildEbayLibraryProductSyncConfirmMessage({ storeName: 'AutoGear Pro Parts', direction: 'UPLOAD', categoryCount: 0, ledgerCount: 3 })
     expect(up).toContain('APP → eBay')

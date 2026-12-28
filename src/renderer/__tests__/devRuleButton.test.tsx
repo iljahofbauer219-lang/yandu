@@ -128,7 +128,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
       expect(doc).toContain(`# 开发规则：AI跨境（eBay平台）→ ${label}`)
       expect(doc).toContain(`pageKey：\`${key}\``)
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-browser' ? 4 : key === 'ebay-library' ? 9 : key === 'ebay-local' ? 8 : 5)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-browser' ? 4 : key === 'ebay-library' ? 10 : key === 'ebay-local' ? 8 : 5)
     }
   })
 
@@ -158,7 +158,8 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       '## 4. 错误文案与持久化边界',
       '## 5. 首同步墓碑保护与线上产品缓存新鲜度例外',
       '## 6. 目录同步先写服务端真源与分块推送门禁',
-      '## 7. 本 APP 上架台账跨机共享与 listings 范围清理例外'
+      '## 7. 本 APP 上架台账跨机共享与 listings 范围清理例外',
+      '## 8. 线上产品店铺在售全集同步对台账过滤的并存例外'
     ])
     expect(doc).not.toContain('功能建设中')
     expect(doc.length).toBeGreaterThan(1200)
@@ -173,7 +174,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const pageDoc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${pageKey}.md`), 'utf8')
       const headings = pageDoc.match(/^## .*$/gm) ?? []
       expect(headings.some(h => h.includes('跨机云同步'))).toBe(true)
-      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 9 : pageKey === 'ebay-local' ? 8 : ['ebay-content', 'ebay-premium', 'ebay-publish'].includes(pageKey) ? 5 : 6
+      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 10 : pageKey === 'ebay-local' ? 8 : ['ebay-content', 'ebay-premium', 'ebay-publish'].includes(pageKey) ? 5 : 6
       expect(headings).toHaveLength(expectedLength)
       expect(pageDoc).toContain('`docs/dev-rules/ebay-cloud-sync.md`')
     }

@@ -69,20 +69,20 @@ describe('EbayCloudSyncService · 上架台账与范围 listings 同步/清理',
     expect(posts.map(p => (p.body as { entries: unknown[] }).entries.length)).toEqual([300, 5])
   })
 
-  it('syncListingsScopedFromEbay 只收录台账命中商品并走 scoped-sync 局部写入，不写未命中行', async () => {
+  it('syncListingsScopedFromEbay 收录店铺全部在线商品（含台账外）并走 scoped-sync 局部写入', async () => {
     const { svc, calls, localPartial } = setup()
     const res = await svc.syncListingsScopedFromEbay('local-1', [
       listing('local-1', '111111111', { sku: '' }),
       listing('local-1', '222222222', { sku: '1601724' }),
       listing('local-1', '333333333', { sku: '9999999' })
     ])
-    expect(res).toEqual({ scopedCount: 2, fetchedTotal: 3, skippedNonApp: 1, ledgerCount: 1 })
+    expect(res).toEqual({ scopedCount: 3, fetchedTotal: 3, skippedNonApp: 0, ledgerCount: 1 })
     const post = calls.find(c => c.method === 'POST')!
     expect(post.path).toBe('/ebay/stores/cs-1/listings/scoped-sync')
     const bodyListings = (post.body as { listings: EbayListing[] }).listings
-    expect(bodyListings.map(l => l.listingId)).toEqual(['111111111', '222222222'])
+    expect(bodyListings.map(l => l.listingId)).toEqual(['111111111', '222222222', '333333333'])
     expect(bodyListings.every(l => l.storeId === 'cs-1')).toBe(true)
-    expect(localPartial.map(l => l.listingId)).toEqual(['111111111', '222222222'])
+    expect(localPartial.map(l => l.listingId)).toEqual(['111111111', '222222222', '333333333'])
     expect(calls.some(c => c.path.includes('/listings/sync'))).toBe(false)
   })
 

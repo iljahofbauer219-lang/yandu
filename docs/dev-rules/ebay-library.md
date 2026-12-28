@@ -81,3 +81,11 @@
 
 - 线上产品卡人民币参考价继续按 `readEbayProfitAssumptions(item.id).exchangeRate` 计算：已保存利润假设或手改过汇率的商品优先用其已保存汇率（`autoFill.cnyPerUsd || exchangeRate`），不得被实时汇率覆盖。
 - 本机未保存利润假设的商品默认取主进程实时汇率 `ai-employee:cny-usd-rate`（1 小时缓存）换算的 `CNY/USD`（与本地产品卡共用 `liveDefaultCnyPerUsd` 与 `resolveUnsavedEbayExchangeRate` 口径），仅接口失败或返回非法时回落默认兜底值 `7.2`；不得写死固定 7.2 造成未保存机器与已保存机器参考价不一致，也不得为对齐参考价改写已保存利润假设。
+
+## 10. 线上产品收录范围放宽为店铺在售全集（并存追加，对第 8 节台账过滤与下架范围条款的例外）
+
+- 例外声明与台账边界：本节生效后，第 8 节「API同步只收录/保留台账命中商品、非本 APP 商品跳过」「DOWNLOAD 只收录本 APP 商品」以及目录同步传 `scopeListingIds=台账 Item ID 集合` 的过滤口径放宽为——**线上产品页收录并展示 eBay 店铺在线在售商品全集（含非本 APP 上架的店铺存量商品）**。本 APP 上架台账 `EbayUploadLedger` / `ebay_app_upload_ledger` 的写入时机、唯一键 `(storeId, itemId)`、Item ID/SKU 精确认定与跨机共享规则继续按第 8 节与 `ebay-cloud-sync.md` 第 7 节执行，台账改作「本 APP 上架」身份溯源依据（`ledgerCount` 仅作参考信息保留在确认弹窗与返回结构中），**严禁把非本 APP 上架的商品回填伪造进台账**。第 8 节各同步入口「云端不可达/未连接时拒绝写入」门禁继续有效（提示语改为需联网写入服务端真源）。
+- 同步写入与确认门禁：「API同步」`syncListingsScopedFromEbay` 与「同步产品」DOWNLOAD 均不再按台账预过滤商品；API 同步将拉取到的有效 `listingId` 非空商品、目录 DOWNLOAD 将本次读取合并后的全部商品（`scopedProducts=[...productMap.values()]`）统一经 `POST /stores/:storeId/listings/scoped-sync` 与本机 `upsertEbayListingsPartial` 局部 upsert，`skippedNonApp` 固定为 `0`。第 8 节「严禁调用 `saveListingsFromEbay` / `database.saveEbayListings` 或 `POST /listings/sync` 整店标 ENDED」门禁与三入口事前 `window.confirm` 确认门禁（文案同步更新为店铺在售全集口径，取消仍直接返回）继续保留；「同步产品」UPLOAD 跳转「线上发布」门禁不变。
+- 目录下架核对范围回归完整目录安全口径：`syncEbayDirectoryProducts`（云端与本机）目录 DOWNLOAD 时 `scopeListingIds` 传 `undefined`（`scopeListingSet=null`），不再按台账跳过缺席行；下架/疑似下架判定仍只对 `scan.complete === true` 的完整读取目录、且 `payload.categoryId === scan.categoryId` 归属该目录的 ACTIVE 行生效，并保留「首次缺席只记 `suspectedEnded`、连续两次缺席才标 `ENDED`」证据门禁，未选中或读取不完整的目录绝不错判下架。被动拉取 `listListings` 的跨机云端真源与第 5/6 节新鲜度门禁不变。
+- 清理工具定位与防误清：第 8 节 `cleanup-non-app` IPC 与口令 `确认清理非本 APP 商品`、SKU 底表完整、云端与本机备份、实时 diff 数量核对门禁原样保留作显式受控治理工具；**严禁再以「上架台账为 0」为由自动或脚本化清空已由店铺同步收录的 listings 镜像**。
+- 2026-12-28 被清理的 5113 条店铺镜像恢复授权：2026-12-28 18:31（北京）因台账为 0 被清理的 5113 条 `EBAY_STORE_LINK` listings 已有全量备份（`artifacts/ebay-cloud-sync-production/ebay-tombstone-20261228T040403Z/pre-cleanup-backup-2026-12-28T10-21-08-585Z/cloud-listings.json`，sha256 与 `manifest.json` 校验一致），恢复时按备份原记录经 `scoped-sync`（≤300/块）原样回写云端与本机 listings 镜像，**不写上架台账、不触碰 `ebay_local_products`（7 行）与优品草稿（3 条）、不修改或下架任何 eBay 线上刊登**。

@@ -79,7 +79,7 @@ import type { AmazonDataSourceSearchResult } from '../shared/amazonScraper'
 import { describeOmkarCloudError } from '../shared/omkarCloud'
 import { isAlreadyConfirmedInboundError } from '../shared/inboundConfirmRecovery'
 import type { InboundConfirmResult } from '../shared/contracts'
-import { buildEbayAppScope, filterEbayListingsByAppScope, computeEbayNonAppListingCleanupDiff } from '../shared/ebayLibrarySyncScope'
+import { computeEbayNonAppListingCleanupDiff } from '../shared/ebayLibrarySyncScope'
 import { palletItemToEbayLocalInput } from '../shared/palletToEbayLocal'
 import { buildEbayPremiumLocalSeed } from '../shared/ebayPremiumLocalSeed'
 import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayProductPageAssets'
@@ -4604,11 +4604,9 @@ ipcMain.handle('ebay:category-products:sync', async (event, request:EbayDirector
     const errors=allScans.filter(item=>!item.complete&&item.error).map(item=>`${item.categoryName}：${item.error}`)
     sendProgress({stage:'WRITING',message:'目录读取完成，正在安全写入线上产品库'})
     const cloud=getEbayCloudSyncService()
-    if(!cloud)throw new Error('同步目录需连接云端读取本 APP 上架台账，当前未连接，未写入任何商品')
-    const ledger=await cloud.listUploadLedger(store.id)
-    const scope=buildEbayAppScope(ledger)
-    const scopedProducts=filterEbayListingsByAppScope([...productMap.values()],scope)
-    const scopeListingIds=scope.itemIds
+    if(!cloud)throw new Error('同步目录商品需连接云端写入服务端真源，当前未连接，未写入任何商品')
+    const scopedProducts=[...productMap.values()]
+    const scopeListingIds: string[] | undefined = undefined
     let result:Omit<EbayDirectoryProductSyncResult,'publicStoreUrl'|'failedCategoryIds'>|null=null
     if(cloud){
       const synced=await cloud.saveDirectorySyncToCloud(store.id,{marketplaceId:store.marketplaceId,products:scopedProducts,scans:allScans,errors,scopeListingIds})
@@ -4893,7 +4891,7 @@ ipcMain.handle('ebay:sync', async (_event, storeId:string) => {
     const token=await ebayAccessToken(storeId)
     const listings=await ebayService.fetchActiveListings(storeId,token)
     const cloud=getEbayCloudSyncService()
-    if(!cloud)throw new Error('同步线上产品需连接云端读取本 APP 上架台账，当前未连接，未改动本机商品')
+    if(!cloud)throw new Error('同步线上产品需连接云端写入服务端真源，当前未连接，未改动本机商品')
     const scoped=await cloud.syncListingsScopedFromEbay(storeId,listings)
     const store=database.getEbayStores().find(item=>item.id===storeId)
     return {storeId,imported:scoped.scopedCount,total:database.getEbayListings(storeId).length,fetchedTotal:listings.length,skippedNonApp:scoped.skippedNonApp,syncedAt:store?.lastSyncAt||new Date().toISOString()}

@@ -85,3 +85,8 @@
   - 执行顺序（对第 2 节「先写服务端再写本机」与第 3 节断网拒写的一般原则一致并具体化）：按每块不超过 300 条调用 `POST /stores/:storeId/listings/batch-delete`（权限 `product.edit`，`orgId` + `storeScope` 隔离）**先把云端各块全部删成功，之后才开始本机清理**；任一块云端删除失败立即中止并抛中文错，**本机一行不删**，如实报告已删云端块与失败原因，不得伪造整体清理成功。local-only 模式直接拒绝清理。
   - 对本机缓存保留门禁的明确例外（对第 5 节「`listListings` 本机较新/云端为空时保留本机列表」及 `ebay-library.md` 第 6 节新鲜度保留本机条款的例外）：经上述口令确认的非本 APP 行清理在云端分块全成功后，必须调用 `AppDatabase.removeEbayListingsBatchLocal` **同步物理删除本机 `ebay_listings` 对应缓存行**（含 ACTIVE 与 ENDED）及本机 `ebay_title_decisions`、`ebay_title_handoffs`、`ebay_listing_absence_evidence` 关联记录，不靠 `listListings` 自动覆盖、也不受新鲜度比较拦截；本机无 `ebay_listing_sync_states` 表不得误写。除此之外的常规读取与被动同步场景，第 5 节与 `ebay-library.md` 第 6 节新鲜度保留门禁继续有效。
   - 绝对保护边界：上述批量删除仅作用于 listings 镜像与标题/缺席关联记录，**绝不调用或触碰 `ebay_local_products`（本地产品 7 行）、`EbayOptimizationDraft` 优品草稿及 eBay 线上在架刊登**，不做任何 eBay 下架/结束/删除 API 调用。
+
+## 8. 线上产品店铺在售全集同步对台账过滤的并存例外
+
+- 并存例外声明：本节生效后，第 7 节及 `ebay-library.md` 第 8 节中「`syncListingsScopedFromEbay` 与目录 DOWNLOAD 按本 APP 上架台账过滤收录范围」的限定，按 `docs/dev-rules/ebay-library.md` 第 10 节放宽为**收录 eBay 店铺在线在售商品全集（含非本 APP 上架商品）**；第 7 节其余条款逐字继续有效。
+- 不变边界：本 APP 上架台账 `EbayUploadLedger` 的写入时机、Item ID/SKU 精确认定与跨机共享不变，只作本 APP 上架溯源、不作收录门槛，绝不向台账回填非本 APP 商品；listings 写入仍一律走 `POST /listings/scoped-sync`（≤300/块，`collection.run` 权限与 `storeScope` 隔离）与本机 `upsertEbayListingsPartial` 局部 upsert，先云端成功后本机缓存，不调整店替换接口；`listListings` 被动拉取第 5 节新鲜度门禁与 `cleanup-non-app` 口令清理门禁不变；绝不触碰 `ebay_local_products`、优品草稿与 eBay 线上刊登。

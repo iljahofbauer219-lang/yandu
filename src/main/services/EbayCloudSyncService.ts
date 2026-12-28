@@ -19,7 +19,7 @@ import { mergeEbayLocalDetailsEdit } from '../../shared/ebayListingForm'
 import { ebayImageRuleRows, mergeEbaySavedMedia } from '../../shared/ebayLocalMedia'
 import { EBAY_IMAGE_LIMIT } from '../../shared/ebayUploadMediaPlan'
 import { pruneSemanticFallbackMark } from '../../shared/semanticFallback'
-import { buildEbayAppScope, chunkEbaySyncItems, filterEbayListingsByAppScope, type EbayUploadLedgerEntryInput, type EbayUploadLedgerRecord } from '../../shared/ebayLibrarySyncScope'
+import { chunkEbaySyncItems, type EbayUploadLedgerEntryInput, type EbayUploadLedgerRecord } from '../../shared/ebayLibrarySyncScope'
 import { ebayImageFormat } from '../ebayLocalMediaFiles'
 import { EbayCloudApiError, EbayCloudClient } from './EbayCloudClient'
 
@@ -844,10 +844,9 @@ export class EbayCloudSyncService {
 
   async syncListingsScopedFromEbay(localStoreId: string, listings: EbayListing[]): Promise<{ scopedCount: number; fetchedTotal: number; skippedNonApp: number; ledgerCount: number }> {
     const resolved = await this.resolveCloudStore(localStoreId)
-    if (resolved.mode !== 'cloud') throw new Error('同步线上产品需连接云端读取本 APP 上架台账，当前未连接，已停止同步')
+    if (resolved.mode !== 'cloud') throw new Error('同步线上产品需连接云端写入服务端真源，当前未连接，已停止同步')
     const ledger = await this.listUploadLedger(localStoreId)
-    const scope = buildEbayAppScope(ledger)
-    const scoped = filterEbayListingsByAppScope(listings, scope)
+    const scoped = (listings || []).filter(l => Boolean(l && String(l.listingId || '').trim()))
     for (const chunk of chunkEbaySyncItems(scoped, 300)) {
       const cloudRows = chunk.map(l => remapEbayListingStoreId(l, resolved.cloudStoreId))
       await this.client.request('POST', `/ebay/stores/${resolved.cloudStoreId}/listings/scoped-sync`, { listings: cloudRows })
@@ -858,7 +857,7 @@ export class EbayCloudSyncService {
       else localRows.forEach(l => this.db.upsertEbayListing(localStoreId, l))
     }
     this.markOnline([])
-    return { scopedCount: scoped.length, fetchedTotal: listings.length, skippedNonApp: listings.length - scoped.length, ledgerCount: ledger.length }
+    return { scopedCount: scoped.length, fetchedTotal: listings.length, skippedNonApp: 0, ledgerCount: ledger.length }
   }
 
   async upsertListingScopedToCloud(localStoreId: string, listing: EbayListing): Promise<EbayListing> {

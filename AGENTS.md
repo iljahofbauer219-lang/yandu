@@ -92,3 +92,8 @@
 - 双类型检查：`npx tsc --noEmit && npx tsc -p tsconfig.main.json --noEmit`
 - 测试：`npx vitest run`（守卫测试含源码字面串断言，改动 App.tsx 被守表达式时先查相关测试）
 - 提交、推送、热更同步（`hot:sync`）与重启均须用户明确口令，不随「执行」自动执行。
+
+## 跨机热更串联与产物校验约束
+
+- **严格串联拉取与热更构建**：跨机同步代码并热更时，`git fetch origin main` 与 `git merge --ff-only origin/main`（或指定目标提交）必须与 `npm run hot:sync` 严格串联，ff-only 失败（分叉、本地未提交改动阻挡等）立即中止，**禁止**在 merge 失败后继续执行 `hot:sync` 把旧 checkout 打成新 `builtAt` 热更包；也不得擅自丢弃或覆盖本机未提交改动。
+- **构建后 grep 校验再重启**：`hot:sync` 后必须先在热更目录（`$YANDU_HOT_DIR` 或 `~/yandu-hot`，主进程查 `main-dist/`、渲染层查 `renderer/`）grep 本次目标提交的关键代码字面串确认已进产物，再执行重启；重启后还须核对运行中页面加载路径与日志 `builtAt` 和 `dist/build-stamp.json` 一致，避免加载到另一盘旧热更目录。
