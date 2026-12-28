@@ -34,3 +34,10 @@
 - 成功与状态文案：移出个人货盘成功 `okNotice` 为 ``已打回货盘仓库待选：${n} 个产品已移出我的货盘，可在货盘仓库·全部产品重新加入``，并同时 `setNotice(''); setNoticeRetry(null)`；`加入我的货盘` 当前**没有**成功横幅（只更新 `myPalletIds` 使按钮变成 `已加入`），不要谎报不存在的成功 toast。评分徽标按 `gigaIndex ?? score` 四舍五入显示 `${Math.round(scoreValue)}分 · ${grade}级`（≥80 `A`、≥65 `B`、其余 `C`），无分显示 `'待评分'`；价格空显示 `'价格待核验'`，库存/物流/预估总额缺值显示 `'待补采'`，中文/英文产品缺值显示 `'—'`。
 - 持久化真值源：总货盘存放数据持久化于货盘总表（`pallet.list` / `pallet.remove` / `inbound.return`），个人入选关系持久化于 `myPallet` 存储（`myPallet.add`/`remove`/`ids`），核心商品词经 `pallet.coreTerms` 由主进程落库。渲染层 `items`、`myPalletIds`、`membershipFilter`、`query`、`checkedKeys` 均为内存态，刷新/重启后以重新拉取结果为准，禁止用 `localStorage` 伪造已加入或已删除状态。
 - 页面停留刷新边界：`App.tsx` 在 `page` 为 `'ai-hub-warehouse'` 或 `'ai-hub-my-pallet'` 时另有 30 秒定时器刷新 `ebaySentPalletIds`（送 eBay 标记），但那只用于 mine 卡片的 `已送eBay` 展示，仓库卡不读它；总货盘 `items` 只在挂载（`scope` 变化）、确认入库、退回、重试时重新拉取，不要误以为有定时全量刷新。
+
+## 5. 跨机正式仓回源与本机存放缓存（对第 2、4 节旧条的例外与补充）
+
+- 适用场景：货盘仓库「全部产品」及 mine 作用域 `reloadItems` 拉取总货盘、主进程 `pallet:list` 收到 `orgId` 与 `accessToken` 时；无 token 的旧调用仍只读本机 SQLite。
+- 服务端回源物化：第 2 节「总货盘商品来自 `window.desktop.pallet.list()`」补充为渲染层经 `runWithSessionRetry` 调 `pallet.list(orgId, token)`。主进程在有 `orgId` 与 `accessToken` 时先拉服务端组织共享正式仓 `GET /api/collection/warehouse/products`（服务端只返回 `status='ACTIVE'` 行，退回入库处理的 `ARCHIVED` 与已下架 `DELISTED` 均不在其中）与入库队列 `GET /inbound`，物化本机 `supply_warehouse_products`、 `pallet_warehouse_items` 并刷新 `inbound_processing_items` 缓存后再返回 `listPalletItems()`。断网或服务端不可达时回落本机缓存，不得清空已展示卡片；回源过程只写本机 SQLite 缓存，不写服务端库。
+- 本机删除防复活墓碑：`removePalletItems` 改为置本机软删标记 `local_removed=1`（不硬删行），`listPalletItems` 过滤 `local_removed=0`，防止服务端仍为 ACTIVE 的商品在本机「删除已选」后被回源复活；`inbound:confirm` 重新确认入库必须复位 `local_removed=0` 恢复展示。
+- 个人入选隔离与读取顺序：`my_pallet_items` 仍为本机个人入选关系，不得改成云端同步；mine 作用域 `reloadItems` 必须先等 `pallet.list` 回源完成再调 `myPallet.list()`，避免新库总货盘主数据未物化前把入选行关联滤空。

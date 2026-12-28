@@ -419,11 +419,11 @@ contextBridge.exposeInMainWorld('desktop', {
     deleteProduct: (id: string, accessToken: string): Promise<SupplyWarehouseProduct[]> => ipcRenderer.invoke('warehouse:delete-product', id, accessToken),
     returnPreferred: (orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct> => ipcRenderer.invoke('warehouse:return-preferred', orgId, id, accessToken),
     download: (orgId: string, warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload> => ipcRenderer.invoke('warehouse:download', orgId, warehouseProductId, accessToken),
-    downloads: (): Promise<SupplyProductDownload[]> => ipcRenderer.invoke('warehouse:download-list'),
+    downloads: (accessToken?: string): Promise<SupplyProductDownload[]> => ipcRenderer.invoke('warehouse:download-list', accessToken),
     openDownload: (warehouseProductId: string): Promise<boolean> => ipcRenderer.invoke('warehouse:open-download', warehouseProductId)
   },
   pallet: {
-    list: (): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('pallet:list'),
+    list: (orgId?: string, accessToken?: string): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('pallet:list', orgId, accessToken),
     remove: (ids: string[], accessToken: string): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('pallet:remove', ids, accessToken),
     coreTerms: (orgId: string, warehouseProductId: string, accessToken: string): Promise<{ item: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }; reason: string }> => ipcRenderer.invoke('pallet:core-terms', orgId, warehouseProductId, accessToken),
     saveCoreTerms: (orgId: string, payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }, accessToken: string): Promise<{ warehouseProductId: string; coreTermZh: string; coreTermEn: string }> => ipcRenderer.invoke('pallet:core-terms:save', orgId, payload, accessToken),

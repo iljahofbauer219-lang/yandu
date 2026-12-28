@@ -151,14 +151,21 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   // 目录树名称单源入参：恒为总货盘商品（我的货盘侧复用总货盘结果，不按自身入选推导）
   const [masterItems, setMasterItems] = useState<PalletWarehouseItem[]>([])
 
-  const reloadItems = () => (scope === 'mine'
-    ? Promise.all([window.desktop.myPallet.list(), window.desktop.pallet.list()]).then(([mine, master]) => { setMasterItems(master); setItems(mine); return mine })
-    : window.desktop.pallet.list().then(list => { setMasterItems(list); setItems(list); return list }))
+  const reloadItems = () => runWithSessionRetry(token => window.desktop.pallet.list(orgId, token)).then(async master => {
+    setMasterItems(master)
+    if (scope === 'mine') {
+      const mine = await window.desktop.myPallet.list()
+      setItems(mine)
+      return mine
+    }
+    setItems(master)
+    return master
+  })
 
   useEffect(() => {
     void reloadItems()
       .catch(reason => failNotice(reason, scope === 'mine' ? '我的货盘加载' : '货盘仓库加载', retryLoad))
-  }, [scope])
+  }, [scope, orgId])
 
   // 我的货盘入选关系：总货盘卡片据此显示「已加入」态；我的货盘页移除后同步清态
   useEffect(() => {
@@ -182,7 +189,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   useEffect(() => {
     if (!['入库处理', '全部产品', '新品速递', '地区货盘', '下架产品'].includes(hubTab)) return
     let alive = true
-    window.desktop.warehouses.downloads()
+    runWithSessionRetry(token => window.desktop.warehouses.downloads(token))
       .then(list => { if (alive) setWarehouseDownloads(Object.fromEntries(list.map(item => [item.warehouseProductId, item]))) })
       .catch(() => undefined)
     return () => { alive = false }

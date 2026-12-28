@@ -48,3 +48,14 @@
 - 云端落点：本地产品快照与媒体记录落服务端 `EbayLocalProduct` / `EbayLocalProductSnapshot` / `EbayLocalProductMedia`（按 `orgId` 与映射后的云端 `storeId` 隔离，`(storeId, marketplaceId, listingId)` 去重），本机 SQLite 与产品媒体目录只作缓存。店铺归属按 `externalStoreKey` 跨机归并，「美国主店」与「砚都汽车店」类同店不同名场景共用同一云端 `storeId`。
 - 图片门禁衔接：第 3 节「`downloadStatus==='DOWNLOADED'` 且 `localPath` 非空、≥500px、≤12MB、最多 24 张」等保存门禁逐字保留。跨机拉取的图片须由主进程先从 `/api/media` 下载落盘为本机真实文件并回填本机 `localPath` 后才算满足该门禁，不得只填远端 URL 跳过校验。
 - 对第 4 节持久化条款的衔接：第 4 节「本栏目编辑只保存本地产品快照（`saveEbayLocalProductSnapshot`）与本地媒体文件，不直接修改 eBay 线上价格/描述」中的「不直接修改 eBay 线上价格/描述」继续有效；其中存储位置自本节起改为「联网先写服务端真源，再更新本机缓存与媒体文件」。断网或服务端写失败时拒绝保存并中文提示，严禁只写本机库冒充成功；云端删除仅由明确业务动作触发，本机清缓存不得调用云端删除。
+
+## 6. 移除入选跨机防复活与首同步墓碑衔接
+- 「移除入选」（`removeLocalFromStage` → `stageRemoveLocalProduct`）跨机生效：先 PATCH 服务端 `stageRemovedAt` 再落本机阶段标记；云端只把 `stageRemovedAt=''` 的行发给各端，其它电脑拉取后同样移出本地产品列表，并保留历史快照与本地图片（第 3 节「移除入选 ≠ 物理删除」不变）。
+- 防止他机已移除产品借「自动首同步」复活：本机 `knownSynced` 缺失时自动首同步推送必须带 `preserveStageRemoved: true`；若服务端返回 `outcome='stage-removed'`，前端不得把它重新放入本地产品列表或下次再推云端，本机对应缓存行同步标记移出。
+- 只有明确的重新入选业务动作——线上产品「下载到本地」、优品仓库「打回本地」——才可经 `syncLocalProductToCloud`（不带 `preserveStageRemoved`）清除云端 `stageRemovedAt` 把产品放回本地产品；`retry-media` 等被动刷新不得清除云端移除标记。
+
+## 7. 货盘字段与「本地详情」跨机回源衔接（对第 2 节旧条的补充，`downloadable` 门控本身不变）
+
+- 货盘字段来源：本地产品卡 `palletItem`（`localPalletByWp`）改由 `runWithSessionRetry(token => pallet.list(sessionOrgId, token))` 拉取（主进程先做服务端正式仓 ACTIVE 回源物化本机缓存），与货盘仓库「全部产品」同源；不得另在渲染层用 `warehouses.list` 拼第二套不同口径的 `localPalletByWp`。
+- 「本地详情」跨机补档：`downloadable = isSupplyDownloadOpenable(dlRecord)`（要求 `status==='DOWNLOADED' && pageUrl`）判据保持不变，严禁在无真实详情页时绕过门控伪造按钮。`warehouses.downloads(accessToken)` 在有 token 时先 GET 服务端 `/api/product-pages`（本组织真实详情页 meta），仅对本机缺失或非 DOWNLOADED／无 `pageUrl` 的记录补建 `supply_product_downloads` 本机缓存行（`status='DOWNLOADED'`、`pageUrl=<serverUrl>/product-pages/<真实 pageId>`、图集数/预估总额/`capturedAt` 取自服务端 meta），已有本机 DOWNLOADED 完整档案不得覆盖；点击仍走 `openDownload` 打开该真实服务端详情页。
+- 无页与离线边界：服务端尚无详情页的商品继续不显示「本地详情」，须正常「下载图文」生成真实详情页后再出现；回源或补档网络失败时静默回落本机 SQLite 缓存，不清空已加载卡片、不写服务端库。

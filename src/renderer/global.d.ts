@@ -360,11 +360,11 @@ declare global {
         deleteProduct(id: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
         returnPreferred(orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct>
         download(orgId: string, warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload>
-        downloads(): Promise<SupplyProductDownload[]>
+        downloads(accessToken?: string): Promise<SupplyProductDownload[]>
         openDownload(warehouseProductId: string): Promise<boolean>
       }
       pallet: {
-        list(): Promise<PalletWarehouseItem[]>
+        list(orgId?: string, accessToken?: string): Promise<PalletWarehouseItem[]>
         remove(ids: string[], accessToken: string): Promise<PalletWarehouseItem[]>
         coreTerms(orgId: string, warehouseProductId: string, accessToken: string): Promise<{ item: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }; reason: string }>
         saveCoreTerms(orgId: string, payload: { warehouseProductId: string; coreTermZh: string; coreTermEn: string }, accessToken: string): Promise<{ warehouseProductId: string; coreTermZh: string; coreTermEn: string }>

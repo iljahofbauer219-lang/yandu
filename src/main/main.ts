@@ -21,6 +21,7 @@ import { LinduoLoginService } from './services/LinduoLoginService'
 import { LinduoChatModelService } from './services/LinduoChatModelService'
 import { BailianTranslationService } from './services/BailianTranslationService'
 import { SupplyProductDownloadService } from './services/SupplyProductDownloadService'
+import { buildSupplyDownloadBackfill } from './services/serverProductPageSync'
 import { AiAssetAuthError, recoverGeneratedMediaUrls, rehostVideoFileToServer } from './services/AiAssetRehostService'
 import { generatePersistedImage, savePersistedOptimizationDraft } from './services/AiImagePersistence'
 import { requireInboundEditPermission } from './services/InboundPermissionGuard'
@@ -3564,7 +3565,19 @@ ipcMain.handle('warehouse:download', async (_event, orgId: string, warehouseProd
     throw error
   }
 })
-ipcMain.handle('warehouse:download-list', async () => {
+ipcMain.handle('warehouse:download-list', async (_event, accessToken?: string) => {
+  if (database && accessToken) {
+    try {
+      // 换机补档：服务端已存在的产品详情页（meta 为真源）补建本机缺失档案，pageUrl 指向真实服务端页面；不写服务端
+      const serverUrl = readServerUrl().replace(/\/+$/, '')
+      const response = await net.fetch(`${serverUrl}/api/product-pages`, { headers: { Authorization: `Bearer ${accessToken}` } })
+      if (response.ok) {
+        const body = await response.json() as { items?: unknown[] } | null
+        const missing = buildSupplyDownloadBackfill(serverUrl, Array.isArray(body?.items) ? body.items : [], database.listSupplyDownloads())
+        database.materializeMissingSupplyDownloads(missing)
+      }
+    } catch { /* 服务端详情页列表不可达时回落本机下载档案缓存 */ }
+  }
   const records = database?.listSupplyDownloads() ?? []
   // 为 DOWNLOADED 记录补上 imageAssets/videoAssets（从产品页 HTML 解析，失败不影响其他字段）
   return await Promise.all(records.map(async record => {
@@ -3589,7 +3602,18 @@ ipcMain.handle('warehouse:open-download', async (_event, warehouseProductId: str
   await shell.openExternal(record.pageUrl)
   return true
 })
-ipcMain.handle('pallet:list', () => database?.listPalletItems() ?? [])
+ipcMain.handle('pallet:list', async (_event, orgId?: string, accessToken?: string) => {
+  if (!database) return []
+  if (orgId && accessToken) {
+    try {
+      // 服务端共享正式仓（ACTIVE）回源物化本机存放缓存＋入库队列缓存，换机/新建本机库不再丢货盘视图；失败回落本机缓存
+      const [products, queueItems] = await Promise.all([workflowOf().listWarehouse(orgId, accessToken), workflowOf().listInbound(orgId, accessToken)])
+      database.syncInboundCache(queueItems)
+      database.syncWarehousePalletFromServer(products)
+    } catch { /* 网络或服务端不可达时回落本机 SQLite 缓存 */ }
+  }
+  return database.listPalletItems()
+})
 // 组织级 AI 设置继承：拉取组织设置写入 process.env（仅内存），使所有懒读 env 的服务/helper 继承 owner 配置；
 // 组织设置不可达时保留本机 .env 回退。60s 缓存按 token 指纹。
 const orgAiSettingsCache = new Map<string, { settings: Record<string, unknown>; fetchedAt: number }>()

@@ -3897,10 +3897,10 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   useEffect(()=>{
     if(activeTab!=='local'&&activeTab!=='optimize'&&activeTab!=='premium'&&activeTab!=='publish')return
     let alive=true
-    window.desktop.pallet.list().then(list=>{if(alive)setLocalPalletByWp(Object.fromEntries(list.map(item=>[item.warehouseProductId,item])))}).catch(()=>undefined)
-    window.desktop.warehouses.downloads().then(list=>{if(alive)setLocalDownloadsByWp(Object.fromEntries(list.map(item=>[item.warehouseProductId,item])))}).catch(()=>undefined)
+    runWithSessionRetry(token=>window.desktop.pallet.list(sessionOrgId,token)).then(list=>{if(alive)setLocalPalletByWp(Object.fromEntries(list.map(item=>[item.warehouseProductId,item])))}).catch(()=>undefined)
+    runWithSessionRetry(token=>window.desktop.warehouses.downloads(token)).then(list=>{if(alive)setLocalDownloadsByWp(Object.fromEntries(list.map(item=>[item.warehouseProductId,item])))}).catch(()=>undefined)
     return ()=>{alive=false}
-  },[activeTab])
+  },[activeTab,sessionOrgId])
   const [premiumCategoryId,setPremiumCategoryId]=useState('ALL')
   const [premiumSearch,setPremiumSearch]=useState('')
   const [premiumStatus,setPremiumStatus]=useState<'ALL'|'READY'|'REVIEW'|'INCOMPLETE'>('ALL')

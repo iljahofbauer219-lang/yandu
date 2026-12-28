@@ -1488,6 +1488,7 @@ export class AppDatabase {
     ensureColumn('pallet_warehouse_items', 'origin', 'TEXT')
     ensureColumn('pallet_warehouse_items', 'core_term_zh', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('pallet_warehouse_items', 'core_term_en', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('pallet_warehouse_items', 'local_removed', 'INTEGER NOT NULL DEFAULT 0')
     ensureColumn('ebay_local_products', 'platform_category_id', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('ebay_local_products', 'platform_category_name', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('ebay_local_products', 'core_term_zh', "TEXT NOT NULL DEFAULT ''")
@@ -3833,7 +3834,7 @@ export class AppDatabase {
   }
 
   listPalletItems(): PalletWarehouseItem[] {
-    const rows = this.database.prepare(`SELECT p.* FROM pallet_warehouse_items p LEFT JOIN supply_warehouse_products w ON w.id = p.warehouse_product_id WHERE w.id IS NULL OR (w.status <> 'DELISTED' AND NOT EXISTS (SELECT 1 FROM inbound_processing_items i WHERE i.warehouse_product_id = p.warehouse_product_id AND i.status <> 'CONFIRMED')) ORDER BY p.stored_at DESC`).all() as unknown as Array<Record<string,unknown>>
+    const rows = this.database.prepare(`SELECT p.* FROM pallet_warehouse_items p LEFT JOIN supply_warehouse_products w ON w.id = p.warehouse_product_id WHERE p.local_removed = 0 AND (w.id IS NULL OR (w.status <> 'DELISTED' AND NOT EXISTS (SELECT 1 FROM inbound_processing_items i WHERE i.warehouse_product_id = p.warehouse_product_id AND i.status <> 'CONFIRMED'))) ORDER BY p.stored_at DESC`).all() as unknown as Array<Record<string,unknown>>
     return rows.map(row => this.mapPalletRow(row))
   }
 
@@ -3856,10 +3857,44 @@ export class AppDatabase {
 
   removePalletItems(ids: string[]): PalletWarehouseItem[] {
     if (ids.length) {
-      const statement = this.database.prepare(`DELETE FROM pallet_warehouse_items WHERE id = ?`)
+      // 本机删除墓碑（local_removed=1）：对外 listPalletItems 仍即时消失，但保留行防服务端 ACTIVE 回源把本机已删商品复活
+      const statement = this.database.prepare(`UPDATE pallet_warehouse_items SET local_removed = 1 WHERE id = ?`)
       ids.forEach(id => statement.run(id))
     }
     return this.listPalletItems()
+  }
+
+  /** 服务端组织共享正式仓（仅 ACTIVE 行由路由保证）→ 本机货盘存放缓存物化；跳过本机删除墓碑，不改 my_pallet_items 个人入选 */
+  syncWarehousePalletFromServer(products: SupplyWarehouseProduct[]): void {
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      for (const product of products) {
+        if (!product || product.status !== 'ACTIVE' || !product.id) continue
+        this.upsertWarehouseProductFromServer(product)
+        const local = this.database.prepare(`SELECT local_removed, core_term_zh, core_term_en FROM pallet_warehouse_items WHERE warehouse_product_id = ?`).get(product.id) as { local_removed?: number; core_term_zh?: string; core_term_en?: string } | undefined
+        if (local && Number(local.local_removed || 0) === 1) continue
+        const raw = product as unknown as Record<string, unknown>
+        const shelf = [
+          optString(raw.promotionText) ?? null, optString(raw.shippingFeeText) ?? null, optNumber(raw.sellableInventory),
+          optString(raw.salesText) ?? null, optNumber(raw.gigaIndex), optString(raw.gigaIndexText) ?? null,
+          optNumber(raw.score), optString(raw.sourceCategory) ?? product.category, optString(raw.sourceSubcategory) ?? product.subcategory, optString(raw.sourceTertiaryCategory) ?? product.tertiaryCategory
+        ]
+        const collectedAt = optString(raw.collectedAt) || product.updatedAt || new Date().toISOString()
+        const region = product.region || ''
+        const origin = product.selectionId ? 'SELECTION' : 'WAREHOUSE'
+        if (local) {
+          this.database.prepare(`UPDATE pallet_warehouse_items SET warehouse_code=?, item_code=?, title=?, image_url=?, price_text=?, category=?, subcategory=?, tertiary_category=?, source_url=?, promotion_text=COALESCE(?,promotion_text), shipping_fee_text=COALESCE(?,shipping_fee_text), sellable_inventory=COALESCE(?,sellable_inventory), sales_text=COALESCE(?,sales_text), giga_index=COALESCE(?,giga_index), giga_index_text=COALESCE(?,giga_index_text), score=COALESCE(?,score), source_category=COALESCE(?,source_category), source_subcategory=COALESCE(?,source_subcategory), source_tertiary_category=COALESCE(?,source_tertiary_category), collected_at=COALESCE(?,collected_at), region=?, origin=COALESCE(?,origin) WHERE warehouse_product_id=?`)
+            .run(product.warehouseCode, product.productId, product.title, product.imageUrl, product.priceText, product.category, product.subcategory, product.tertiaryCategory, product.sourceUrl, ...shelf, collectedAt, region, origin, product.id)
+        } else {
+          this.database.prepare(`INSERT INTO pallet_warehouse_items (id, warehouse_product_id, warehouse_code, item_code, title, image_url, price_text, category, subcategory, tertiary_category, source_url, stored_at, promotion_text, shipping_fee_text, sellable_inventory, sales_text, giga_index, giga_index_text, score, source_category, source_subcategory, source_tertiary_category, collected_at, region, origin, core_term_zh, core_term_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(crypto.randomUUID(), product.id, product.warehouseCode, product.productId, product.title, product.imageUrl, product.priceText, product.category, product.subcategory, product.tertiaryCategory, product.sourceUrl, product.updatedAt || collectedAt, ...shelf, collectedAt, region, origin, '', '')
+        }
+      }
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
   }
 
   setPalletItemCoreTerms(warehouseProductId: string, coreTermZh: string, coreTermEn: string): PalletWarehouseItem {
@@ -4252,7 +4287,7 @@ export class AppDatabase {
         snapshot.collectedAt ?? null, item.region || '', item.origin
       ]
       if (palletExists) {
-        this.database.prepare(`UPDATE pallet_warehouse_items SET warehouse_code = ?, item_code = ?, title = ?, image_url = ?, price_text = ?, category = ?, subcategory = ?, tertiary_category = ?, source_url = ?, stored_at = ?, promotion_text = ?, shipping_fee_text = ?, sellable_inventory = ?, sales_text = ?, giga_index = ?, giga_index_text = ?, score = ?, source_category = ?, source_subcategory = ?, source_tertiary_category = ?, collected_at = ?, region = ?, origin = ? WHERE warehouse_product_id = ?`)
+        this.database.prepare(`UPDATE pallet_warehouse_items SET warehouse_code = ?, item_code = ?, title = ?, image_url = ?, price_text = ?, category = ?, subcategory = ?, tertiary_category = ?, source_url = ?, stored_at = ?, promotion_text = ?, shipping_fee_text = ?, sellable_inventory = ?, sales_text = ?, giga_index = ?, giga_index_text = ?, score = ?, source_category = ?, source_subcategory = ?, source_tertiary_category = ?, collected_at = ?, region = ?, origin = ?, local_removed = 0 WHERE warehouse_product_id = ?`)
           .run(snapshot.warehouseCode, snapshot.itemCode, snapshot.title, snapshot.imageUrl, snapshot.priceText, snapshot.category, snapshot.subcategory, snapshot.tertiaryCategory, snapshot.sourceUrl, now, ...shelfValues, warehouseId)
       } else {
         this.database.prepare(`INSERT INTO pallet_warehouse_items (id, warehouse_product_id, warehouse_code, item_code, title, image_url, price_text, category, subcategory, tertiary_category, source_url, stored_at, promotion_text, shipping_fee_text, sellable_inventory, sales_text, giga_index, giga_index_text, score, source_category, source_subcategory, source_tertiary_category, collected_at, region, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -4392,6 +4427,27 @@ export class AppDatabase {
       ON CONFLICT(warehouse_product_id) DO UPDATE SET page_id=excluded.page_id, page_url=excluded.page_url, image_count=excluded.image_count, failed_count=excluded.failed_count, status=excluded.status, error=excluded.error, estimated_total=excluded.estimated_total, downloaded_at=excluded.downloaded_at, image_assets=excluded.image_assets, video_assets=excluded.video_assets`)
       .run(record.warehouseProductId, record.pageId, record.pageUrl, record.imageCount, record.failedCount, record.status, record.error, record.estimatedTotal, record.downloadedAt, imageAssetsJson, videoAssetsJson)
     return record
+  }
+
+  /** 服务端已有详情页的跨机补档：仅补本机缺失或非 DOWNLOADED/无 pageUrl 的记录，不覆盖本机已完整下载档案 */
+  materializeMissingSupplyDownloads(records: SupplyProductDownload[]): number {
+    if (!records.length) return 0
+    let written = 0
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      const find = this.database.prepare(`SELECT status, page_url FROM supply_product_downloads WHERE warehouse_product_id=?`)
+      for (const record of records) {
+        const existing = find.get(record.warehouseProductId) as { status?: string; page_url?: string } | undefined
+        if (existing && existing.status === 'DOWNLOADED' && existing.page_url) continue
+        this.upsertSupplyDownload(record)
+        written += 1
+      }
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+    return written
   }
 
   /** 存量下载档案补修：回填服务器详情页的预估总额(含物流费) */
