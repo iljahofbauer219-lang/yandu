@@ -59,3 +59,8 @@
 - 货盘字段来源：本地产品卡 `palletItem`（`localPalletByWp`）改由 `runWithSessionRetry(token => pallet.list(sessionOrgId, token))` 拉取（主进程先做服务端正式仓 ACTIVE 回源物化本机缓存），与货盘仓库「全部产品」同源；不得另在渲染层用 `warehouses.list` 拼第二套不同口径的 `localPalletByWp`。
 - 「本地详情」跨机补档：`downloadable = isSupplyDownloadOpenable(dlRecord)`（要求 `status==='DOWNLOADED' && pageUrl`）判据保持不变，严禁在无真实详情页时绕过门控伪造按钮。`warehouses.downloads(accessToken)` 在有 token 时先 GET 服务端 `/api/product-pages`（本组织真实详情页 meta），仅对本机缺失或非 DOWNLOADED／无 `pageUrl` 的记录补建 `supply_product_downloads` 本机缓存行（`status='DOWNLOADED'`、`pageUrl=<serverUrl>/product-pages/<真实 pageId>`、图集数/预估总额/`capturedAt` 取自服务端 meta），已有本机 DOWNLOADED 完整档案不得覆盖；点击仍走 `openDownload` 打开该真实服务端详情页。
 - 无页与离线边界：服务端尚无详情页的商品继续不显示「本地详情」，须正常「下载图文」生成真实详情页后再出现；回源或补档网络失败时静默回落本机 SQLite 缓存，不清空已加载卡片、不写服务端库。
+
+## 8. 卡片人民币参考价汇率口径（对第 2/3 节参考价默认汇率的补充）
+
+- 卡片人民币参考价（`.ebay-local-price-row` 的 `RMB` 值）沿用 `cnyPrice = priceNumber * readEbayProfitAssumptions(productId).exchangeRate` 读取口径：已保存利润假设（含售价设定自动填充）或用户手改过汇率的商品，一律优先沿用其已保存的 `autoFill.cnyPerUsd || exchangeRate`，不得被实时汇率覆盖。
+- 本机未保存利润假设的商品默认取主进程实时汇率 `ai-employee:cny-usd-rate`（1 小时缓存）换算的 `CNY/USD`（经 `resolveUnsavedEbayExchangeRate` 校验为正有限数，模块级 `liveDefaultCnyPerUsd` 缓存并在拉取成功后触发卡片重渲染）；仅实时汇率接口失败或返回值非法时回落默认兜底值 `7.2`，不得写死固定汇率冒充跨机一致的实时参考价，也不得为对齐参考价擅自改写本机已保存利润假设。

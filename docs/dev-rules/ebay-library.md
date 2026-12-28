@@ -76,3 +76,8 @@
 - 目录同步下架核对范围例外（对第 2/3 节全店目录缺失下架判定的限定例外）：`syncEbayDirectoryProducts` 传入 `scopeListingIds`（全部台账 Item ID 集合）时，下架/疑似下架判定只对 `scopeListingIds` 内的 ACTIVE 行生效；非台账商品行不被本次目录同步误标 `ENDED`，台账内商品仍以目录页完整可见列表 `scan.listingIds`（未按台账预过滤的完整可见集合）判断是否页面缺失，且仅 `scan.complete === true` 的完整读取目录参与下架判定。
 - 全店在售 SKU 底表补抓与第 7 节 `sort` 禁令的限定例外：清理或交叉核对前补抓在售 SKU 底表（`readEbayActiveSkuMapBackground` / `ebay:sku-scan:active-map`）使用 Seller Hub 后台页内只读 `fetch`（`credentials:'include'`），**仅限不带 `storeCatIds` 目录筛选的全店 `/sh/lst/active` 只读请求**允许拼 `sort=title` 以防不带排序时 `offset>=1000` 被服务端截断返回 0 行；第 7 节「目录筛选页面导航/URL 不拼 `sort`」条款对带 `storeCatIds` 的目录同步与导航继续完全有效，不在此例外内。每页必须校验 HTTP 200、未跳登录、非人机验证/风控页、`sort=title` 未被剥参、行数合理且累计去重 Item ID 数达到后台预期在售总数；任一项失败、遇到安全验证/滑块/登录失效或最终 `byId.size < expectedTotal` 时立即停止并返回 `complete=false` 且不返回半成品 `rows`，绝不绕过风控。
 - 清理非本 APP listings 行安全门禁：清理前必须具备完整 `skuScanComplete=true` 的在售 SKU 底表（未完成补抓时 `computeEbayNonAppListingCleanupDiff` 直接抛错拒绝计算）、云端与本机新备份、只读 diff（`keepIds`/`removeIds` 及保留依据）并经用户明确确认（口令 `确认清理非本 APP 商品` 且 `expectedRemoveCount` 与实时重算 diff 完全一致，不一致即拒绝）。清理只删除云端/本机 listings 镜像行及标题决策/交接/缺席证据等关联记录（服务端同时清 `ebayListingSyncState`），**绝不触碰 `ebay_local_products`、优品草稿（`EbayOptimizationDraft`）、本地 7 条或其它业务数据，也绝不结束、删除或修改 eBay 线上刊登**。云端与本机清理先后顺序、本机缓存同步物理删除例外见 `docs/dev-rules/ebay-cloud-sync.md` 第 7 节。
+
+## 9. 卡片人民币参考价汇率口径（对第 2 节参考价汇率的补充）
+
+- 线上产品卡人民币参考价继续按 `readEbayProfitAssumptions(item.id).exchangeRate` 计算：已保存利润假设或手改过汇率的商品优先用其已保存汇率（`autoFill.cnyPerUsd || exchangeRate`），不得被实时汇率覆盖。
+- 本机未保存利润假设的商品默认取主进程实时汇率 `ai-employee:cny-usd-rate`（1 小时缓存）换算的 `CNY/USD`（与本地产品卡共用 `liveDefaultCnyPerUsd` 与 `resolveUnsavedEbayExchangeRate` 口径），仅接口失败或返回非法时回落默认兜底值 `7.2`；不得写死固定 7.2 造成未保存机器与已保存机器参考价不一致，也不得为对齐参考价改写已保存利润假设。
