@@ -46,6 +46,14 @@ const listingSchema = z.object({
   updatedAt: z.string().min(1)
 }).passthrough()
 
+const uploadLedgerEntrySchema = z.object({
+  itemId: z.string().min(1),
+  sku: z.string().optional(),
+  localProductId: z.string().optional(),
+  draftId: z.string().optional(),
+  loginUsername: z.string().optional()
+})
+
 const collectedProductSchema = z.object({
   url: z.string().default(''),
   listingId: z.string().min(1),
@@ -130,6 +138,7 @@ const syncSnapshotSchema = z.object({
   capturedAt: z.string().min(1),
   baseUpdatedAt: z.string().nullable().optional(),
   firstSync: z.boolean().default(false),
+  preserveStageRemoved: z.boolean().optional(),
   extras: localProductExtrasSchema.optional()
 })
 
@@ -455,6 +464,39 @@ export async function ebayRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  app.post('/stores/:storeId/listings/scoped-sync', { preHandler: [app.requirePermission('collection.run')] }, async request => {
+    const { storeId } = request.params as { storeId: string }
+    assertStoreAccess(request.currentUser, storeId)
+    const body = z.object({ listings: z.array(listingSchema).max(300) }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).upsertEbayListingsPartial(storeId, body.listings as EbayListing[])
+    await audit(request, 'ebay.listings.scoped-sync', 'store', storeId, { upserted: result.upserted })
+    return { ok: true, ...result }
+  })
+
+  app.post('/stores/:storeId/listings/batch-delete', { preHandler: [app.requirePermission('product.edit')] }, async request => {
+    const { storeId } = request.params as { storeId: string }
+    assertStoreAccess(request.currentUser, storeId)
+    const body = z.object({ listingIds: z.array(z.string().min(1)).min(1).max(300) }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).removeEbayListingsBatch(storeId, body.listingIds)
+    await audit(request, 'ebay.listings.batch-remove', 'store', storeId, { requested: result.requested, deleted: result.deleted })
+    return result
+  })
+
+  app.get('/stores/:storeId/upload-ledger', async request => {
+    const { storeId } = request.params as { storeId: string }
+    assertStoreAccess(request.currentUser, storeId)
+    return repoOf(request.currentUser.orgId).listUploadLedger(storeId)
+  })
+
+  app.post('/stores/:storeId/upload-ledger', { preHandler: [app.requirePermission('product.edit')] }, async request => {
+    const { storeId } = request.params as { storeId: string }
+    assertStoreAccess(request.currentUser, storeId)
+    const body = z.object({ entries: z.array(uploadLedgerEntrySchema).min(1).max(300) }).parse(request.body)
+    const result = await repoOf(request.currentUser.orgId).recordUploadLedger(storeId, body.entries, request.currentUser.id)
+    await audit(request, 'ebay.upload-ledger.record', 'store', storeId, { recorded: result.recorded })
+    return { ok: true, ...result }
+  })
+
   app.patch('/stores/:storeId/listings/:listingId/category', { preHandler: [app.requirePermission('product.edit')] }, async request => {
     const { storeId, listingId } = request.params as { storeId: string; listingId: string }
     assertStoreAccess(request.currentUser, storeId)
@@ -478,9 +520,10 @@ export async function ebayRoutes(app: FastifyInstance) {
       marketplaceId: z.string().min(1),
       products: z.array(collectedProductSchema),
       scans: z.array(scanCategorySchema),
-      errors: z.array(z.string()).default([])
+      errors: z.array(z.string()).default([]),
+      scopeListingIds: z.array(z.string().min(1)).max(50000).optional()
     }).parse(request.body)
-    const result = await repoOf(request.currentUser.orgId).syncEbayDirectoryProducts(storeId, body.marketplaceId, body.products, body.scans, body.errors)
+    const result = await repoOf(request.currentUser.orgId).syncEbayDirectoryProducts(storeId, body.marketplaceId, body.products, body.scans, body.errors, body.scopeListingIds)
     await audit(request, 'ebay.directory-sync', 'store', storeId, { runId: result.runId, status: result.errors.length ? 'PARTIAL' : 'SUCCESS', total: result.total })
     return result
   })
@@ -856,10 +899,15 @@ export async function ebayRoutes(app: FastifyInstance) {
   app.post('/local-products/sync-snapshots', { preHandler: [app.requirePermission('product.edit')] }, async (request, reply) => {
     const body = syncSnapshotSchema.parse(request.body)
     assertStoreAccess(request.currentUser, body.listing.storeId)
-    const { baseUpdatedAt, firstSync, extras, ...snapshotInput } = body
+    const { baseUpdatedAt, firstSync, preserveStageRemoved, extras, ...snapshotInput } = body
     const result = await repoOf(request.currentUser.orgId).syncEbayLocalProductSnapshot(
       snapshotInput as unknown as Parameters<EbayRepository['syncEbayLocalProductSnapshot']>[0],
-      { baseUpdatedAt, firstSync, ...(extras !== undefined ? { extras: extras as EbayLocalProductRowExtras } : {}) }
+      {
+        baseUpdatedAt,
+        firstSync,
+        ...(preserveStageRemoved !== undefined ? { preserveStageRemoved } : {}),
+        ...(extras !== undefined ? { extras: extras as EbayLocalProductRowExtras } : {})
+      }
     )
     if (result.outcome === 'conflict') {
       return reply.code(409).send({ error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, outcome: result.outcome, latest: result.product })

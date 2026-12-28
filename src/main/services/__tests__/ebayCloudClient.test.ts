@@ -56,6 +56,19 @@ describe('EbayCloudClient 错误分类与媒体上传下载', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('大 JSON 请求体自动 gzip 压缩传输，小请求保持明文', async () => {
+    const { gunzipSync } = await import('node:zlib')
+    const { client, calls } = makeClient(async () => jsonResponse(200, { ok: true }))
+    await client.request('POST', '/ebay/stores/s1/directory-sync', { items: Array.from({ length: 8000 }, (_, i) => ({ id: `L-${i}`, title: `Real automotive replacement part title sample ${i} extra description suffix` })) })
+    expect((calls[0].init?.headers as Record<string, string>)['content-encoding']).toBe('gzip')
+    const parsed = JSON.parse(gunzipSync(Buffer.from(calls[0].init!.body as Uint8Array)).toString('utf8'))
+    expect(parsed.items).toHaveLength(8000)
+
+    await client.request('POST', '/ebay/drafts', { small: true })
+    expect((calls[1].init?.headers as Record<string, string>)['content-encoding']).toBeUndefined()
+    expect(calls[1].init?.body).toBe('{"small":true}')
+  })
+
   it('媒体上传：local 驱动走 /uploads 返回 key/url，USE_SIGNED_UPLOAD 时回退预签名 PUT 且不带 Bearer', async () => {
     const { client, calls } = makeClient(async (url, init) => {
       if (url.endsWith('/api/media/uploads')) return jsonResponse(200, { key: 'org-1/ebay/a.jpg', size: 3, url: '/media/org-1/ebay/a.jpg?expires=1&signature=x', driver: 'local' })

@@ -54,3 +54,25 @@
 - 云端落点：`listings` 与 `categoryWorkspace`（店铺目录 `EbayStoreCategory`、同步摘要）以服务端 `/api/ebay/listings`、`/api/ebay/stores/:storeId/categories/workspace`、`PUT /categories` 为跨机真源，按 `orgId` 与云端 `storeId`（`externalStoreKey` 归并后）隔离；本机 SQLite 的 `listings` 与目录表仅作本机缓存与 eBay 浏览器同步执行工作集。
 - 删除与下架语义衔接：第 2/3 节安全下架判定与删除保护不变；`removeLocalListing` 等本机移除操作不得等同于删除组织共享的云端真源——本机缓存清理只清本机副本，业务性删除须调用带权限与 `baseUpdatedAt` 校验的服务端接口，且绝不自动改动 eBay 线上在架商品。目录归类变更写服务端成功后各端可见。
 - 对第 4 节「均存后端数据库」的衔接：此处「后端数据库」明确指中央服务端 PostgreSQL（不再单指本机后端进程 SQLite）；本机缓存断网时可只读展示并标注最后同步时间，目录修改、同步归类写入等操作断网一律拒绝并提示联网重试。
+
+## 6. 线上产品列表云端缓存新鲜度门禁
+- `window.desktop.ebay.listings(storeId)`（云同步 `listListings`）读取云端 ACTIVE listings 时增加新鲜度比较：本机 ACTIVE 列表非空且本机最大 `updatedAt` 晚于云端最大 `updatedAt`（或云端为空而本机非空）时，保留并返回本机列表，禁止用更旧的云端历史缓存覆盖本机；云端不更旧时才写入本机缓存并返回。
+- 线上产品内容以 eBay API/后台实时同步为准：「API同步」（`syncStore` → `saveListingsFromEbay`）或目录同步从 eBay 拉到最新数据后仍同时写服务端与本机缓存，另一台电脑下次拉取即可取得较新的云端结果；云端历史遗留陈旧 listings 清理须走生产只读 diff 确认流程，不靠本机清缓存按钮冒充云端清理。
+
+## 7. 公开店铺页风控时 Seller Hub 后台拉取与筛选门禁
+- 适用场景：公开店铺页 `/str/` 触发人机验证风控，需同步线上产品或核对店铺目录在售商品时。
+- 必须：遇安全验证立即停止自动重试并如实报告，不绕过验证；改走已登录的 Seller Hub `/sh/lst/active` 后台页拉取时，采信每一页前必须确认目录复选框已勾选（`input[value="storeCatIds:<catId>"]:checked`）、URL `storeCatIds` 与 `offset` 参数精确匹配目标、行数达到 `min(200, 后台筛选实时总数 - offset)`，且间隔约 1.2s 双采样的首尾 Item ID 与行数一致；后台默认排序直接不带 `sort` 参数，避免被规范化剥参。未达后台实时总数的目录必须标 `complete=false` 并在推送/对账时跳过本目录下架判断；店铺目录未覆盖的无归属在售商品不得误判为下架。
+- 不得：显式拼接会被 Seller Hub 重定向剥参的 `sort` 值（如 `sort=-watchCount`、`sort=title`、`sort=-startTime`）；以未勾选筛选或仍在全店总数状态下的首屏列表充当目录商品。
+- 禁止：绕过、破解 eBay 人机安全验证或 CAPTCHA；遇到风控页面强抓、强刷导致账号被限制。
+
+## 8. 线上产品本 APP 上传口径与同步双向确认门禁
+- 适用场景：线上产品「API同步」「同步目录」「同步产品」及非本 APP 历史 listings 清理；本 APP 上传认定跨机统一依赖「本 APP 上架台账」（服务端 `EbayUploadLedger` / 表 `ebay_app_upload_ledger`，按 `orgId` + 云端 `storeId` 隔离与跨机共享，接口 `GET/POST /api/ebay/stores/:storeId/upload-ledger`）。
+- 本 APP 商品认定口径：以本 APP 上架台账为主真源，Item ID 精确相等为主认定、台账内非空 SKU 精确相等为交叉认定；**严禁按标题模糊/相似匹配认定本 APP 商品**。上架落位（本地产品转出、手动发布成功、调度在架命中/发布成功落位）必须同步回写台账并把该条 listing 局部 upsert 上云。云端不可达时「API同步」「同步目录」与「同步产品」下载方向一律拒绝写入并中文提示需联网读取本 APP 上架台账，不得退化为全店无差别收录。
+- 三同步入口事前确认门禁与「同步产品」双方向口径（对第 2 节无确认直接同步及全店收录口径的例外替代）：
+  - 「API同步」（`syncStore` → `ebay:sync` → `EbayCloudSyncService.syncListingsScopedFromEbay`）：点击后先读台账并弹 `window.confirm`（列明店铺、台账收录范围、只保留/收录本 APP 上传商品且不影响 eBay 线上刊登），取消则直接返回不设 busy；确认后仅把台账命中商品局部 upsert 到云端与本机，非本 APP 商品跳过，完成提示如实报告 API 读取总数、收录数与跳过数。
+  - 「同步目录」（`syncStoreCategories`）：方向只有 eBay → APP 下载。手动点击（`automatic` 为假）必须先弹 `window.confirm`（说明只下载目录结构、不动线上刊登）再执行；后台自动调用 `syncStoreCategories(store, true)` 保持静默不弹窗，避免打断用户操作。
+  - 「同步产品」（`openDirectoryProductSync`）：弹窗标题「同步产品（双方向）」，提供「eBay → APP 下载」（默认 DOWNLOAD）与「APP → eBay 上传」（UPLOAD）两个方向单选。DOWNLOAD 开始前弹确认（列明目录数、台账条数、只收录本 APP 商品并跳过非本 APP 行）后才写云端与本机；UPLOAD 确认弹窗须说明上传必须经「线上发布」既有门禁，确认后仅 `setActiveTab('publish')` 跳转「线上发布」页（或提示前往线上发布），**严禁在同步弹窗内批量直写 eBay 刊登或点最终发布**。
+- 局部 upsert 替代整店全量覆盖（对第 6 节 `saveListingsFromEbay` / 云端 `/listings/sync` 先整店标 `ENDED` 再全量 upsert 口径的例外替代）：`syncListingsScopedFromEbay`、`upsertListingScopedToCloud` 与目录同步只写入本 APP 范围内的 listings，统一走服务端 `POST /stores/:storeId/listings/scoped-sync`（`upsertEbayListingsPartial`）与本机 `AppDatabase.upsertEbayListingsPartial` 局部 upsert；**不得调用旧 `saveListingsFromEbay` 或 `database.saveEbayListings`** 把非本批或非本 APP 行整店标 `ENDED`。第 6 节 `listListings` 云端/本机新鲜度比较门禁继续适用于被动拉取缓存场景。
+- 目录同步下架核对范围例外（对第 2/3 节全店目录缺失下架判定的限定例外）：`syncEbayDirectoryProducts` 传入 `scopeListingIds`（全部台账 Item ID 集合）时，下架/疑似下架判定只对 `scopeListingIds` 内的 ACTIVE 行生效；非台账商品行不被本次目录同步误标 `ENDED`，台账内商品仍以目录页完整可见列表 `scan.listingIds`（未按台账预过滤的完整可见集合）判断是否页面缺失，且仅 `scan.complete === true` 的完整读取目录参与下架判定。
+- 全店在售 SKU 底表补抓与第 7 节 `sort` 禁令的限定例外：清理或交叉核对前补抓在售 SKU 底表（`readEbayActiveSkuMapBackground` / `ebay:sku-scan:active-map`）使用 Seller Hub 后台页内只读 `fetch`（`credentials:'include'`），**仅限不带 `storeCatIds` 目录筛选的全店 `/sh/lst/active` 只读请求**允许拼 `sort=title` 以防不带排序时 `offset>=1000` 被服务端截断返回 0 行；第 7 节「目录筛选页面导航/URL 不拼 `sort`」条款对带 `storeCatIds` 的目录同步与导航继续完全有效，不在此例外内。每页必须校验 HTTP 200、未跳登录、非人机验证/风控页、`sort=title` 未被剥参、行数合理且累计去重 Item ID 数达到后台预期在售总数；任一项失败、遇到安全验证/滑块/登录失效或最终 `byId.size < expectedTotal` 时立即停止并返回 `complete=false` 且不返回半成品 `rows`，绝不绕过风控。
+- 清理非本 APP listings 行安全门禁：清理前必须具备完整 `skuScanComplete=true` 的在售 SKU 底表（未完成补抓时 `computeEbayNonAppListingCleanupDiff` 直接抛错拒绝计算）、云端与本机新备份、只读 diff（`keepIds`/`removeIds` 及保留依据）并经用户明确确认（口令 `确认清理非本 APP 商品` 且 `expectedRemoveCount` 与实时重算 diff 完全一致，不一致即拒绝）。清理只删除云端/本机 listings 镜像行及标题决策/交接/缺席证据等关联记录（服务端同时清 `ebayListingSyncState`），**绝不触碰 `ebay_local_products`、优品草稿（`EbayOptimizationDraft`）、本地 7 条或其它业务数据，也绝不结束、删除或修改 eBay 线上刊登**。云端与本机清理先后顺序、本机缓存同步物理删除例外见 `docs/dev-rules/ebay-cloud-sync.md` 第 7 节。

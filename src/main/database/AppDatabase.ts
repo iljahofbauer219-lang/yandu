@@ -2364,6 +2364,28 @@ export class AppDatabase {
       .run(listing.id,listing.storeId,listing.marketplaceId,listing.listingId,listing.sku,listing.title,listing.price,listing.currency,listing.quantity,listing.imageUrl,listing.categoryId,listing.categoryName,listing.status,listing.viewUrl,JSON.stringify(listing),listing.updatedAt)
   }
 
+  upsertEbayListingsPartial(storeId:string,listings:EbayListing[]) {
+    const findExisting=this.database.prepare(`SELECT id,sku,payload FROM ebay_listings WHERE store_id=? AND listing_id=?`)
+    const save=this.database.prepare(`INSERT INTO ebay_listings (id,store_id,marketplace_id,listing_id,sku,title,price,currency,quantity,image_url,category_id,category_name,status,view_url,payload,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sku=excluded.sku,title=excluded.title,price=excluded.price,currency=excluded.currency,quantity=excluded.quantity,image_url=excluded.image_url,category_id=excluded.category_id,category_name=excluded.category_name,status=excluded.status,view_url=excluded.view_url,payload=excluded.payload,updated_at=excluded.updated_at`)
+    let upserted=0
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      for(const item of listings){
+        if(!item.listingId)continue
+        const previous=findExisting.get(storeId,item.listingId) as {id:string;sku:string;payload:string}|undefined
+        const sku=item.sku||previous?.sku||''
+        let prevPayload:Partial<EbayListing>={}
+        try { prevPayload=previous?.payload?JSON.parse(previous.payload) as Partial<EbayListing>:{} } catch { prevPayload={} }
+        const canonical:EbayListing={...prevPayload,...item,id:previous?.id||`${storeId}:${item.marketplaceId}:${item.listingId}`,storeId,sku}
+        save.run(canonical.id,canonical.storeId,canonical.marketplaceId,canonical.listingId,canonical.sku,canonical.title,canonical.price,canonical.currency,canonical.quantity,canonical.imageUrl,canonical.categoryId,canonical.categoryName,canonical.status||'ACTIVE',canonical.viewUrl,JSON.stringify(canonical),canonical.updatedAt)
+        upserted+=1
+      }
+      const now=new Date().toISOString();this.database.prepare(`UPDATE ebay_stores SET last_sync_at=?,sync_error=NULL,updated_at=? WHERE id=?`).run(now,now,storeId)
+      this.database.exec('COMMIT')
+      return {upserted}
+    } catch(error){this.database.exec('ROLLBACK');throw error}
+  }
+
   importEbayListingsReport(storeId:string,listings:EbayListing[]) {
     const existing=new Set((this.database.prepare(`SELECT id FROM ebay_listings WHERE store_id=?`).all(storeId) as Array<{id:string}>).map(row=>row.id))
     const save=this.database.prepare(`INSERT INTO ebay_listings (id,store_id,marketplace_id,listing_id,sku,title,price,currency,quantity,image_url,category_id,category_name,status,view_url,payload,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sku=excluded.sku,title=excluded.title,price=excluded.price,currency=excluded.currency,quantity=excluded.quantity,image_url=excluded.image_url,category_id=excluded.category_id,category_name=excluded.category_name,status='ACTIVE',view_url=excluded.view_url,payload=excluded.payload,updated_at=excluded.updated_at`)
@@ -2464,7 +2486,8 @@ export class AppDatabase {
     this.database.prepare(`DELETE FROM ebay_product_sync_checkpoints WHERE task_id=?`).run(taskId)
   }
 
-  syncEbayDirectoryProducts(storeId:string,marketplaceId:string,products:EbayCollectedProduct[],scans:EbayDirectoryProductScanCategory[],errors:string[]) {
+  syncEbayDirectoryProducts(storeId:string,marketplaceId:string,products:EbayCollectedProduct[],scans:EbayDirectoryProductScanCategory[],errors:string[],scopeListingIds?:string[]) {
+    const scopeSet=scopeListingIds?new Set(scopeListingIds):null
     const now=new Date().toISOString()
     const runId=crypto.randomUUID()
     const rows=this.database.prepare(`SELECT id,listing_id,payload,status FROM ebay_listings WHERE store_id=?`).all(storeId) as Array<{id:string;listing_id:string;payload:string;status:string}>
@@ -2533,6 +2556,7 @@ export class AppDatabase {
         const visibleListingIds=new Set(scan.listingIds)
         for(const row of existing.values()) {
           if(row.status!=='ACTIVE'||endedListingIds.has(row.listing_id)||visibleListingIds.has(row.listing_id))continue
+          if(scopeSet&&!scopeSet.has(row.listing_id))continue
           let payload:EbayListing|undefined
           try { payload=JSON.parse(row.payload) as EbayListing } catch { payload=undefined }
           if(payload?.categoryId!==scan.categoryId)continue
@@ -2602,6 +2626,29 @@ export class AppDatabase {
       throw error
     }
     return true
+  }
+
+  removeEbayListingsBatchLocal(storeId:string,listingIds:string[]) {
+    const ids=[...new Set(listingIds.map(id=>String(id||'').trim()).filter(Boolean))]
+    const delListings=this.database.prepare(`DELETE FROM ebay_listings WHERE store_id=? AND listing_id=?`)
+    const delDecisions=this.database.prepare(`DELETE FROM ebay_title_decisions WHERE store_id=? AND listing_id=?`)
+    const delHandoffs=this.database.prepare(`DELETE FROM ebay_title_handoffs WHERE store_id=? AND listing_id=?`)
+    const delAbsence=this.database.prepare(`DELETE FROM ebay_listing_absence_evidence WHERE store_id=? AND listing_id=?`)
+    let deleted=0
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      for(const listingId of ids){
+        deleted+=Number(delListings.run(storeId,listingId).changes)
+        delDecisions.run(storeId,listingId)
+        delHandoffs.run(storeId,listingId)
+        delAbsence.run(storeId,listingId)
+      }
+      this.database.exec('COMMIT')
+    } catch(error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+    return {deleted,requested:ids.length}
   }
 
   private activeEbayCategories(storeId:string) {

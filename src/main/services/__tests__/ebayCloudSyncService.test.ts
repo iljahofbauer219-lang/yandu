@@ -296,6 +296,9 @@ function createFakeServer(): FakeServer {
       const { listing } = body
       const k = s.pkey(listing.storeId, listing.marketplaceId, listing.listingId)
       const existing = s.products.get(k)
+      if (existing && existing.stageRemovedAt && body.preserveStageRemoved) {
+        return json(200, { outcome: 'stage-removed', product: publicProduct(existing) })
+      }
       if (existing && !body.firstSync && body.baseUpdatedAt && existing.updatedAt !== body.baseUpdatedAt) {
         return json(409, { error: 'VERSION_CONFLICT', message: EBAY_VERSION_CONFLICT_MESSAGE, latest: publicProduct(existing) })
       }
@@ -366,6 +369,21 @@ function createFakeServer(): FakeServer {
       for (const [k, l] of s.listings) if (l.storeId === sid) s.listings.set(k, { ...l, status: 'ENDED' })
       for (const l of body.listings as Row[]) s.listings.set(`${sid}|${l.marketplaceId}|${l.listingId}`, { ...l, storeId: sid })
       return json(200, { ok: true })
+    }
+    const directorySyncMatch = path.match(/^\/api\/ebay\/stores\/([^/]+)\/directory-sync$/)
+    if (directorySyncMatch && method === 'POST') {
+      const sid = directorySyncMatch[1]
+      const products = body.products as Row[]
+      const scans = body.scans as Row[]
+      const errors = body.errors as string[]
+      for (const p of products) {
+        s.listings.set(`${sid}|${p.marketplaceId || 'EBAY_US'}|${p.listingId}`, { ...makeListing(sid, String(p.listingId)), ...p, storeId: sid, status: 'ACTIVE', updatedAt: tick() })
+      }
+      return json(200, {
+        runId: 'cloud-dir-run-1', storeId: sid, mode: 'INCREMENTAL', categoryCount: scans.length, scannedCategoryCount: scans.length,
+        imported: products.length, updated: 0, unchanged: 0, ended: 0, suspectedEnded: 0, moved: 0, reactivated: 0,
+        protectedOptimizations: 0, failed: errors.length, total: products.length, syncedAt: tick(), errors, changes: []
+      })
     }
     const listingCatMatch = path.match(/^\/api\/ebay\/stores\/([^/]+)\/listings\/([^/]+)\/category$/)
     if (listingCatMatch && method === 'PATCH') {
@@ -735,6 +753,101 @@ describe('EbayCloudSyncService 服务端真源与跨机同步编排', () => {
     server.listings.set('cs-org1-main|EBAY_US|L-ON', makeListing('cs-org1-main', 'L-ON') as never)
     const winListings = await win.svc.listListings('win-store')
     expect(winListings[0].storeId).toBe('win-store')
+  })
+
+  it('自动首同步 preserveStageRemoved 不复活云端已移除入选行并清理本机残留缓存', async () => {
+    const server = createFakeServer()
+    const mac = buildMachine(server, makeStore('mac-store', '美国主店'))
+    const win = buildMachine(server, makeStore('win-store', '砚都汽车店'))
+
+    seedLocalProduct(mac.db, 'mac-store', 'L-old')
+    const macRows = await mac.svc.listLocalProducts('mac-store')
+    await mac.svc.stageRemoveLocalProduct(macRows.find(r => r.listingId === 'L-old')!.id)
+    expect(await mac.svc.listLocalProducts('mac-store')).toHaveLength(0)
+
+    // Windows 本机残留一行时间更新的缓存，且 knownSynced 为空（重启/状态丢失）
+    const staleInput = makeSnapshotInput('win-store', 'L-old')
+    staleInput.capturedAt = '2026-12-28T09:00:00.000Z'
+    staleInput.listing.updatedAt = staleInput.capturedAt
+    win.db.saveEbayLocalProductSnapshot(staleInput)
+
+    const winRows = await win.svc.listLocalProducts('win-store')
+    expect(winRows).toEqual([])
+    expect(win.db.getEbayLocalProducts('win-store')).toHaveLength(0)
+    expect(server.products.get(server.pkey('cs-org1-main', 'EBAY_US', 'L-old'))?.stageRemovedAt).toBeTruthy()
+
+    const pushCount = server.calls.filter(c => c.path.startsWith('/api/ebay/local-products/sync-snapshots')).length
+    await win.svc.listLocalProducts('win-store')
+    expect(server.calls.filter(c => c.path.startsWith('/api/ebay/local-products/sync-snapshots')).length).toBe(pushCount)
+  })
+
+  it('removeLocalProduct 遇云端 404（他机已删）仍完成本机缓存与媒体清理并返回成功', async () => {
+    const server = createFakeServer()
+    const win = buildMachine(server, makeStore('win-store', '砚都汽车店'))
+    seedLocalProduct(win.db, 'win-store', 'L-del')
+    const rows = await win.svc.listLocalProducts('win-store')
+    expect(rows).toHaveLength(1)
+    const localDir = path.join(win.mediaDir, 'win-store', 'L-del', 'cloud')
+    expect(fs.existsSync(localDir)).toBe(true)
+
+    server.products.delete(server.pkey('cs-org1-main', 'EBAY_US', 'L-del'))
+    await expect(win.svc.removeLocalProduct(rows[0].id)).resolves.toBe(true)
+    expect(win.db.getEbayLocalProducts('win-store')).toHaveLength(0)
+    expect(fs.existsSync(path.join(win.mediaDir, 'win-store', 'L-del'))).toBe(false)
+  })
+
+  it('listListings 拒绝用更旧的云端缓存覆盖本机较新列表，云端更新时才覆盖', async () => {
+    const server = createFakeServer()
+    const win = buildMachine(server, makeStore('win-store', '砚都汽车店'))
+    win.db.saveEbayListings('win-store', [makeListing('win-store', 'L-LOCAL', { updatedAt: '2026-12-28T09:00:00.000Z' })])
+    server.listings.set('cs-org1-main|EBAY_US|L-CLOUD', makeListing('cs-org1-main', 'L-CLOUD', { updatedAt: '2026-07-28T00:00:00.000Z' }) as never)
+
+    const first = await win.svc.listListings('win-store')
+    expect(first.map(l => l.listingId)).toEqual(['L-LOCAL'])
+
+    server.listings.set('cs-org1-main|EBAY_US|L-CLOUD', makeListing('cs-org1-main', 'L-CLOUD', { updatedAt: '2026-12-29T09:00:00.000Z' }) as never)
+    const second = await win.svc.listListings('win-store')
+    expect(second.map(l => l.listingId)).toEqual(['L-CLOUD'])
+    expect(win.db.getEbayListings('win-store').map(l => l.listingId)).toEqual(['L-CLOUD'])
+  })
+
+  it('目录同步结果先写服务端真源（映射云端 storeId），返回云端同步统计', async () => {
+    const server = createFakeServer()
+    const win = buildMachine(server, makeStore('win-store', '砚都汽车店'))
+    const product = {
+      url: 'https://www.ebay.com/itm/L-DIR-1', listingId: 'L-DIR-1', title: 'Real Chair L-DIR-1', originalTitle: 'Real Chair L-DIR-1',
+      originalTitleVerified: true, titleSource: 'EBAY_STORE_LINK' as const, imageUrl: 'https://i.ebayimg.com/L-DIR-1.jpg',
+      price: '59.99', currency: 'USD', categoryId: '42344395010', categoryName: 'Automobile parts'
+    }
+    const scans = [{ categoryId: '42344395010', categoryName: 'Automobile parts', expected: 1, found: 1, complete: true, listingIds: ['L-DIR-1'], error: '' }]
+
+    const res = await win.svc.saveDirectorySyncToCloud('win-store', { marketplaceId: 'EBAY_US', products: [product], scans, errors: [] })
+
+    expect(res.cloudWritten).toBe(true)
+    expect(res.result).toMatchObject({ runId: 'cloud-dir-run-1', storeId: 'cs-org1-main', imported: 1, total: 1 })
+    const dirCalls = server.calls.filter(c => c.path === '/api/ebay/stores/cs-org1-main/directory-sync' && c.method === 'POST')
+    expect(dirCalls).toHaveLength(1)
+    expect((dirCalls[0].body as Row).products).toHaveLength(1)
+    expect(server.listings.get('cs-org1-main|EBAY_US|L-DIR-1')).toMatchObject({ storeId: 'cs-org1-main', categoryId: '42344395010', status: 'ACTIVE' })
+  })
+
+  it('目录同步写服务端网络失败时抛中文拒绝且不写本机 SQLite 缓存', async () => {
+    const server = createFakeServer()
+    const win = buildMachine(server, makeStore('win-store', '砚都汽车店'))
+    server.failMode = 'NETWORK'
+    const product = {
+      url: 'https://www.ebay.com/itm/L-DIR-2', listingId: 'L-DIR-2', title: 'Real Chair L-DIR-2', originalTitle: 'Real Chair L-DIR-2',
+      originalTitleVerified: true, titleSource: 'EBAY_STORE_LINK' as const, imageUrl: '', price: '19.99', currency: 'USD',
+      categoryId: '42344395010', categoryName: 'Automobile parts'
+    }
+
+    await expect(win.svc.saveDirectorySyncToCloud('win-store', {
+      marketplaceId: 'EBAY_US', products: [product],
+      scans: [{ categoryId: '42344395010', categoryName: 'Automobile parts', expected: 1, found: 1, complete: true, listingIds: ['L-DIR-2'], error: '' }],
+      errors: []
+    })).rejects.toThrow(EBAY_OFFLINE_WRITE_MESSAGE)
+
+    expect(win.db.getEbayListings('win-store')).toHaveLength(0)
   })
 
   it('缺 externalStoreKey 店铺保持本机独立展示且不算断网离线；401 抛会话过期、403 越店给权限指引不回退缓存', async () => {

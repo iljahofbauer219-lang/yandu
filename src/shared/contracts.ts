@@ -528,7 +528,7 @@ export interface EbayMarketDecisionReport {
   signals:EbayMarketDecisionSignal[]
 }
 
-export interface EbaySyncResult { storeId:string; imported:number; total:number; syncedAt:string }
+export interface EbaySyncResult { storeId:string; imported:number; total:number; syncedAt:string; fetchedTotal?:number; skippedNonApp?:number }
 
 export interface EbayStoreCategory {
   storeId:string

@@ -29,6 +29,7 @@ import { extractPolicyIdFromLabel } from '../../shared/ebayListingForm'
 import { resolveEbayListingTarget, resolveEbayListingTargetForProduct, ebayPublishRefFromUrl, type EbayPublishRef } from '../../shared/ebayListingTarget'
 import type { EbayFitmentPlan } from '../../shared/ebayFitmentPlan'
 import { chooseEbayDraftForReuse, type EbayDraftRow } from '../../shared/ebayDraftDedup'
+import { EBAY_ACTIVE_SKU_PAGE_SIZE, buildEbayActiveSkuFetchPageScript, evaluateEbayActiveSkuPage, type EbayActiveSkuRow } from '../../shared/ebayActiveSkuScan'
 import { planEbayUploadMedia, classifyMediaInputAccept, planEbayMediaSync, type EbayUploadMediaPlanRow } from '../../shared/ebayUploadMediaPlan'
 import { EBAY_POLICY_MODEL_FIELDS, parseEbayPolicyModel, parseEbayPolicyModelChoices, type EbayPolicyModelChoices, type EbayPolicyModelField } from '../../shared/ebayPolicyModel'
 import { parseEbayItemSpecificsSection, parseEbayItemSpecificsCard, type EbayItemSpecificsCardRaw, type EbayItemSpecificsRaw, type EbayItemSpecificsSection, type EbayItemSpecificSlot } from '../../shared/ebayItemSpecificsModel'
@@ -2662,6 +2663,31 @@ export class BrowserWorkspace {
       const b=tab.view.getBounds()
       if(b.width<320||b.height<240)tab.view.setBounds({x:0,y:0,width:1280,height:900})
     }
+  }
+  async readEbayActiveSkuMapBackground(accountId:string):Promise<{complete:boolean;reason:string;rows:EbayActiveSkuRow[];expectedTotal:number|null}> {
+    return this.runEbayBackgroundScrape(accountId,async()=>{
+      const contents=this.ensureEbayBackgroundView(accountId).webContents
+      if(!contents.getURL().startsWith('https://www.ebay.com/'))await contents.loadURL('https://www.ebay.com/sh/lst/active').catch(()=>undefined)
+      const byId=new Map<string,EbayActiveSkuRow>()
+      let expectedTotal:number|null=null
+      const limit=EBAY_ACTIVE_SKU_PAGE_SIZE
+      for(let page=0;page<100;page+=1){
+        const offset=page*limit
+        type RawSkuPage={status:number;respUrl:string;login:boolean;risk:boolean;sortStripped:boolean;expectedTotal:number|null;rows:EbayActiveSkuRow[]}
+        const raw=await contents.executeJavaScript(buildEbayActiveSkuFetchPageScript(offset,limit),true).catch(()=>null) as RawSkuPage|null
+        if(!raw)return {complete:false,reason:'读取 Seller Hub 在售列表异常，已停止 SKU 补抓且未改动任何数据',rows:[],expectedTotal:null}
+        if(expectedTotal===null&&typeof raw.expectedTotal==='number')expectedTotal=raw.expectedTotal
+        const evaluated=evaluateEbayActiveSkuPage({offset,limit,status:raw.status,respUrl:raw.respUrl,login:raw.login,risk:raw.risk,sortStripped:raw.sortStripped,expectedTotal:raw.expectedTotal,rows:raw.rows})
+        if(!evaluated.ok)return {complete:false,reason:evaluated.reason,rows:[],expectedTotal}
+        for(const row of evaluated.rows)byId.set(row.listingId,row)
+        if(evaluated.done){
+          if(expectedTotal!==null&&byId.size<expectedTotal)return {complete:false,reason:`Seller Hub SKU 补抓去重后 ${byId.size} 条少于在售总数 ${expectedTotal}，判定未抓全，未改动任何数据`,rows:[],expectedTotal}
+          return {complete:true,reason:'',rows:[...byId.values()],expectedTotal:expectedTotal??byId.size}
+        }
+        await this.sleep(1200)
+      }
+      return {complete:false,reason:'Seller Hub SKU 补抓超出 100 页上限仍未完成，未改动任何数据',rows:[],expectedTotal}
+    })
   }
   /** 刊登页签解析：指定页签优先（后台调度开草稿的那张页必须贯穿标题门→刊登），否则退回当前活动页 */
   private resolveEbayListingTab(tabId?:string):DetailTab|undefined{

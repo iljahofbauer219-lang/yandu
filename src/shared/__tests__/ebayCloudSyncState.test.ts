@@ -18,6 +18,7 @@ import {
   remapEbayListingStoreId,
   remapEbayLocalProductStoreId,
   sanitizeEbayImageSimplified,
+  shouldOverwriteLocalListingsWithCloud,
   shouldSkipScheduledPublishOnCloud
 } from '../ebayCloudSyncState'
 
@@ -106,5 +107,17 @@ describe('eBay 云同步共享口径与纯函数', () => {
     expect(shouldSkipScheduledPublishOnCloud({ ...base, cloudReachable: true, remoteProducts: [] })).toBe(true)
     expect(shouldSkipScheduledPublishOnCloud({ ...base, cloudReachable: true, remoteProducts: [{ listingId: 'L1', publishRef: { kind: 'listing', id: '12345678', at: 'x' } }] })).toBe(true)
     expect(shouldSkipScheduledPublishOnCloud({ ...base, cloudReachable: true, remoteDrafts: [{ listingId: 'L1', returnedAt: '2026-12-27T01:00:00.000Z' }] })).toBe(true)
+  })
+
+  it('线上产品缓存新鲜度：本机更新或云端为空不覆盖本机，云端更新或本机为空才覆盖', () => {
+    const older = { ...({} as EbayListing), listingId: 'A', updatedAt: '2026-07-28T00:00:00.000Z' }
+    const mid = { ...({} as EbayListing), listingId: 'B', updatedAt: '2026-08-01T13:44:45.068Z' }
+    const newer = { ...({} as EbayListing), listingId: 'C', updatedAt: '2026-12-27T09:00:00.000Z' }
+    expect(shouldOverwriteLocalListingsWithCloud([newer], [older, mid])).toBe(false)
+    expect(shouldOverwriteLocalListingsWithCloud([newer], [])).toBe(false)
+    expect(shouldOverwriteLocalListingsWithCloud([], [])).toBe(true)
+    expect(shouldOverwriteLocalListingsWithCloud([], [older])).toBe(true)
+    expect(shouldOverwriteLocalListingsWithCloud([older], [newer])).toBe(true)
+    expect(shouldOverwriteLocalListingsWithCloud([mid], [mid])).toBe(true)
   })
 })

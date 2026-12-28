@@ -494,6 +494,9 @@ declare global {
         titleDecision(storeId:string,listingId:string):Promise<EbayTitleDecision|undefined>
         confirmTitleDecision(input:EbayTitleDecisionInput,accessToken?:string):Promise<EbayTitleDecision>
         sync(storeId:string):Promise<EbaySyncResult>
+        uploadLedger(storeId:string):Promise<import('../shared/ebayLibrarySyncScope').EbayUploadLedgerRecord[]>
+        scanActiveSkuMap(storeId:string):Promise<{complete:boolean;reason:string;rows:import('../shared/ebayActiveSkuScan').EbayActiveSkuRow[];expectedTotal:number|null}>
+        cleanupNonAppListings(storeId:string,input:{confirmPhrase:string;expectedRemoveCount:number;activeSkuRows:Array<{listingId:string;sku:string}>;skuScanComplete:boolean}):Promise<{keepCount:number;removeCount:number;cloudDeleted:number;localDeleted:number}>
         categoryWorkspace(storeId:string):Promise<EbayCategoryWorkspace>
         syncCategories(storeId:string):Promise<EbayCategoryWorkspace>
         productSyncRuns(storeId:string):Promise<EbayProductSyncRun[]>

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type {
-  EbayCategoryWorkspace, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayListing, EbayListingSyncState,
+  EbayCategoryWorkspace, EbayCollectedProduct, EbayContentOptimizationRecord, EbayContentOptimizationRecordInput, EbayDirectoryProductScanCategory, EbayDirectoryProductSyncResult, EbayListing, EbayListingSyncState,
   EbayLocalProduct, EbayLocalProductMedia, EbayLocalProductSnapshotInput, EbayLocalProductUpdateInput, EbayOptimizationDraft,
   EbayOptimizationDraftInput, EbayProductDetails, EbayStore, EbayStoreCategory, EbayTitleAudit, EbayTitleDecision,
   EbayTitleDecisionInput, EbayTitleStageDraft, EbayTitleStageDraftInput
@@ -12,13 +12,14 @@ import {
   EBAY_OFFLINE_WRITE_MESSAGE, EBAY_STORE_KEY_MISSING_MESSAGE, buildEbayCloudVersionKey, buildEbayListingSyncStatePatch,
   buildEbayProductVersionKey, formatEbayCloudImageDownloadError, formatEbayOfflineBanner, formatEbayOfflineCacheMessage,
   isPublicCrossMachineUrl, remapEbayDraftStoreId, remapEbayListingStoreId, remapEbayLocalProductStoreId, sanitizeEbayImageSimplified,
-  shouldSkipScheduledPublishOnCloud
+  shouldOverwriteLocalListingsWithCloud, shouldSkipScheduledPublishOnCloud
 } from '../../shared/ebayCloudSyncState'
 import { pickEbayLocalProductExtras, stripEbayMediaLocalPaths, type EbayLocalProductRowExtras } from '../../shared/ebayStoreIdentity'
 import { mergeEbayLocalDetailsEdit } from '../../shared/ebayListingForm'
 import { ebayImageRuleRows, mergeEbaySavedMedia } from '../../shared/ebayLocalMedia'
 import { EBAY_IMAGE_LIMIT } from '../../shared/ebayUploadMediaPlan'
 import { pruneSemanticFallbackMark } from '../../shared/semanticFallback'
+import { buildEbayAppScope, chunkEbaySyncItems, filterEbayListingsByAppScope, type EbayUploadLedgerEntryInput, type EbayUploadLedgerRecord } from '../../shared/ebayLibrarySyncScope'
 import { ebayImageFormat } from '../ebayLocalMediaFiles'
 import { EbayCloudApiError, EbayCloudClient } from './EbayCloudClient'
 
@@ -37,6 +38,8 @@ export interface EbayCloudDbPort {
   getEbayListings(storeId?: string): EbayListing[]
   saveEbayListings(storeId: string, listings: EbayListing[]): unknown
   upsertEbayListing(storeId: string, listing: EbayListing): unknown
+  upsertEbayListingsPartial?(storeId: string, listings: EbayListing[]): unknown
+  removeEbayListingsBatchLocal?(storeId: string, listingIds: string[]): { deleted: number; requested: number }
   removeEbayListingLocal(storeId: string, listingId: string): boolean
   updateEbayListingCategory(storeId: string, listingId: string, categoryId: string): EbayListing
   getEbayCategoryWorkspace(storeId: string): EbayCategoryWorkspace
@@ -413,8 +416,8 @@ export class EbayCloudSyncService {
   private async pushLocalRowToCloud(
     localRow: EbayLocalProduct,
     cloudStoreId: string,
-    opts: { firstSync?: boolean; baseUpdatedAt?: string; capturedAt?: string; extras?: EbayLocalProductRowExtras } = {}
-  ): Promise<CloudLocalProductDto> {
+    opts: { firstSync?: boolean; baseUpdatedAt?: string; capturedAt?: string; preserveStageRemoved?: boolean; extras?: EbayLocalProductRowExtras } = {}
+  ): Promise<{ outcome: string; product: CloudLocalProductDto }> {
     const uploaded = await this.ensureMediaUploaded(localRow.snapshot.media)
     const cloudMedia = stripEbayMediaLocalPaths(uploaded)
     const capturedAt = opts.capturedAt || this.nextTimestamp(opts.baseUpdatedAt || this.baseVersion(this.versionKeyFor(localRow, cloudStoreId)))
@@ -434,10 +437,11 @@ export class EbayCloudSyncService {
       capturedAt,
       ...(opts.extras ? { extras: opts.extras } : {}),
       ...(opts.firstSync ? { firstSync: true } : {}),
-      ...(opts.baseUpdatedAt ? { baseUpdatedAt: opts.baseUpdatedAt } : {})
+      ...(opts.baseUpdatedAt ? { baseUpdatedAt: opts.baseUpdatedAt } : {}),
+      ...(opts.preserveStageRemoved !== undefined ? { preserveStageRemoved: opts.preserveStageRemoved } : {})
     })
-    if (res.product?.updatedAt) this.versions.set(this.versionKeyFor(localRow, cloudStoreId), res.product.updatedAt)
-    return res.product
+    if (res.outcome !== 'stage-removed' && res.product?.updatedAt) this.versions.set(this.versionKeyFor(localRow, cloudStoreId), res.product.updatedAt)
+    return res
   }
 
   private async resolveCloudProductRef(localRow: EbayLocalProduct, cloudStoreId: string): Promise<{ cloudId: string; updatedAt: string }> {
@@ -491,11 +495,19 @@ export class EbayCloudSyncService {
       for (const localRow of initialLocalRows) {
         const pkey = this.productKey(this.session.orgId, resolved.cloudStoreId, localRow.marketplaceId, localRow.listingId)
         if (this.knownSynced.has(pkey)) continue
-        await this.pushLocalRowToCloud(localRow, resolved.cloudStoreId, {
+        const pushed = await this.pushLocalRowToCloud(localRow, resolved.cloudStoreId, {
           firstSync: true,
+          preserveStageRemoved: true,
           capturedAt: localRow.updatedAt || new Date().toISOString(),
           extras: pickEbayLocalProductExtras(localRow)
         })
+        if (pushed.outcome === 'stage-removed') {
+          try {
+            if (this.stageRemoveLocalCacheRow) this.stageRemoveLocalCacheRow(localRow.id)
+            else this.db.removeEbayLocalProductFromStage(localRow.id)
+          } catch { /* 已移出则忽略 */ }
+          continue
+        }
         this.knownSynced.add(pkey)
       }
 
@@ -668,13 +680,22 @@ export class EbayCloudSyncService {
     if (!product) throw new Error('本地产品不存在或已删除')
     const resolved = await this.resolveCloudStore(product.storeId)
     if (resolved.mode === 'cloud') {
-      const ref = await this.resolveCloudProductRef(product, resolved.cloudStoreId)
-      await this.client.request('DELETE', `/ebay/local-products/${ref.cloudId}`, undefined, ref.updatedAt ? { baseUpdatedAt: ref.updatedAt } : undefined)
+      try {
+        const ref = await this.resolveCloudProductRef(product, resolved.cloudStoreId)
+        await this.client.request('DELETE', `/ebay/local-products/${ref.cloudId}`, undefined, ref.updatedAt ? { baseUpdatedAt: ref.updatedAt } : undefined)
+      } catch (error) {
+        const alreadyGone = (error instanceof EbayCloudApiError && error.status === 404)
+          || (error instanceof Error && error.message === '云端尚未收录该本地产品，请刷新列表后重试')
+        if (!alreadyGone) throw error
+      }
+      this.knownSynced.delete(this.productKey(this.session.orgId, resolved.cloudStoreId, product.marketplaceId, product.listingId))
+      this.persistKnownSynced()
     }
     if (this.removeLocalCacheRow) this.removeLocalCacheRow(product.id)
     else this.db.removeEbayLocalProduct(product.id)
     const dir = path.join(this.mediaRootDir, safeSegment(product.storeId), safeSegment(product.listingId))
     if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true })
+    this.cloudIdByLocalId.delete(product.id)
     this.markOnline([])
     return true
   }
@@ -688,7 +709,7 @@ export class EbayCloudSyncService {
     return found
   }
 
-  async syncLocalProductToCloud(localProductId: string): Promise<EbayLocalProduct> {
+  async syncLocalProductToCloud(localProductId: string, opts?: { preserveStageRemoved?: boolean }): Promise<EbayLocalProduct> {
     const localRow = this.db.getEbayLocalProducts().find(item => item.id === localProductId)
     if (!localRow) throw new Error('本地产品不存在或已移出')
     const resolved = await this.resolveCloudStore(localRow.storeId)
@@ -698,10 +719,19 @@ export class EbayCloudSyncService {
     }
     const pkey = this.productKey(this.session.orgId, resolved.cloudStoreId, localRow.marketplaceId, localRow.listingId)
     const firstSync = !this.knownSynced.has(pkey)
-    const cloudRow = await this.pushLocalRowToCloud(localRow, resolved.cloudStoreId, {
+    const pushed = await this.pushLocalRowToCloud(localRow, resolved.cloudStoreId, {
       ...(firstSync ? { firstSync: true } : { baseUpdatedAt: this.baseVersion(this.versionKeyFor(localRow, resolved.cloudStoreId)) }),
+      ...(opts?.preserveStageRemoved !== undefined ? { preserveStageRemoved: opts.preserveStageRemoved } : {}),
       extras: pickEbayLocalProductExtras(localRow)
     })
+    if (pushed.outcome === 'stage-removed') {
+      try {
+        if (this.stageRemoveLocalCacheRow) this.stageRemoveLocalCacheRow(localRow.id)
+        else this.db.removeEbayLocalProductFromStage(localRow.id)
+      } catch { /* 已移出则忽略 */ }
+      return localRow
+    }
+    const cloudRow = pushed.product
     this.knownSynced.add(pkey)
     this.persistKnownSynced()
     const cached = await this.writeCloudProductToLocalCache(localRow.storeId, cloudRow, resolved.cloudStoreId, [])
@@ -730,8 +760,11 @@ export class EbayCloudSyncService {
         return this.db.getEbayListings(localStoreId)
       }
       const remote = await this.client.request<EbayListing[]>('GET', '/ebay/listings', undefined, { storeId: resolved.cloudStoreId })
-      const remapped = remote.map(l => remapEbayListingStoreId(l, localStoreId))
-      this.db.saveEbayListings(localStoreId, remapped)
+      const localBefore = this.db.getEbayListings(localStoreId)
+      if (shouldOverwriteLocalListingsWithCloud(localBefore, remote)) {
+        const remapped = remote.map(l => remapEbayListingStoreId(l, localStoreId))
+        this.db.saveEbayListings(localStoreId, remapped)
+      }
       this.markOnline([])
       return this.db.getEbayListings(localStoreId)
     } catch (error) {
@@ -754,6 +787,108 @@ export class EbayCloudSyncService {
     }
     this.db.saveEbayListings(localStoreId, listings)
     return this.db.getEbayListings(localStoreId)
+  }
+
+  async saveDirectorySyncToCloud(
+    localStoreId: string,
+    input: { marketplaceId: string; products: EbayCollectedProduct[]; scans: EbayDirectoryProductScanCategory[]; errors: string[]; scopeListingIds?: string[] }
+  ): Promise<{ result: Omit<EbayDirectoryProductSyncResult, 'publicStoreUrl' | 'failedCategoryIds'> | null; cloudWritten: boolean }> {
+    const resolved = await this.resolveCloudStore(localStoreId)
+    if (resolved.mode !== 'cloud') {
+      this.markOnline([resolved.message])
+      return { result: null, cloudWritten: false }
+    }
+    const result = await this.client.request<Omit<EbayDirectoryProductSyncResult, 'publicStoreUrl' | 'failedCategoryIds'>>(
+      'POST',
+      `/ebay/stores/${resolved.cloudStoreId}/directory-sync`,
+      {
+        marketplaceId: (input.marketplaceId || 'EBAY_US').trim() || 'EBAY_US',
+        products: input.products,
+        scans: input.scans,
+        errors: input.errors,
+        scopeListingIds: input.scopeListingIds
+      },
+      undefined,
+      { timeoutMs: 120000 }
+    )
+    this.markOnline([])
+    return { result, cloudWritten: true }
+  }
+
+  async listUploadLedger(localStoreId: string): Promise<EbayUploadLedgerRecord[]> {
+    const resolved = await this.resolveCloudStore(localStoreId)
+    if (resolved.mode !== 'cloud') return []
+    const rows = await this.client.request<EbayUploadLedgerRecord[]>('GET', `/ebay/stores/${resolved.cloudStoreId}/upload-ledger`)
+    return Array.isArray(rows) ? rows : []
+  }
+
+  async recordUploadLedger(localStoreId: string, entries: EbayUploadLedgerEntryInput[]): Promise<{ recorded: number }> {
+    const clean = (entries || []).filter(e => String(e?.itemId || '').trim())
+    if (!clean.length) return { recorded: 0 }
+    const resolved = await this.resolveCloudStore(localStoreId)
+    if (resolved.mode !== 'cloud') return { recorded: 0 }
+    let recorded = 0
+    for (const chunk of chunkEbaySyncItems(clean, 300)) {
+      const res = await this.client.request<{ recorded?: number }>('POST', `/ebay/stores/${resolved.cloudStoreId}/upload-ledger`, { entries: chunk })
+      recorded += Number(res?.recorded ?? chunk.length)
+    }
+    this.markOnline([])
+    return { recorded }
+  }
+
+  async listListingsDirectFromCloud(localStoreId: string): Promise<EbayListing[]> {
+    const resolved = await this.resolveCloudStore(localStoreId)
+    if (resolved.mode !== 'cloud') throw new Error('清理线上产品缓存需连接云端读取真源，当前店铺未连接云端，已停止操作')
+    return this.client.request<EbayListing[]>('GET', '/ebay/listings', undefined, { storeId: resolved.cloudStoreId })
+  }
+
+  async syncListingsScopedFromEbay(localStoreId: string, listings: EbayListing[]): Promise<{ scopedCount: number; fetchedTotal: number; skippedNonApp: number; ledgerCount: number }> {
+    const resolved = await this.resolveCloudStore(localStoreId)
+    if (resolved.mode !== 'cloud') throw new Error('同步线上产品需连接云端读取本 APP 上架台账，当前未连接，已停止同步')
+    const ledger = await this.listUploadLedger(localStoreId)
+    const scope = buildEbayAppScope(ledger)
+    const scoped = filterEbayListingsByAppScope(listings, scope)
+    for (const chunk of chunkEbaySyncItems(scoped, 300)) {
+      const cloudRows = chunk.map(l => remapEbayListingStoreId(l, resolved.cloudStoreId))
+      await this.client.request('POST', `/ebay/stores/${resolved.cloudStoreId}/listings/scoped-sync`, { listings: cloudRows })
+    }
+    const localRows = scoped.map(l => remapEbayListingStoreId(l, localStoreId))
+    if (localRows.length) {
+      if (this.db.upsertEbayListingsPartial) this.db.upsertEbayListingsPartial(localStoreId, localRows)
+      else localRows.forEach(l => this.db.upsertEbayListing(localStoreId, l))
+    }
+    this.markOnline([])
+    return { scopedCount: scoped.length, fetchedTotal: listings.length, skippedNonApp: listings.length - scoped.length, ledgerCount: ledger.length }
+  }
+
+  async upsertListingScopedToCloud(localStoreId: string, listing: EbayListing): Promise<EbayListing> {
+    const resolved = await this.resolveCloudStore(localStoreId)
+    if (resolved.mode === 'cloud') {
+      await this.client.request('POST', `/ebay/stores/${resolved.cloudStoreId}/listings/scoped-sync`, { listings: [remapEbayListingStoreId(listing, resolved.cloudStoreId)] })
+      this.markOnline([])
+    }
+    if (this.db.upsertEbayListingsPartial) this.db.upsertEbayListingsPartial(localStoreId, [listing])
+    else this.db.upsertEbayListing(localStoreId, listing)
+    return listing
+  }
+
+  async cleanupNonAppListings(localStoreId: string, listingIds: string[]): Promise<{ cloudDeleted: number; localDeleted: number }> {
+    const ids = [...new Set((listingIds || []).map(id => String(id || '').trim()).filter(Boolean))]
+    if (!ids.length) return { cloudDeleted: 0, localDeleted: 0 }
+    const resolved = await this.resolveCloudStore(localStoreId)
+    if (resolved.mode !== 'cloud') throw new Error('清理非本 APP 商品需连接云端先删真源，当前未连接，已停止清理（本机缓存未改动）')
+    let cloudDeleted = 0
+    for (const chunk of chunkEbaySyncItems(ids, 300)) {
+      const res = await this.client.request<{ deleted?: number }>('POST', `/ebay/stores/${resolved.cloudStoreId}/listings/batch-delete`, { listingIds: chunk })
+      cloudDeleted += Number(res?.deleted ?? 0)
+    }
+    let localDeleted = 0
+    for (const chunk of chunkEbaySyncItems(ids, 300)) {
+      if (this.db.removeEbayListingsBatchLocal) localDeleted += this.db.removeEbayListingsBatchLocal(localStoreId, chunk).deleted
+      else for (const id of chunk) { try { if (this.db.removeEbayListingLocal(localStoreId, id)) localDeleted += 1 } catch { /* 本机已无该行 */ } }
+    }
+    this.markOnline([])
+    return { cloudDeleted, localDeleted }
   }
 
   async upsertListingToCloud(localStoreId: string, listing: EbayListing): Promise<EbayListing> {

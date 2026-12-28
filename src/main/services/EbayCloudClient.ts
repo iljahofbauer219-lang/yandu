@@ -1,4 +1,5 @@
 // eBay 云同步 HTTP 客户端：统一访问服务端 /api/ebay/* 与 /api/media/*，错误分类不外泄 net::/ERR_。
+import { gzipSync } from 'node:zlib'
 import {
   EBAY_OFFLINE_WRITE_MESSAGE, EBAY_SESSION_EXPIRED_CODE, EBAY_STORE_FORBIDDEN_MESSAGE, EBAY_VERSION_CONFLICT_MESSAGE
 } from '../../shared/ebayCloudSyncState'
@@ -62,7 +63,7 @@ export class EbayCloudClient {
     return url.toString()
   }
 
-  private async doFetch(url: string, init: RequestInit, withAuth: boolean): Promise<Response> {
+  private async doFetch(url: string, init: RequestInit, withAuth: boolean, timeoutMs?: number): Promise<Response> {
     const headers: Record<string, string> = { ...((init.headers as Record<string, string>) || {}) }
     if (withAuth) {
       const token = String(this.overrideToken || this.getAccessToken() || '').trim()
@@ -70,7 +71,7 @@ export class EbayCloudClient {
       headers.Authorization = `Bearer ${token}`
     }
     try {
-      return await this.fetchImpl(url, { ...init, headers, signal: AbortSignal.timeout(this.timeoutMs) })
+      return await this.fetchImpl(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs ?? this.timeoutMs) })
     } catch {
       throw new EbayCloudApiError(EBAY_OFFLINE_WRITE_MESSAGE, 'NETWORK', 0, 'NETWORK')
     }
@@ -85,11 +86,21 @@ export class EbayCloudClient {
     }
   }
 
-  async request<T = unknown>(method: string, apiPath: string, body?: unknown, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
+  async request<T = unknown>(method: string, apiPath: string, body?: unknown, query?: Record<string, string | number | boolean | undefined>, options?: { timeoutMs?: number }): Promise<T> {
     const url = this.buildUrl(apiPath, query)
     const headers: Record<string, string> = {}
-    if (body !== undefined) headers['Content-Type'] = 'application/json'
-    const response = await this.doFetch(url, { method: method.toUpperCase(), headers, body: body === undefined ? undefined : JSON.stringify(body) }, true)
+    let payloadBody: RequestInit['body'] = undefined
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json'
+      const json = JSON.stringify(body)
+      if (Buffer.byteLength(json) > 700 * 1024) {
+        headers['content-encoding'] = 'gzip'
+        payloadBody = gzipSync(Buffer.from(json, 'utf8'))
+      } else {
+        payloadBody = json
+      }
+    }
+    const response = await this.doFetch(url, { method: method.toUpperCase(), headers, body: payloadBody }, true, options?.timeoutMs)
     const data = await this.parseJson(response)
     if (response.status === 401) {
       throw new EbayCloudApiError(EBAY_SESSION_EXPIRED_CODE, 'AUTH', 401)

@@ -226,6 +226,29 @@ describe('EbayRepository 跨机云同步与归并', () => {
     expect(newerFirst.product.snapshot.contentHash).toBe('hash-newer-mac')
   })
 
+  it('preserveStageRemoved 自动首同步保护移除墓碑不复活不增版本；显式重新送入仍可恢复', async () => {
+    await createStore('org-1', 'store-a', '美国主店', 'seller@example.com', '2026-01-01T00:00:00.000Z')
+    const created = await repo.saveEbayLocalProductSnapshot(buildSnapshotInput('store-a', 'L-tomb', '2026-12-26T09:00:00.000Z', 'hash-v1'))
+    await repo.updateEbayLocalProductRowMeta(created.id, { stageRemovedAt: '2026-12-27T01:00:00.000Z' }, created.updatedAt)
+    expect(await repo.getEbayLocalProducts('store-a')).toHaveLength(0)
+
+    const protectedPush = await repo.syncEbayLocalProductSnapshot(
+      buildSnapshotInput('store-a', 'L-tomb', '2026-12-28T09:00:00.000Z', 'hash-resurrect'),
+      { firstSync: true, preserveStageRemoved: true }
+    )
+    expect(protectedPush.outcome).toBe('stage-removed')
+    expect(protectedPush.product.versionCount).toBe(1)
+    expect(await repo.getEbayLocalProducts('store-a')).toHaveLength(0)
+    expect(await repo.getEbayLocalProductSnapshots(created.id)).toHaveLength(1)
+
+    const explicitRevive = await repo.syncEbayLocalProductSnapshot(
+      buildSnapshotInput('store-a', 'L-tomb', '2026-12-28T10:00:00.000Z', 'hash-explicit-revive'),
+      { preserveStageRemoved: false }
+    )
+    expect(explicitRevive.outcome).toBe('updated')
+    expect(await repo.getEbayLocalProducts('store-a')).toHaveLength(1)
+  })
+
   it('stageRemovedAt 互斥：移出列表但不删数据，重新同步/清除标记后恢复；行 meta 支持乐观锁', async () => {
     await createStore('org-1', 'store-a', '美国主店', 'seller@example.com', '2026-01-01T00:00:00.000Z')
     const created = await repo.saveEbayLocalProductSnapshot(buildSnapshotInput('store-a', 'L-9'))

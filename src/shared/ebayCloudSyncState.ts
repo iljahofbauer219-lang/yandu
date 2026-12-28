@@ -139,6 +139,19 @@ export function mergeEbayListingSyncStateToLocal(input: {
   return { applyImage, imageNext, applyProfit, profitNext }
 }
 
+function maxListingUpdatedAtMs(rows: EbayListing[]): number {
+  return rows.reduce((max, row) => {
+    const ms = Date.parse(String(row?.updatedAt || ''))
+    return Number.isFinite(ms) && ms > max ? ms : max
+  }, 0)
+}
+
+export function shouldOverwriteLocalListingsWithCloud(localRows: EbayListing[], remoteRows: EbayListing[]): boolean {
+  if (!localRows.length) return true
+  if (!remoteRows.length) return false
+  return maxListingUpdatedAtMs(localRows) <= maxListingUpdatedAtMs(remoteRows)
+}
+
 export function shouldSkipScheduledPublishOnCloud(input: {
   cloudReachable: boolean
   listingId: string

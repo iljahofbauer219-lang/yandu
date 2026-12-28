@@ -77,6 +77,7 @@ import type { AmazonDataSourceSearchResult } from '../shared/amazonScraper'
 import { describeOmkarCloudError } from '../shared/omkarCloud'
 import { isAlreadyConfirmedInboundError } from '../shared/inboundConfirmRecovery'
 import type { InboundConfirmResult } from '../shared/contracts'
+import { buildEbayAppScope, filterEbayListingsByAppScope, computeEbayNonAppListingCleanupDiff } from '../shared/ebayLibrarySyncScope'
 import { palletItemToEbayLocalInput } from '../shared/palletToEbayLocal'
 import { buildEbayPremiumLocalSeed } from '../shared/ebayPremiumLocalSeed'
 import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayProductPageAssets'
@@ -3891,7 +3892,7 @@ ipcMain.handle('ebay:local-products:retry-media', async (_event, localProductId:
   if(cloud)await cloud.retryCloudMedia(localProductId).catch(()=>undefined)
   const product=await retryFailedLocalMedia(localProductId)
   if(!cloud)return product
-  try{ return await cloud.syncLocalProductToCloud(localProductId) }catch{ return product }
+  try{ return await cloud.syncLocalProductToCloud(localProductId,{ preserveStageRemoved: true }) }catch{ return product }
 })
 ipcMain.handle('ebay:local-products:core-terms', async (_event, localProductId:string) => {
   if(!database)throw new Error('数据库尚未初始化')
@@ -4150,6 +4151,7 @@ async function publishCurrentListingInternal(localProductId?:string, tabId?:stri
   // 发布成功＝环节迁移：写回 listing 态，定时发布列表/调度据此排除，线上产品经同步可见
   if(result.status==='PUBLISHED'&&localProductId&&database)database.setEbayLocalProductPublishRef(localProductId,{kind:'listing',id:result.itemId,at:new Date().toISOString()})
   if(result.status==='PUBLISHED'&&localProductId&&database){const pubRow=database.getEbayLocalProducts().find(item=>item.id===localProductId);if(pubRow)markEbayDraftPublished(pubRow.storeId,pubRow.listingId,result.itemId)}
+  if(result.status==='PUBLISHED'&&localProductId&&database&&/^\d{6,}$/.test(result.itemId||'')){const pubRow=database.getEbayLocalProducts().find(item=>item.id===localProductId);if(pubRow)await landEbayPublishedListing(pubRow.storeId,result.itemId,ebayLocalProductLandHints(pubRow)).catch(()=>undefined)}
   return result
 }
 ipcMain.handle('ebay:publish-current-listing', async (_event, localProductId?:string) => publishCurrentListingInternal(localProductId))
@@ -4197,7 +4199,7 @@ function startEbayBackgroundScheduler(){
             if(activeHit&&activeHit.itemId){
               markEbayDraftPublished(cfg.storeId,product.listingId,activeHit.itemId)
               database.setEbayLocalProductPublishRef(id,{kind:'listing',id:activeHit.itemId,at:new Date().toISOString()})
-              await landEbayPublishedListing(cfg.storeId,activeHit.itemId).catch(()=>undefined)
+              await landEbayPublishedListing(cfg.storeId,activeHit.itemId,ebayLocalProductLandHints(product)).catch(()=>undefined)
               removeEbayLocalProduct(id)
               const m2={...map};delete m2[id]
               writeSchedulerMap(cfg.storeId,m2)
@@ -4262,17 +4264,25 @@ ipcMain.handle('ebay:local-products:remove-from-stage', (_event, localProductId:
   return cloud?cloud.stageRemoveLocalProduct(localProductId):removeEbayLocalProductFromStage(localProductId)
 })
 // 落线上产品的库存/价格兜底：eBay 物品页不提供库存与刊登价，用本地行的发布用值回填（刊登页填的就是它）
-function ebayLocalProductLandHints(product:EbayLocalProduct|undefined):{quantity:number;price:string;currency:string}|undefined {
+function ebayLocalProductLandHints(product:EbayLocalProduct|undefined):{quantity:number;price:string;currency:string;sku:string;localProductId:string}|undefined {
   const details=product?.snapshot?.details
   const source=product?.snapshot?.sourceListing
   const quantity=Number(details?.quantity||source?.quantity||0)
   const price=String(details?.price||source?.price||'')
   const currency=String(details?.currency||source?.currency||'')
-  if(!quantity&&!price)return undefined
-  return {quantity:Number.isFinite(quantity)?quantity:0,price,currency}
+  const sku=String(source?.sku||'').trim()
+  const localProductId=String(product?.id||'')
+  if(!quantity&&!price&&!sku)return undefined
+  return {quantity:Number.isFinite(quantity)?quantity:0,price,currency,sku,localProductId}
+}
+async function syncLandedListingCloudAndLedger(storeId:string,listing:EbayListing,localProductId:string) {
+  const cloud=getEbayCloudSyncService()
+  if(!cloud)return
+  await cloud.upsertListingScopedToCloud(storeId,listing).catch(error=>console.warn('[ebay] 上架落位云端局部同步失败：',error instanceof Error?error.message:String(error)))
+  await cloud.recordUploadLedger(storeId,[{itemId:listing.listingId,sku:listing.sku,localProductId}]).catch(error=>console.warn('[ebay] 上架台账回写失败：',error instanceof Error?error.message:String(error)))
 }
 // 转出落位：会话店铺无 OAuth 时 API 同步不可达，改刮在售行字段落线上产品，并按既有分类器归入店铺目录
-async function landEbayPublishedListing(storeId:string, itemId:string, hints?:{quantity?:number;price?:string;currency?:string}):Promise<boolean> {
+async function landEbayPublishedListing(storeId:string, itemId:string, hints?:{quantity?:number;price?:string;currency?:string;sku?:string;localProductId?:string}):Promise<boolean> {
   if(!database||!workspace)return false
   const store=database.getEbayStores().find(item=>item.id===storeId)
   if(!store)return false
@@ -4287,9 +4297,10 @@ async function landEbayPublishedListing(storeId:string, itemId:string, hints?:{q
   const price=mismatch?String(hints?.price||row.price||''):row.price
   const currency=mismatch?expectedCurrency:rowCurrency
   const quantity=row.quantity>0?row.quantity:Number(hints?.quantity||0)
-  const listing:EbayListing={id:`${storeId}:${marketplaceId}:${itemId}`,storeId,marketplaceId,listingId:itemId,sku:'',title:row.title,originalTitle:row.title,translatedTitle:'',originalTitleVerified:true,titleSource:'EBAY_STRUCTURED_DATA',price,currency,quantity,imageUrl:row.imageUrl,imageUrls:row.imageUrl?[row.imageUrl]:[],categoryId:'',categoryName:'',status:'ACTIVE',viewUrl:row.viewUrl,updatedAt:new Date().toISOString()}
+  const listing:EbayListing={id:`${storeId}:${marketplaceId}:${itemId}`,storeId,marketplaceId,listingId:itemId,sku:String(hints?.sku||'').trim(),title:row.title,originalTitle:row.title,translatedTitle:'',originalTitleVerified:true,titleSource:'EBAY_STRUCTURED_DATA',price,currency,quantity,imageUrl:row.imageUrl,imageUrls:row.imageUrl?[row.imageUrl]:[],categoryId:'',categoryName:'',status:'ACTIVE',viewUrl:row.viewUrl,updatedAt:new Date().toISOString()}
   database.upsertEbayListing(storeId,listing)
   try{const tree=database.getEbayCategoryWorkspace(storeId).categories;const result=await classifyAgainstStoreTree({title:row.title,sourceCategory:'',description:'',tree});if(result.categoryId)database.updateEbayListingCategory(storeId,itemId,result.categoryId)}catch{/* 分类失败不阻断落位，线上产品里可再手动分类 */}
+  await syncLandedListingCloudAndLedger(storeId,listing,hints?.localProductId||'').catch(()=>undefined)
   return true
 }
 // 环节迁移：正向上架证据成立→写 listing ref 后移除本地行（与自动发布链同口径）；行已不存在=幂等 no-op
@@ -4546,12 +4557,24 @@ ipcMain.handle('ebay:category-products:sync', async (event, request:EbayDirector
     const allScans=[...scanMap.values()]
     const errors=allScans.filter(item=>!item.complete&&item.error).map(item=>`${item.categoryName}：${item.error}`)
     sendProgress({stage:'WRITING',message:'目录读取完成，正在安全写入线上产品库'})
-    const result=database.syncEbayDirectoryProducts(store.id,store.marketplaceId,[...productMap.values()],allScans,errors)
+    const cloud=getEbayCloudSyncService()
+    if(!cloud)throw new Error('同步目录需连接云端读取本 APP 上架台账，当前未连接，未写入任何商品')
+    const ledger=await cloud.listUploadLedger(store.id)
+    const scope=buildEbayAppScope(ledger)
+    const scopedProducts=filterEbayListingsByAppScope([...productMap.values()],scope)
+    const scopeListingIds=scope.itemIds
+    let result:Omit<EbayDirectoryProductSyncResult,'publicStoreUrl'|'failedCategoryIds'>|null=null
+    if(cloud){
+      const synced=await cloud.saveDirectorySyncToCloud(store.id,{marketplaceId:store.marketplaceId,products:scopedProducts,scans:allScans,errors,scopeListingIds})
+      result=synced.result
+    }
+    const localResult=database.syncEbayDirectoryProducts(store.id,store.marketplaceId,scopedProducts,allScans,errors,scopeListingIds)
+    if(!result)result=localResult
     const failedCategoryIds=allScans.filter(item=>!item.complete).map(item=>item.categoryId)
     if(failedCategoryIds.length)database.setEbayProductSyncCheckpointStatus(checkpoint.taskId,'INTERRUPTED')
     else database.deleteEbayProductSyncCheckpoint(checkpoint.taskId)
     sendProgress({status:failedCategoryIds.length?'INTERRUPTED':'COMPLETED',stage:'COMPLETED',message:failedCategoryIds.length?`同步部分完成，${failedCategoryIds.length} 个目录可单独重试`:'全部目录同步完成',categoryCount:checkpoint.categoryIds.length})
-    return {...result,publicStoreUrl:snapshot.storeUrl,failedCategoryIds}
+    return {...result,storeId:store.id,publicStoreUrl:snapshot.storeUrl,failedCategoryIds}
   } catch(error) {
     const message=error instanceof Error?error.message:String(error)
     if(control.cancelled)database.deleteEbayProductSyncCheckpoint(checkpoint.taskId)
@@ -4824,15 +4847,34 @@ ipcMain.handle('ebay:sync', async (_event, storeId:string) => {
     const token=await ebayAccessToken(storeId)
     const listings=await ebayService.fetchActiveListings(storeId,token)
     const cloud=getEbayCloudSyncService()
-    if(cloud)await cloud.saveListingsFromEbay(storeId,listings)
-    else database.saveEbayListings(storeId,listings)
+    if(!cloud)throw new Error('同步线上产品需连接云端读取本 APP 上架台账，当前未连接，未改动本机商品')
+    const scoped=await cloud.syncListingsScopedFromEbay(storeId,listings)
     const store=database.getEbayStores().find(item=>item.id===storeId)
-    return {storeId,imported:listings.length,total:store?.listingCount||listings.length,syncedAt:store?.lastSyncAt||new Date().toISOString()}
+    return {storeId,imported:scoped.scopedCount,total:database.getEbayListings(storeId).length,fetchedTotal:listings.length,skippedNonApp:scoped.skippedNonApp,syncedAt:store?.lastSyncAt||new Date().toISOString()}
   } catch(error) {
     const message=error instanceof Error?error.message:'eBay商品同步失败'
     database.setEbaySyncError(storeId,message)
     throw error
   }
+})
+ipcMain.handle('ebay:upload-ledger:list', async (_event, storeId:string) => {
+  const cloud=getEbayCloudSyncService()
+  return cloud?cloud.listUploadLedger(storeId):[]
+})
+ipcMain.handle('ebay:sku-scan:active-map', async (_event, storeId:string) => {
+  if(!workspace)throw new Error('应用内浏览器尚未初始化')
+  return workspace.readEbayActiveSkuMapBackground(`ebay:${storeId}`)
+})
+ipcMain.handle('ebay:listings:cleanup-non-app', async (_event, storeId:string, input:{confirmPhrase:string;expectedRemoveCount:number;activeSkuRows:Array<{listingId:string;sku:string}>;skuScanComplete:boolean}) => {
+  if(input?.confirmPhrase!=='确认清理非本 APP 商品')throw new Error('清理确认口令不正确，已取消清理（未删除任何数据）')
+  if(input.skuScanComplete!==true||!Array.isArray(input.activeSkuRows))throw new Error('SKU 底表补抓未完整完成，拒绝清理非本 APP 商品')
+  const cloud=getEbayCloudSyncService()
+  if(!cloud)throw new Error('清理非本 APP 商品需连接云端执行，当前未连接，未删除任何数据')
+  const [listings,ledger]=await Promise.all([cloud.listListingsDirectFromCloud(storeId),cloud.listUploadLedger(storeId)])
+  const diff=computeEbayNonAppListingCleanupDiff({listings,ledger,activeSkuRows:input.activeSkuRows,skuScanComplete:input.skuScanComplete})
+  if(diff.removeIds.length!==input.expectedRemoveCount)throw new Error(`云端商品或台账数量已变化（当前待删 ${diff.removeIds.length} 条，确认时 ${input.expectedRemoveCount} 条），已停止清理，请重新核对 diff`)
+  const removed=await cloud.cleanupNonAppListings(storeId,diff.removeIds)
+  return {keepCount:diff.keepIds.length,removeCount:diff.removeIds.length,cloudDeleted:removed.cloudDeleted,localDeleted:removed.localDeleted}
 })
 ipcMain.handle('compliance:workspace', () => database?.getComplianceKnowledgeWorkspace() ?? {sources:[],sourceChanges:[],rules:[],recalls:[],profiles:[],documents:[],templates:[],tasks:[],alerts:[],auditEvents:[],permits:[],enforcementCases:[],metrics:{activeRules:0,pendingReview:0,recalls:0,staleSources:0,profiles:0,openTasks:0,expiringDocuments:0,blockedProducts:0,validPermits:0,openEnforcementCases:0}})
 ipcMain.handle('compliance:rule:save', (_event, draft:ComplianceRuleDraft) => {

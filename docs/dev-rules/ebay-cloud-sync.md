@@ -53,3 +53,35 @@
   - 越权店铺（403）：「当前帐号未被授权操作该店铺，请联系主帐号在成员管理中开通店铺权限。」
 - 持久化分层边界一句话口径：云端 PostgreSQL（按 `orgId` 与 `externalStoreKey` 组织的店铺、本地产品/快照/媒体、优化/优品草稿、标题与内容优化记录、线上 listings 与目录、以及随商品存储的图片采纳状态与利润假设）是跨机共享真源；本机 SQLite `AppDatabase`、产品媒体目录与 `localStorage` 只是本机缓存/执行工作集（其中定时调度开关与计划只在本机主进程 DB/localStorage，不进云端）。各单页规则正文中出现「存本地数据库」「保存本地产品快照」「均存后端数据库」「保存到草稿资产」等持久化表述时，自各页追加的「跨机云同步落点」节起，统一按本节口径解释为「联网时先写服务端真源并同步本机缓存，断网拒绝写入」，而非「只写本机 SQLite」；各页第 1–4 节（及既有追加节）的其它流程、校验门禁、UI 互斥与禁止事项不变。
 - 修改同步字段范围、冲突规则或新增同步页面时，须先经用户确认，同步更新本文件与受影响的 9 篇单页规则追加节（追加新 `##` 节续编号，不改既有章节正文），并同步更新 `AGENTS.md`、`src/shared/devRules.ts` 与相关守卫测试。
+
+## 5. 首同步墓碑保护与线上产品缓存新鲜度例外
+- 适用场景：某台电脑「移除入选」（云端 `stageRemovedAt` 非空）或彻底删除某本地产品后，另一台电脑仍留有本机缓存行或 `knownSynced` 状态缺失（如重装、状态文件丢失）；以及本机线上产品缓存比云端历史存量更新时。
+- 对第 2 节「首次同步迁移（双向并集、新者胜）」条款的例外（防止已移除产品跨机复活）：
+  - 自动首同步推送（`listLocalProducts` 内对 `!knownSynced` 本地行的 `firstSync` 推送）必须携带 `preserveStageRemoved: true`，**不得清空云端已有的非空 `stageRemovedAt`**。服务端 `syncEbayLocalProductSnapshot` 命中 `preserveStageRemoved && existing.stageRemovedAt !== ''` 时返回 `outcome='stage-removed'`，不得更新该行、不得新增快照版本、不得清空 `stageRemovedAt`。
+  - 客户端收到 `outcome='stage-removed'`（或服务端 `skipped-older` 但该行因云端已移出而不在有效列表中）时，必须把本机对应缓存行按「移除入选」本机标记（`stage_removed_at`）移出，不得加入 `knownSynced`、不得写入本次返回的有效产品列表，也不得在后续轮询反复重推。
+  - 显式业务动作不受上述墓碑保护阻断：线上产品「下载到本地」（`downloadLocalProduct`）与优品「打回本地」（`seed-from-premium`）走 `syncLocalProductToCloud`（默认 `preserveStageRemoved=false`）时允许显式清除云端 `stageRemovedAt` 重新放回本地产品；`retry-media` 等被动刷新调用 `syncLocalProductToCloud` 必须传 `preserveStageRemoved: true`。
+- 「移除入选」与彻底删除的跨机口径（与第 2/3 节衔接，属既有条款细化）：
+  - 「移除入选」必须写服务端 `stageRemovedAt`（先写云端成功再落本机缓存，断网拒写）；服务端 GET `/local-products` 只返回 `stageRemovedAt=''` 的有效行。各端拉取时，对本机 `knownSynced` 中已同步过而云端有效列表已不存在的行，只做本机 `stage_removed_at` 阶段标记移出，保留历史快照与本地图片，绝不因本机拉取而反推复活云端。
+  - 彻底删除（`removeLocalProduct`）调云端 DELETE；若云端返回 404（他机已先删），视为云端目标已达成，必须继续完成本机缓存行清理、清理版本/映射内存项并返回成功，不得因 404 中断导致本机残留或复活。
+- 对第 2 节「`listings` 以服务端 PostgreSQL 为唯一真源直接读取覆盖本机」条款的新鲜度例外：
+  - `listListings` 从云端拉取 ACTIVE listings 后，不得无条件用陈旧云端行覆盖本机：当本机 ACTIVE 列表非空且本机最大业务 `updatedAt` 晚于云端 ACTIVE 列表最大 `updatedAt`（或云端为空而本机非空）时，必须保留并返回本机列表，不执行覆盖写入。
+  - 线上产品业务真值以最近一次从 eBay API/后台实时同步的结果为准（`saveListingsFromEbay` 仍同时写服务端与本机，云端非本批行按既有规则标 `ENDED`）。服务端历史遗留陈旧 `ebay_listings` / `ebay_local_products` / `ebay_optimization_drafts` 存量清理属生产数据治理，必须先备份、出只读待删 diff 经用户确认后执行，不得靠界面删除逐台手工清理。
+
+## 6. 目录同步先写服务端真源与分块推送门禁
+- 适用场景：线上产品目录同步、商品导入及任何本机 SQLite 与服务端 PostgreSQL 双写的目录/商品落库路径。
+- 必须：先写服务端真源成功后再写本机缓存；大批量商品分块推送（每块不超过 300 条），中间块 `scans` 与 `errors` 传空数组，仅末块携带全量 `scans` 与 `errors`（避免单次事务超过服务端 30s 超时）；跨机回写以云端 ACTIVE listings 为准并映射为本机 `storeId`。
+- 不得：先落本机缓存再异步补写云端（本机先写后失败或云端未落库会在跨机同步后复活旧数据）；把非完整目录扫描结果（`complete=false`）用于缺席下架判定。
+- 禁止：因推送超时、部分块失败或接口报错而伪造同步成功；绕过服务端真源直接改本机 SQLite 冒充全组织同步完成。
+
+## 7. 本 APP 上架台账跨机共享与 listings 范围清理例外
+- 适用场景：9 个 eBay 业务页（重点为线上产品、线上发布、本地产品、优品仓库）中由本 APP 上架成功的商品跨机身份认定、listings 增量/局部同步，以及经用户确认的非本 APP listings 历史行清理。
+- 本 APP 上架台账（`EbayUploadLedger` / `ebay_app_upload_ledger`）：
+  - 按 `orgId` 与云端 `storeId` 隔离并跨机共享，服务端为唯一真源，唯一键 `(storeId, itemId)`；字段含 `itemId`、`sku`、`localProductId`、`draftId`、`loginUsername`、`sourceUserId` 与时间戳。`recordUploadLedger` 按 `(storeId, itemId)` upsert，`sourceUserId` 记实际操作者，空 `sku` 不得覆盖已有非空 `sku`。
+  - 写入时机：本地产品转出落位、手动发布 `PUBLISHED` 成功、调度在架命中/发布成功落位（`landEbayPublishedListing`）时，除本机落位外同步调用 `upsertListingScopedToCloud`（`POST /stores/:storeId/listings/scoped-sync` + 本机局部 upsert）与 `recordUploadLedger` 回写台账。云端/台账回写失败只记中文 `console.warn` 并保留已完成的本地落位，不阻断本地业务落库；但**不得在界面伪造「云端已同步/台账已上云」成功提示**，也不得因此把整条本地发布改判失败。
+  - 认定口径：Item ID 精确匹配为主、台账 SKU 精确匹配为辅，严禁标题模糊匹配；读取台账接口未连接云端时返回空数组或抛错，消费方在要求台账门禁的同步路径上必须拒绝写入而非按空台账放行全量。
+- listings 局部 upsert 对全量替换的例外（对第 2 节 `/api/ebay/listings` 整店同步及第 5 节「云端非本批行按既有规则标 `ENDED`」口径的限定例外）：本 APP 口径下的 API 同步（`syncListingsScopedFromEbay`）、单条落位上云（`upsertListingScopedToCloud`）与目录同步（`syncEbayDirectoryProducts` 带 `scopeListingIds`）一律改走 `/listings/scoped-sync` 与本机 `upsertEbayListingsPartial` 局部 upsert，**不再调用 `POST /listings/sync` 整店替换**，不得把云端或本机未在本次范围内的其它行批量标 `ENDED`。`listListings` 被动拉取仍保留第 5 节新鲜度门禁。
+- 非本 APP listings 行清理的跨机顺序与本机缓存例外：
+  - 前置门禁：必须先完成云端 JSON 备份与本机 SQLite 备份、完整在售 SKU 底表（`skuScanComplete=true`，否则拒算）与只读 diff，再经用户口令 `确认清理非本 APP 商品` 与 `expectedRemoveCount` 双重核对（IPC `ebay:listings:cleanup-non-app` 实时重算 diff，数量不一致直接抛错不删任何行）。
+  - 执行顺序（对第 2 节「先写服务端再写本机」与第 3 节断网拒写的一般原则一致并具体化）：按每块不超过 300 条调用 `POST /stores/:storeId/listings/batch-delete`（权限 `product.edit`，`orgId` + `storeScope` 隔离）**先把云端各块全部删成功，之后才开始本机清理**；任一块云端删除失败立即中止并抛中文错，**本机一行不删**，如实报告已删云端块与失败原因，不得伪造整体清理成功。local-only 模式直接拒绝清理。
+  - 对本机缓存保留门禁的明确例外（对第 5 节「`listListings` 本机较新/云端为空时保留本机列表」及 `ebay-library.md` 第 6 节新鲜度保留本机条款的例外）：经上述口令确认的非本 APP 行清理在云端分块全成功后，必须调用 `AppDatabase.removeEbayListingsBatchLocal` **同步物理删除本机 `ebay_listings` 对应缓存行**（含 ACTIVE 与 ENDED）及本机 `ebay_title_decisions`、`ebay_title_handoffs`、`ebay_listing_absence_evidence` 关联记录，不靠 `listListings` 自动覆盖、也不受新鲜度比较拦截；本机无 `ebay_listing_sync_states` 表不得误写。除此之外的常规读取与被动同步场景，第 5 节与 `ebay-library.md` 第 6 节新鲜度保留门禁继续有效。
+  - 绝对保护边界：上述批量删除仅作用于 listings 镜像与标题/缺席关联记录，**绝不调用或触碰 `ebay_local_products`（本地产品 7 行）、`EbayOptimizationDraft` 优品草稿及 eBay 线上在架刊登**，不做任何 eBay 下架/结束/删除 API 调用。

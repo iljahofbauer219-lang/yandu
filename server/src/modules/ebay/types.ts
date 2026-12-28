@@ -793,3 +793,26 @@ export interface EbayListingsReportImportResult {
   total: number
   importedAt: string
 }
+
+export interface EbayUploadLedgerRecord {
+  id: string
+  orgId?: string
+  storeId: string
+  marketplaceId: string
+  itemId: string
+  sku: string
+  localProductId: string
+  draftId: string
+  loginUsername: string
+  sourceUserId: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EbayUploadLedgerEntryInput {
+  itemId: string
+  sku?: string
+  localProductId?: string
+  draftId?: string
+  loginUsername?: string
+}

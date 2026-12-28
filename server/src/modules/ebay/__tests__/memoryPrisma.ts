@@ -67,6 +67,22 @@ const MODEL_CONFIG: Record<string, { defaults: () => Row; uniqueKeys: string[][]
   },
   ebayTitleDecision: { defaults: () => ({}), uniqueKeys: [['id']], compoundKeys: {} },
   ebayContentOptimizationRecord: { defaults: () => ({}), uniqueKeys: [['id']], compoundKeys: {} },
+  ebayUploadLedger: {
+    defaults: () => ({ sku: '', localProductId: '', draftId: '', loginUsername: '', sourceUserId: '' }),
+    uniqueKeys: [['id'], ['storeId', 'itemId']],
+    compoundKeys: { storeId_itemId: ['storeId', 'itemId'] }
+  },
+  ebayTitleHandoff: {
+    defaults: () => ({ titleDecisionId: '', status: 'PREPARING', payload: {} }),
+    uniqueKeys: [['id'], ['storeId', 'listingId']],
+    compoundKeys: { storeId_listingId: ['storeId', 'listingId'] }
+  },
+  ebayListingAbsenceEvidence: {
+    defaults: () => ({ consecutiveCount: 0 }),
+    uniqueKeys: [['storeId', 'listingId']],
+    compoundKeys: { storeId_listingId: ['storeId', 'listingId'] }
+  },
+  ebayProductSyncRun: { defaults: () => ({}), uniqueKeys: [['id']], compoundKeys: {} },
   auditLog: { defaults: () => ({}), uniqueKeys: [['id']], compoundKeys: {} }
 }
 
@@ -128,6 +144,10 @@ export interface MemoryTables {
   ebayListingSyncState: Row[]
   ebayTitleDecision: Row[]
   ebayContentOptimizationRecord: Row[]
+  ebayUploadLedger: Row[]
+  ebayTitleHandoff: Row[]
+  ebayListingAbsenceEvidence: Row[]
+  ebayProductSyncRun: Row[]
   auditLog: Row[]
   [modelName: string]: Row[] | undefined
 }

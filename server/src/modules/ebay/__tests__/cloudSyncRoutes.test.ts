@@ -195,6 +195,31 @@ describe('eBay 云同步路由鉴权、店铺范围与 409 乐观锁契约', () 
     expect(list.json()[0].snapshot.contentHash).toBe('h-L-1')
   })
 
+  it('sync-snapshots 透传 preserveStageRemoved：已移除入选行返回 stage-removed 且 GET 列表仍为空', async () => {
+    await seedStore('store-a', '美国主店', 'seller@example.com')
+    const okHeaders = headersFor({ permissions: ['product.edit'], storeScope: ['store-a'] })
+    const created = (await app.inject({
+      method: 'POST', url: `${prefix}/local-products/sync-snapshots`, headers: okHeaders,
+      payload: snapshotBody('store-a', 'L-tomb')
+    })).json().product
+
+    const removed = await app.inject({
+      method: 'PATCH', url: `${prefix}/local-products/${created.id}/sync-meta`, headers: okHeaders,
+      payload: { stageRemovedAt: '2026-12-27T01:00:00.000Z' }
+    })
+    expect(removed.statusCode).toBe(200)
+
+    const push = await app.inject({
+      method: 'POST', url: `${prefix}/local-products/sync-snapshots`, headers: okHeaders,
+      payload: { ...snapshotBody('store-a', 'L-tomb', '2026-12-28T11:00:00.000Z', 'h-resurrect'), firstSync: true, preserveStageRemoved: true }
+    })
+    expect(push.statusCode, push.body).toBe(200)
+    expect(push.json().outcome).toBe('stage-removed')
+
+    const list = await app.inject({ method: 'GET', url: `${prefix}/local-products?storeId=store-a`, headers: okHeaders })
+    expect(list.json()).toHaveLength(0)
+  })
+
   it('PATCH /local-products/:id 冲突检查先于字段校验，成功保持原返回形状', async () => {
     await seedStore('store-a', '美国主店', 'seller@example.com')
     const okHeaders = headersFor({ permissions: ['product.edit'], storeScope: ['store-a'] })

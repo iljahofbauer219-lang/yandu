@@ -77,6 +77,7 @@ model Organization {
   ebayContentOptimizationRecords EbayContentOptimizationRecord[]
   ebayTitleDecisions             EbayTitleDecision[]
   ebayTitleHandoffs              EbayTitleHandoff[]
+  ebayUploadLedgers              EbayUploadLedger[]
   ebayPublishTasks               EbayPublishTask[]
   ebayAcceptanceBatches          EbayAcceptanceBatch[]
   ebayMarketResearches           EbayMarketResearch[]
@@ -215,6 +216,7 @@ model EbayStore {
   acceptanceBatches          EbayAcceptanceBatch[]
   marketResearches           EbayMarketResearch[]
   marketResearchHistories    EbayMarketResearchHistory[]
+  uploadLedgerItems          EbayUploadLedger[]
 
   @@unique([orgId, externalStoreKey])
   @@index([orgId])
@@ -1383,6 +1385,28 @@ model EbayTitleHandoff {
   @@unique([storeId, listingId])
   @@index([storeId, updatedAt(sort: Desc)])
   @@map("ebay_title_handoffs")
+}
+
+model EbayUploadLedger {
+  id            String       @id
+  orgId         String       @map("org_id")
+  storeId       String       @map("store_id")
+  marketplaceId String       @default("EBAY_US") @map("marketplace_id")
+  itemId        String       @map("item_id")
+  sku           String       @default("")
+  localProductId String      @default("") @map("local_product_id")
+  draftId       String       @default("") @map("draft_id")
+  loginUsername String       @default("") @map("login_username")
+  sourceUserId  String       @default("") @map("source_user_id")
+  createdAt     String       @map("created_at")
+  updatedAt     String       @map("updated_at")
+  org           Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  store         EbayStore    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, itemId])
+  @@index([storeId, sku])
+  @@index([orgId])
+  @@map("ebay_app_upload_ledger")
 }
 
 model EbayPublishTask {
