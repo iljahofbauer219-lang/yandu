@@ -3951,6 +3951,28 @@ export class AppDatabase {
     return this.listMyPalletItems()
   }
 
+  listMyPalletAddedAtMap(): Record<string, string> {
+    const rows = this.database.prepare(`SELECT warehouse_product_id, added_at FROM my_pallet_items`).all() as unknown as Array<{ warehouse_product_id: string; added_at: string }>
+    return Object.fromEntries(rows.map(row => [String(row.warehouse_product_id), String(row.added_at)]))
+  }
+
+  /** 以服务端返回的个人入选全集对账本机缓存：删去远端已移除项、补入新增项，既有行 added_at 不变 */
+  syncMyPalletFromServer(entries: Array<{ warehouseProductId: string; addedAt: string }>): void {
+    const target = new Set(entries.map(entry => entry.warehouseProductId))
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      const current = this.listMyPalletAddedAtMap()
+      const del = this.database.prepare(`DELETE FROM my_pallet_items WHERE warehouse_product_id = ?`)
+      for (const id of Object.keys(current)) if (!target.has(id)) del.run(id)
+      const ins = this.database.prepare(`INSERT OR IGNORE INTO my_pallet_items (id, warehouse_product_id, added_at) VALUES (?, ?, ?)`)
+      const now = new Date().toISOString()
+      for (const entry of entries) {
+        if (!Object.prototype.hasOwnProperty.call(current, entry.warehouseProductId)) ins.run(crypto.randomUUID(), entry.warehouseProductId, entry.addedAt || now)
+      }
+      this.database.exec('COMMIT')
+    } catch (error) { this.database.exec('ROLLBACK'); throw error }
+  }
+
   /** 入库处理：全状态队列（UI 侧筛选），按更新时间倒序 */
   listInbound(): InboundProcessingItem[] {
     const rows = this.database.prepare(`SELECT * FROM inbound_processing_items ORDER BY updated_at DESC`).all() as unknown as Array<Record<string, unknown>>

@@ -154,7 +154,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const reloadItems = () => runWithSessionRetry(token => window.desktop.pallet.list(orgId, token)).then(async master => {
     setMasterItems(master)
     if (scope === 'mine') {
-      const mine = await window.desktop.myPallet.list()
+      const mine = await runWithSessionRetry(token => window.desktop.myPallet.list(token))
       setItems(mine)
       return mine
     }
@@ -170,7 +170,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   // 我的货盘入选关系：总货盘卡片据此显示「已加入」态；我的货盘页移除后同步清态
   useEffect(() => {
     let alive = true
-    window.desktop.myPallet.ids()
+    runWithSessionRetry(token => window.desktop.myPallet.ids(token))
       .then(ids => { if (alive) setMyPalletIds(new Set(ids)) })
       .catch(() => undefined)
     return () => { alive = false }
@@ -284,14 +284,14 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
 
   const addToMyPallet = (warehouseProductIds: string[]) => {
     if (!warehouseProductIds.length) return
-    void window.desktop.myPallet.add(warehouseProductIds)
+    void runWithSessionRetry(token => window.desktop.myPallet.add(warehouseProductIds, token))
       .then(syncMyPallet)
       .catch(reason => failNotice(reason, '加入我的货盘'))
   }
 
   const removeFromMyPallet = (warehouseProductIds: string[]) => {
     if (!warehouseProductIds.length) return
-    void window.desktop.myPallet.remove(warehouseProductIds)
+    void runWithSessionRetry(token => window.desktop.myPallet.remove(warehouseProductIds, token))
       .then(list => {
         syncMyPallet(list)
         setNotice('')
@@ -524,7 +524,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     setNotice('')
     setNoticeRetry(null)
     void reloadItems().catch(reason => failNotice(reason, scope === 'mine' ? '我的货盘加载' : '货盘仓库加载', retryLoad))
-    void window.desktop.myPallet.ids().then(ids => setMyPalletIds(new Set(ids))).catch(reason => failNotice(reason, '我的货盘入选关系加载', retryLoad))
+    void runWithSessionRetry(token => window.desktop.myPallet.ids(token)).then(ids => setMyPalletIds(new Set(ids))).catch(reason => failNotice(reason, '我的货盘入选关系加载', retryLoad))
     if (hubTab === '下架产品') void reloadDelisted()
   }
 

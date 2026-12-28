@@ -376,10 +376,10 @@ declare global {
         migrateLocalAiSettings(accessToken: string, dryRun: boolean): Promise<{ keys: string[]; masked?: Record<string, string>; ok?: boolean }>
       }
       myPallet: {
-        list(): Promise<PalletWarehouseItem[]>
-        ids(): Promise<string[]>
-        add(warehouseProductIds: string[]): Promise<PalletWarehouseItem[]>
-        remove(warehouseProductIds: string[]): Promise<PalletWarehouseItem[]>
+        list(accessToken?: string): Promise<PalletWarehouseItem[]>
+        ids(accessToken?: string): Promise<string[]>
+        add(warehouseProductIds: string[], accessToken?: string): Promise<PalletWarehouseItem[]>
+        remove(warehouseProductIds: string[], accessToken?: string): Promise<PalletWarehouseItem[]>
         sendToEbay(storeId: string | undefined, warehouseProductId: string): Promise<EbayLocalProduct>
       }
       inbound: {

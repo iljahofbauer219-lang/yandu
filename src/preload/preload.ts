@@ -435,10 +435,10 @@ contextBridge.exposeInMainWorld('desktop', {
     migrateLocalAiSettings: (accessToken: string, dryRun: boolean): Promise<{ keys: string[]; masked?: Record<string, string>; ok?: boolean }> => ipcRenderer.invoke('org:migrate-local-ai-settings', accessToken, dryRun)
   },
   myPallet: {
-    list: (): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:list'),
-    ids: (): Promise<string[]> => ipcRenderer.invoke('my-pallet:ids'),
-    add: (warehouseProductIds: string[]): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:add', warehouseProductIds),
-    remove: (warehouseProductIds: string[]): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:remove', warehouseProductIds),
+    list: (accessToken?: string): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:list', accessToken),
+    ids: (accessToken?: string): Promise<string[]> => ipcRenderer.invoke('my-pallet:ids', accessToken),
+    add: (warehouseProductIds: string[], accessToken?: string): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:add', warehouseProductIds, accessToken),
+    remove: (warehouseProductIds: string[], accessToken?: string): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('my-pallet:remove', warehouseProductIds, accessToken),
     sendToEbay: (storeId: string | undefined, warehouseProductId: string): Promise<EbayLocalProduct> => ipcRenderer.invoke('my-pallet:send-to-ebay', storeId, warehouseProductId)
   },
   inbound: {

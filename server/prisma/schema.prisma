@@ -46,6 +46,7 @@ model Organization {
   candidateCollectionRecords     CandidateCollectionRecord[]
   sharedCandidateImportOperations SharedCandidateImportOperation[]
   inboundQueueItems InboundQueueItem[]
+  memberPalletItems MemberPalletItem[]
   productIntakeRegistries        ProductIntakeRegistry[]
   comparisonRecords              ComparisonRecord[]
   selectionRecords               SelectionRecord[]
@@ -132,6 +133,7 @@ model User {
   auditLogs          AuditLog[]
   aiUsageLogs        AiUsageLog[]
   aiQuotas           AiQuota[]
+  memberPalletItems  MemberPalletItem[]
 
   preferredLinduoModelId String?              @map("preferred_linduo_model_id")
   linduoTierId           String?              @map("linduo_tier_id")
@@ -941,10 +943,26 @@ model SupplyWarehouseProduct {
   org                   Organization                  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   selection             SelectionRecord?              @relation(fields: [selectionId], references: [id], onDelete: SetNull)
   marketplaceSelections MarketplaceSelectionProduct[]
+  memberPalletItems     MemberPalletItem[]
 
   @@unique([orgId, warehouseCode, sourceUrl])
   @@index([orgId, warehouseCode, status, updatedAt(sort: Desc)])
   @@map("supply_warehouse_products")
+}
+
+model MemberPalletItem {
+  id                 String                 @id @default(cuid())
+  orgId              String                 @map("org_id")
+  userId             String                 @map("user_id")
+  warehouseProductId String                 @map("warehouse_product_id")
+  addedAt            String                 @map("added_at")
+  org                Organization           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  warehouseProduct   SupplyWarehouseProduct @relation(fields: [warehouseProductId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId, warehouseProductId])
+  @@index([orgId, userId, addedAt(sort: Desc)])
+  @@map("member_pallet_items")
 }
 
 model MarketplaceSelectionProduct {

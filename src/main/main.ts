@@ -73,6 +73,7 @@ import { KbGuardianService } from './services/KbGuardianService'
 import { SampleLibraryKbIngestor } from './services/SampleLibraryKbIngestor'
 import { SampleLibraryKbGuardianLauncher, buildSampleLibraryCategoryResolver } from './services/SampleLibraryKbGuardianLauncher'
 import { ArticleCrawlerService } from './services/ArticleCrawlerService'
+import { MyPalletSyncService } from './services/MyPalletSyncService'
 import type { GuardianSkillInput } from '../shared/kbGuardian'
 import type { AmazonDataSourceSearchResult } from '../shared/amazonScraper'
 import { describeOmkarCloudError } from '../shared/omkarCloud'
@@ -3727,17 +3728,38 @@ ipcMain.handle('pallet:remove', async (_event, ids: string[], accessToken: strin
   await requireInboundEditPermission(accessToken)
   return database.removePalletItems(Array.isArray(ids) ? ids : [])
 })
-// 我的货盘为成员个人本地入选关系，不涉及服务器写通道，故与 pallet:list 同口径不做服务端权限校验
-ipcMain.handle('my-pallet:list', () => database?.listMyPalletItems() ?? [])
-ipcMain.handle('my-pallet:ids', () => database?.listMyPalletWarehouseIds() ?? [])
-ipcMain.handle('my-pallet:add', (_event, warehouseProductIds: string[]) => {
+// 我的货盘个人入选：按 orgId + userId 在服务端隔离同步（仅需已登录成员，不另设权限码）；无 token 或离线回落本机 SQLite 缓存
+let myPalletSyncCache: { baseUrl: string; service: MyPalletSyncService } | undefined
+function myPalletSyncOf(): MyPalletSyncService {
+  const baseUrl = readServerUrl().replace(/\/+$/, '')
+  if (!myPalletSyncCache || myPalletSyncCache.baseUrl !== baseUrl) {
+    myPalletSyncCache = {
+      baseUrl,
+      service: new MyPalletSyncService({
+        baseUrl,
+        fetchImpl: (url, init) => net.fetch(url, { method: init?.method || 'GET', headers: init?.headers, ...(init?.body !== undefined ? { body: init.body } : {}) }),
+        stateFilePath: path.join(app.getPath('userData'), 'my-pallet-sync-state.json')
+      })
+    }
+  }
+  return myPalletSyncCache.service
+}
+ipcMain.handle('my-pallet:list', (_event, accessToken?: string) => {
+  if (!database) return []
+  return myPalletSyncOf().listOrSync(database, accessToken)
+})
+ipcMain.handle('my-pallet:ids', (_event, accessToken?: string) => {
+  if (!database) return []
+  return myPalletSyncOf().idsOrSync(database, accessToken)
+})
+ipcMain.handle('my-pallet:add', (_event, warehouseProductIds: string[], accessToken?: string) => {
   if (droppedIpcChannel === 'my-pallet:add') throw new Error('No handler registered for \'my-pallet:add\'')
   if (!database) throw new Error('数据库尚未初始化')
-  return database.addMyPalletItems(Array.isArray(warehouseProductIds) ? warehouseProductIds : [])
+  return myPalletSyncOf().add(database, Array.isArray(warehouseProductIds) ? warehouseProductIds : [], accessToken)
 })
-ipcMain.handle('my-pallet:remove', (_event, warehouseProductIds: string[]) => {
+ipcMain.handle('my-pallet:remove', (_event, warehouseProductIds: string[], accessToken?: string) => {
   if (!database) throw new Error('数据库尚未初始化')
-  return database.removeMyPalletItems(Array.isArray(warehouseProductIds) ? warehouseProductIds : [])
+  return myPalletSyncOf().remove(database, Array.isArray(warehouseProductIds) ? warehouseProductIds : [], accessToken)
 })
 ipcMain.handle('my-pallet:send-to-ebay', (_event, storeId: string | undefined, warehouseProductId: string) => sendMyPalletToEbay(storeId, warehouseProductId))
 ipcMain.handle('inbound:list', async (_event, orgId: string, accessToken: string) => {

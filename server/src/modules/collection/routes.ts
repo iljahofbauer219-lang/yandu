@@ -640,6 +640,61 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
     return result
   })
 
+  // ---------------- 我的货盘个人入选（按 orgId + userId 隔离；已登录成员读写本人入选，不另设权限码） ----------------
+
+  const listMemberPallet = async (orgId: string, userId: string) => {
+    const items = await prisma.memberPalletItem.findMany({
+      where: { orgId, userId },
+      orderBy: [{ addedAt: 'desc' }],
+      select: { warehouseProductId: true, addedAt: true }
+    })
+    return { items }
+  }
+
+  app.get('/my-pallet', async request => {
+    return listMemberPallet(request.currentUser.orgId, request.currentUser.id)
+  })
+
+  app.post('/my-pallet/merge', async request => {
+    const body = z.object({
+      items: z.array(z.object({
+        warehouseProductId: z.string().min(1).max(200),
+        addedAt: z.string().max(64).optional()
+      })).max(2000).default([])
+    }).parse(request.body)
+    const { orgId, id: userId } = request.currentUser
+    const ids = [...new Set(body.items.map(item => item.warehouseProductId))]
+    if (ids.length) {
+      const activeProducts = await prisma.supplyWarehouseProduct.findMany({
+        where: { orgId, status: 'ACTIVE', id: { in: ids } },
+        select: { id: true }
+      })
+      const allowed = new Set(activeProducts.map(product => product.id))
+      const fallbackNow = new Date().toISOString()
+      const seen = new Set<string>()
+      const data = body.items
+        .filter(item => {
+          if (!allowed.has(item.warehouseProductId) || seen.has(item.warehouseProductId)) return false
+          seen.add(item.warehouseProductId)
+          return true
+        })
+        .map(item => ({ orgId, userId, warehouseProductId: item.warehouseProductId, addedAt: item.addedAt || fallbackNow }))
+      if (data.length) await prisma.memberPalletItem.createMany({ data, skipDuplicates: true })
+    }
+    return listMemberPallet(orgId, userId)
+  })
+
+  app.post('/my-pallet/remove', async request => {
+    const body = z.object({ warehouseProductIds: z.array(z.string().min(1).max(200)).max(2000).default([]) }).parse(request.body)
+    const { orgId, id: userId } = request.currentUser
+    if (body.warehouseProductIds.length) {
+      await prisma.memberPalletItem.deleteMany({
+        where: { orgId, userId, warehouseProductId: { in: [...new Set(body.warehouseProductIds)] } }
+      })
+    }
+    return listMemberPallet(orgId, userId)
+  })
+
   // ---------------- 平台选品 / 媒体 / 发布草稿 ----------------
 
   app.get('/marketplace/selections', async request => {

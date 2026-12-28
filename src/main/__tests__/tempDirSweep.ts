@@ -19,6 +19,7 @@ export const testTempDirFamilies = [
   'kb-guardian-',
   'mac-updater-cache-',
   'maxkb-',
+  'my-pallet-sync-',
   'pp-storage-',
   'report-artifact-test-',
   'realshift-root-',

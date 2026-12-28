@@ -37,3 +37,10 @@
 - 主进程返回 `existing` 属于成功幂等分支，前端应按成功处理并正常记录 `ebaySentPalletIds`、跳 eBay 本地产品，不得弹错误提示；`planPalletSendDraft === 'block'` 属于明确业务拦截，须把原始中文原因完整透传给用户，不包成通用「操作失败」。
 - 持久化边界：个人入选关系持久化于本机 SQLite（我的货盘表），换机或重装不随账号云端同步（组织共享的是上游正式货盘，不是个人入选清单）；`ebaySentPalletIds` 是已送标记的内存态，送入 eBay 的真实结果以本地 eBay 产品行（`local` tab）是否存在及草稿状态为准。
 - 图片与图文下载状态（`warehouses.download` 产物路径）来自本地落盘文件，未下载完成的商品图不保证可本地预览；不得把远程占位图硬编码写进卡片替代既有商品主图绑定。
+
+## 5. 同账号跨机服务端同步（并存追加，对旧条的例外）
+
+- 例外声明（并存口径）：本节生效后，第 2 节「不涉及服务器写通道」、第 3 节「保持 `my-pallet:list/ids/add/remove` 本地入选关系语义；新增跨成员共享需求须另走服务端设计」与第 4 节「换机或重装不随账号云端同步」仅被放宽为「个人入选关系在同账号（同 `orgId` + `userId`）多机之间服务端同步」，其余条款全部保持原意；个人入选**不是**全组织共享，不同成员账号之间必须严格隔离互不串数据。
+- 本地表与既有语义边界：本机 SQLite `my_pallet_items` 表结构不改，仅作为本地缓存；`sendToEbay` 与 `ebaySentIds` 链路逐字不动；移除仍只删个人入选不删货盘主数据，失败不得先从 UI 抹掉卡片。
+- 服务端与权限口径：服务端接口挂在已登录成员鉴权（`app.authenticate`）的 `/api/collection/my-pallet`（GET）、`/my-pallet/merge`（POST）、`/my-pallet/remove`（POST），数据存 `member_pallet_items`（唯一键 `orgId + userId + warehouseProductId`），merge 仅接受本组织 `ACTIVE` 货盘商品且不覆盖既有 `addedAt`；不新增 RBAC 权限码，也不改 `requireInboundEditPermission`。
+- 三方对账防复活与失败回落：客户端维护按 `orgId:userId` 隔离的已同步快照（`userData/my-pallet-sync-state.json`）；本地有、服务端无且不在上次快照的项才补传（首同步快照为空即本机存量并集合并，他机已删且在上次快照内的项不补传并随服务端从本机移除）。写操作 `add/remove` 先写服务端成功再刷本机缓存，服务端失败直接抛错不改本地；读操作 `list/ids` 网络或 5xx 失败回落本机缓存，401 抛以 `SERVER_SESSION_EXPIRED` 结尾的错误交由前端 `runWithSessionRetry` 刷新会话重试；无 token 时纯本地行为不发起请求。
