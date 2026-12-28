@@ -15,6 +15,7 @@ import { EMPLOYEE_HUB_PREFILL_EVENT, publishEmployeeHubPrefill } from './employe
 import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from './ui/primitives'
 import { getTokens, getCachedProfile, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
 import { EBAY_STORE_KEY_MISSING_MESSAGE, EBAY_VERSION_CONFLICT_MESSAGE, formatEbayOfflineBanner, isEbayVersionConflictError, mergeEbayListingSyncStateToLocal } from '../shared/ebayCloudSyncState'
+import { resolveUnsavedEbayExchangeRate } from '../shared/ebayProfitRate'
 import { buildEbayLibraryApiSyncConfirmMessage, buildEbayLibraryCategorySyncConfirmMessage, buildEbayLibraryProductSyncConfirmMessage } from '../shared/ebayLibrarySyncScope'
 import DevRuleModal from './DevRuleModal'
 import { installModalBrowserSuppression } from './modalSuppression'
@@ -409,11 +410,14 @@ const ebayProfitAssumptionsKey=(productId:string)=>scopedStorageKey('ebay-profit
 /** 旧版按人民币口径存的两项成本，读档时迁移为美元；风险缓冲已下线，读档时丢弃 */
 type LegacyEbayProfitCostFields = { purchaseCostCny?: number; logisticsCostCny?: number; riskBufferRate?: number }
 
+// 未保存利润假设的商品卡片人民币参考价默认取实时汇率（模块级缓存由本地产品/线上产品页拉取刷新），手改或已保存的核算汇率仍优先
+let liveDefaultCnyPerUsd=0
+
 function readEbayProfitAssumptions(productId:string):EbayProfitAssumptions {
   if(!productId)return defaultEbayProfitAssumptions
   try {
     const parsed=JSON.parse(readScopedItem(localStorage,ebayProfitAssumptionsKey(productId))||'null') as (Partial<EbayProfitAssumptions>&LegacyEbayProfitCostFields)|null
-    if(!parsed)return defaultEbayProfitAssumptions
+    if(!parsed)return {...defaultEbayProfitAssumptions,exchangeRate:resolveUnsavedEbayExchangeRate(liveDefaultCnyPerUsd,defaultEbayProfitAssumptions.exchangeRate)}
     const {purchaseCostCny,logisticsCostCny,riskBufferRate:_legacyRiskBuffer,...saved}=parsed
     const rate=Number(saved.autoFill?.cnyPerUsd)||Number(saved.exchangeRate)||defaultEbayProfitAssumptions.exchangeRate
     const merged:EbayProfitAssumptions={
@@ -3893,6 +3897,19 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [localAutoSuggestions,setLocalAutoSuggestions]=useState<Record<string,{categoryId:string;categoryName:string}>>({})
   const [localPalletByWp,setLocalPalletByWp]=useState<Record<string,PalletWarehouseItem>>({})
   const [localDownloadsByWp,setLocalDownloadsByWp]=useState<Record<string,SupplyProductDownload>>({})
+  const [,setCardFxTick]=useState(0)
+  useEffect(()=>{
+    if(activeTab!=='local'&&activeTab!=='library')return
+    let alive=true
+    window.desktop.aiEmployee.cnyUsdRate().then(rate=>{
+      if(!alive)return
+      const usdPerCny=Number(rate?.usdPerCny)
+      if(!Number.isFinite(usdPerCny)||usdPerCny<=0)return
+      liveDefaultCnyPerUsd=Math.round(10000/usdPerCny)/10000
+      setCardFxTick(t=>t+1)
+    }).catch(()=>undefined)
+    return ()=>{alive=false}
+  },[activeTab])
   // 本地产品卡与入库卡同口径：货盘事实与下载档案按 PALLET-<warehouseProductId> 反查
   useEffect(()=>{
     if(activeTab!=='local'&&activeTab!=='optimize'&&activeTab!=='premium'&&activeTab!=='publish')return
