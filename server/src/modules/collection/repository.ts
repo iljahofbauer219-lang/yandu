@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client'
 import { candidateUrlKey, deriveSupplyCandidateFacts, fingerprintSharedCandidateImport, mergeCandidateFacts, supplyCandidateIdentity } from '@sourcing/candidate-domain'
 import { prisma } from '../../lib/prisma.js'
 import { httpError } from '../../lib/errors.js'
-import { planCollectedMarksBackfill, type CollectedMarkBackfillItem } from './utils.js'
+import { backfillSupplyCollectedAt, planCollectedMarksBackfill, planEliminationHistoryMerge, type CollectedMarkBackfillItem } from './utils.js'
 import { planReturnTarget, resolveConfirmTarget, returnSnapshotFromWarehouse } from './inboundQueue.js'
 import type { InboundQueueIntakeRow, InboundQueueItemView, InboundQueueMigrationRow } from './types.js'
 import type {
@@ -49,6 +49,7 @@ import type {
   EliminateRequest,
   SupplyWarehouseProduct,
   WorkflowCounts,
+  WorkflowHistoryElimination,
   WorkflowHistorySelection,
   WorkflowHistoryWarehouse,
   WorkflowMigrationResult
@@ -636,7 +637,7 @@ export class CollectionRepository {
     }
     return {
       products: unique<CollectedOzonProduct>(productRows),
-      supplyProducts: unique<CollectedSupplyProduct>(supplyRows),
+      supplyProducts: backfillSupplyCollectedAt(unique<CollectedSupplyProduct>(supplyRows), recordRows.filter(row => row.candidateArea === 'SUPPLY')),
       runs: runRows.map(row => ({
         id: row.id, taskId: row.taskId, candidateArea: row.candidateArea as CandidateCollectionRun['candidateArea'], platformCode: row.platformCode,
         collectionMethod: row.collectionMethod as CandidateCollectionRun['collectionMethod'], sourceEntry: row.sourceEntry,
@@ -1032,8 +1033,26 @@ export class CollectionRepository {
       orderBy: { updatedAt: 'desc' },
       select: { id: true, taskId: true, ozonUrl: true, decision: true, reason: true, payload: true, updatedAt: true }
     })
+    const supplyUrls = [...new Set(rows.filter(row => (parsePayload<Partial<SelectionCatalogItem>>(row.payload || {}).sourceArea) === 'SUPPLY').map(row => row.ozonUrl))]
+    const candidateRows = supplyUrls.length
+      ? await this.db.supplyCandidate.findMany({ where: { orgId: this.orgId, url: { in: supplyUrls } }, select: { url: true, payload: true } })
+      : []
+    const candidateByUrl = new Map<string, Partial<CollectedSupplyProduct>>()
+    for (const row of candidateRows) {
+      if (!candidateByUrl.has(row.url)) candidateByUrl.set(row.url, parsePayload<Partial<CollectedSupplyProduct>>(row.payload))
+    }
     return rows.map(row => {
       const payload = parsePayload<Partial<SelectionCatalogItem>>(row.payload || {})
+      const candidate = candidateByUrl.get(row.ozonUrl)
+      const ownSourceFacts = (payload as { sourceFacts?: Partial<CollectedSupplyProduct> }).sourceFacts
+      const sourceFacts: Partial<CollectedSupplyProduct> = {
+        ...(candidate ? {
+          shippingFeeText: candidate.shippingFeeText, gigaIndex: candidate.gigaIndex, gigaIndexText: candidate.gigaIndexText,
+          sellableInventory: candidate.sellableInventory, salesText: candidate.salesText,
+          collectedAt: candidate.collectedAt, collectedBy: candidate.collectedBy, sourceCategory: candidate.sourceCategory
+        } : {}),
+        ...(ownSourceFacts || {})
+      }
       return {
         id: row.id, taskId: row.taskId, sourceArea: payload.sourceArea || 'MARKET', sourceUrl: row.ozonUrl,
         productId: payload.productId || '', platformCode: payload.platformCode || 'OZON', title: payload.title || '未命名商品',
@@ -1043,6 +1062,9 @@ export class CollectionRepository {
         riskFlags: Array.isArray(payload.riskFlags) ? payload.riskFlags : [],
         comparisonId: payload.comparisonId, supplierUrl: payload.supplierUrl,
         landedCostCny: payload.landedCostCny, estimatedProfitCny: payload.estimatedProfitCny, estimatedMargin: payload.estimatedMargin,
+        collectedAt: payload.collectedAt || sourceFacts.collectedAt || '',
+        collectedBy: payload.collectedBy || sourceFacts.collectedBy || '',
+        sourceFacts: Object.values(sourceFacts).some(value => value !== undefined && value !== null && value !== '') ? sourceFacts : undefined,
         updatedAt: row.updatedAt
       }
     })
@@ -1077,6 +1099,13 @@ export class CollectionRepository {
       landedCostCny: request.comparison?.landedCostCny,
       estimatedProfitCny: request.comparison?.estimatedProfitCny,
       estimatedMargin: request.comparison?.estimatedMargin,
+      collectedAt: supply?.collectedAt || '',
+      collectedBy: supply?.collectedBy || '',
+      sourceFacts: supply ? {
+        shippingFeeText: supply.shippingFeeText, gigaIndex: supply.gigaIndex, gigaIndexText: supply.gigaIndexText,
+        sellableInventory: supply.sellableInventory, salesText: supply.salesText,
+        collectedAt: supply.collectedAt, collectedBy: supply.collectedBy, sourceCategory: supply.sourceCategory
+      } : undefined,
       updatedAt: now
     }
     if (existing) {
@@ -1102,7 +1131,7 @@ export class CollectionRepository {
   /** 历史工作流合并迁移（登录自动迁移）：把客户端本机历史优选/入库保真合并进组织共享真值。
    *  幂等跳过已存在（优选按 orgId+ozonUrl，入库按 orgId+warehouseCode+sourceUrl）；保守不覆盖既有记录；
    *  单事务先补齐缺失采集任务→优选→入库保 FK；整对象存 payload 保留 decision/status/采集人/时间/链接。 */
-  async migrateWorkflowHistory(input: { selections: WorkflowHistorySelection[]; warehouse: WorkflowHistoryWarehouse[]; inbound?: InboundQueueMigrationRow[]; dryRun: boolean }): Promise<WorkflowMigrationResult> {
+  async migrateWorkflowHistory(input: { selections: WorkflowHistorySelection[]; warehouse: WorkflowHistoryWarehouse[]; inbound?: InboundQueueMigrationRow[]; eliminations?: WorkflowHistoryElimination[]; dryRun: boolean }): Promise<WorkflowMigrationResult> {
     return this.inTx(async repo => {
       await repo.db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`${repo.orgId}:migrate-history`}))::text AS locked`
       const existingSelections = await repo.db.selectionRecord.findMany({ where: { orgId: repo.orgId }, select: { id: true, ozonUrl: true } })
@@ -1112,6 +1141,8 @@ export class CollectionRepository {
       const existingWhKeys = new Set(existingWarehouse.map(item => `${item.warehouseCode}:${item.sourceUrl}`))
       const existingQueue = await repo.db.inboundQueueItem.findMany({ where: { orgId: repo.orgId }, select: { origin: true, sourceId: true } })
       const existingQueueKeys = new Set(existingQueue.map(item => `${item.origin}:${item.sourceId}`))
+      const existingEliminations = await repo.db.eliminatedProduct.findMany({ where: { orgId: repo.orgId }, select: { identityKey: true, sourceUrl: true } })
+      const elimPlan = planEliminationHistoryMerge(existingEliminations, input.eliminations ?? [])
       const seenUrls = new Set<string>()
       const selToCreate = input.selections.filter(item => {
         if (!item.sourceUrl || existingUrls.has(item.sourceUrl) || seenUrls.has(item.sourceUrl)) return false
@@ -1138,7 +1169,8 @@ export class CollectionRepository {
         selToCreate: selToCreate.length, selSkipped: input.selections.length - selToCreate.length,
         whToCreate: whToCreate.length, whSkipped: input.warehouse.length - whToCreate.length,
         selCreated: 0, whCreated: 0,
-        inboundToCreate: inboundToCreate.length, inboundSkipped: inboundRows.length - inboundToCreate.length, inboundCreated: 0
+        inboundToCreate: inboundToCreate.length, inboundSkipped: inboundRows.length - inboundToCreate.length, inboundCreated: 0,
+        elimToCreate: elimPlan.toCreate.length, elimSkipped: elimPlan.skipped, elimCreated: 0
       }
       if (input.dryRun) return result
       const now = new Date().toISOString()
@@ -1176,6 +1208,20 @@ export class CollectionRepository {
       result.whCreated = whToCreate.length
       for (const item of inboundToCreate) await repo.upsertInboundQueueRow(repo, item)
       result.inboundCreated = inboundToCreate.length
+      for (const item of elimPlan.toCreate) {
+        await repo.db.eliminatedProduct.create({
+          data: {
+            id: randomUUID(), orgId: repo.orgId,
+            identityKey: item.identityKey || repo.intakeIdentity(item.platformCode, item.productId || '', item.sourceUrl),
+            platformCode: item.platformCode, productId: item.productId || '', sourceUrl: item.sourceUrl,
+            title: item.title || '', imageUrl: item.imageUrl || '', priceText: item.priceText || '',
+            origin: item.origin, originRecordId: item.originRecordId || '', reason: item.reason || '',
+            operator: item.operator || '历史迁移', status: item.status,
+            eliminatedAt: item.eliminatedAt, reenabledAt: item.reenabledAt ?? null
+          }
+        })
+      }
+      result.elimCreated = elimPlan.toCreate.length
       return result
     })
   }
@@ -1235,14 +1281,31 @@ export class CollectionRepository {
     const warehouseCode = sourceProduct.platformCode === 'GIGACLOUD' || item.platformCode === 'GIGACLOUD' ? 'GIGACLOUD' : '1688'
     const existing = await this.db.supplyWarehouseProduct.findFirst({
       where: { orgId: this.orgId, warehouseCode, sourceUrl },
-      select: { id: true }
+      select: { id: true, payload: true }
     })
+    const existingPayload = existing ? parsePayload<Partial<SupplyWarehouseProduct>>(existing.payload || {}) : {}
+    const pickText = (...vals: Array<string | undefined | null>) => vals.find(v => typeof v === 'string' && v !== '') || ''
+    const pickNum = (...vals: Array<number | null | undefined>) => vals.find(v => typeof v === 'number' && Number.isFinite(v))
+    const shippingFeeText = pickText(sourceProduct.shippingFeeText, existingPayload.shippingFeeText, item.sourceFacts?.shippingFeeText)
+    const gigaIndex = pickNum(sourceProduct.gigaIndex, existingPayload.gigaIndex, item.sourceFacts?.gigaIndex)
+    const gigaIndexText = pickText(sourceProduct.gigaIndexText, existingPayload.gigaIndexText, item.sourceFacts?.gigaIndexText)
+    const sellableInventory = pickNum(sourceProduct.sellableInventory, existingPayload.sellableInventory, item.sourceFacts?.sellableInventory)
+    const salesText = pickText(sourceProduct.salesText, existingPayload.salesText, item.sourceFacts?.salesText)
+    const collectedAt = pickText(existingPayload.collectedAt, item.collectedAt, sourceProduct.collectedAt)
+    const collectedBy = pickText(existingPayload.collectedBy, item.collectedBy, sourceProduct.collectedBy)
     const product: SupplyWarehouseProduct = {
       id: existing?.id || randomUUID(), warehouseCode, selectionId: item.id, sourceUrl,
       productId: sourceProduct.productId || item.productId, title: sourceProduct.title || item.title,
       imageUrl: sourceProduct.imageUrl || item.imageUrl, priceText: sourceProduct.priceText || item.priceText,
       supplierName: sourceProduct.supplierName || '', category: item.category, subcategory: item.subcategory,
-      tertiaryCategory: item.tertiaryCategory || '待细分', status: 'ACTIVE', updatedAt: now
+      tertiaryCategory: item.tertiaryCategory || '待细分', status: 'ACTIVE', updatedAt: now,
+      shippingFeeText: shippingFeeText || undefined, gigaIndex, gigaIndexText: gigaIndexText || undefined, sellableInventory, salesText: salesText || undefined,
+      collectedAt, collectedBy,
+      sourceFacts: {
+        shippingFeeText: shippingFeeText || undefined, gigaIndex, gigaIndexText: gigaIndexText || undefined,
+        sellableInventory, salesText: salesText || undefined, collectedAt, collectedBy,
+        sourceCategory: sourceProduct.sourceCategory || item.sourceFacts?.sourceCategory
+      }
     }
     await this.db.supplyWarehouseProduct.upsert({
       where: { orgId_warehouseCode_sourceUrl: { orgId: this.orgId, warehouseCode, sourceUrl } },

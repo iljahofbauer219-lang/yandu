@@ -30,3 +30,11 @@
 - 保留既有中文错误与提示文案及关键语义：插件确认成功提示必须含「新增 / 阻止重复 / 候选总数」三项计数且数字来自服务端 `confirmCollector` 返回值（不得本地编造）；`browser:supply:activate` 会话失效文案保留「大健云仓登录状态已失效，请重新登录后重试」「大健云仓页面会话已过期，正在自动刷新恢复，请重新登录后重试」「大健云仓会话已恢复，可继续采集」；未解析到卡片提示格式为 `大健云仓页面已打开，但没有解析到商品卡片。请确认商品列表已加载后重试`。
 - 持久化边界：大健云仓采集确认入库后进入共享候选真值源（服务端共享候选池）与本地缓存镜像，规则与跨成员数据以服务端为先；凭据记录存储在本地凭据库 `supply:GIGACLOUD:default` 键下，与会话罐一一对应。
 - 本文件读写边界：仅主帐号可经 `dev-rules:read` / `save-section` / `append` IPC 读写本篇 `.md`（主进程复核 token `isOwner` 并校验 `DEV_RULE_REGISTRY` 白名单与防路径穿越）；保存某张规则卡只替换对应 `##` 节，不得误写 `collect-tasks.md` 等公共规则文件或其它平台规则文件。AI 新增长期平台约束时按 `AGENTS.md` 第 4 条先给条款预览、经用户确认后再追加文末 `##` 节。
+
+## 5. 重读报错、三卡事实合并、历史淘汰补迁与小批风控即停
+
+- 适用场景：大健云仓候选卡「重读数据」、优选产品与正式入库（含下架产品）卡事实字段展示与「小批补齐」、本机历史淘汰迁移合并上云。平台专属规则仅写本篇，不写入 7 篇公共规则文件。
+- 重读报错与风控判定：`BrowserWorkspace.extractGigaFacts` 探测脚本必须以 `challenge&&!productData`（页面无商品数据上下文且命中验证正则）判 `VERIFY`，避免正常详情页裸词误报；命中 LOGIN 必须抛 `大健云仓登录状态已失效，请先在 IE浏览 中登录大健云仓后重试`（`code='SUPPLY_LOGIN_REQUIRED'`），命中 VERIFY 必须抛 `大健云仓要求安全验证，请先在 IE浏览 中打开该商品页人工完成验证后重试`（`code='SUPPLY_VERIFY_REQUIRED'`）。禁止模板串引用未定义变量（如未定义的 `${name}`）造成 `ReferenceError` 掩盖真实原因；异常后必须清理 `rereadingCandidateKeys` 使按钮恢复，并按 `friendlySupplyError` 走 login/verify 模态而非阻塞式裸 alert。
+- 采集时间/人与事实合并口径：重读回写（服务端 `rereadCandidateFacts` 与本地 `AppDatabase.updateSupplyWarehouseFacts`）必须保留已有非空原始 `collectedAt`/`collectedBy`，不得用重读时间或当前登录人覆盖；候选自身 `collectedAt` 缺失时由服务端 `getCandidateWorkspace` 从同 `candidateKey` 采集记录（records）回填最早真实采集时间，不改已有非空值。候选卡、优选卡、正式入库/下架卡事实展示必须用 `mergeSupplyDisplayFacts` 非空字段级合并（物流费、可售库存、GIGA Index 等互补回退，空串/null/undefined 不覆盖已有值，0 库存算有效值；入库卡自身非空快照优先、候选回联补缺），禁止 `||` 整对象短路；优选快照在服务端须同步落 `sourceFacts` 与 `collectedAt`/`collectedBy`，审批入仓 `upsertSupplyWarehouseProduct` 不得丢事实字段。采集人全部无据时恒显示「未记录」，禁止编造或回退成「—」。
+- 历史淘汰幂等合并：本机 `eliminated_products` 经 `migrate-history`（`eliminations` 入参，`.strict()` schema）合并，仅按 `identityKey` 或 `sourceUrl` 幂等新增，保留原 `status`/`operator`/`eliminatedAt`/`reenabledAt`，不得调用 `updateSelectionDecision`/`setCandidatesDeleted`/`registerProductIntake` 连带改优选或候选状态，非 dryRun 写一次审计。
+- 小批限速补采与风控即停：对「优选+正式入库」缺物流费或 GIGA Index 的商品补采必须走 `runPacedBatchReread`：URL 去重保序、严格串行、默认条间 4s、每 3 条批间 9s；遇 `SUPPLY_LOGIN_REQUIRED`/`SUPPLY_VERIFY_REQUIRED` 或「登录状态已失效/要求安全验证」文案立即停止剩余全部批次并在提示中引导去 IE浏览 处理（普通网络错误不中断剩余批次）。前置要求用户已在大健云仓会话完成登录与安全验证；地区货盘选择与抄送门禁不在补采中改动。

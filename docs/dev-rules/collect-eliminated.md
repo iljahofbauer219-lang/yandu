@@ -34,3 +34,12 @@
 - 空态文案区分：无任何记录时显示 `暂无淘汰记录：在优选产品或采集侯选点击“淘汰”后，商品会自动归集到这里。`；有记录但被筛选为空时显示 `当前筛选条件下暂无淘汰记录`，二者不得混用或删除。
 - 持久化真值源与乐观开关边界：淘汰记录与 `filter_on_precheck` 持久化在主进程本机 SQLite（`eliminated_products` / `elimination_settings`），刷新或重启应用后由 `reload()` 重新读取，**严禁**改用 `localStorage` 存淘汰名单（换设备或清缓存即失效且预检查在主进程读库）。注意当前 `toggleFilter` 是先 `setFilterOn(next)` 再 `await setSetting(...)` 的乐观更新且未包 try/catch——若修改此处应补失败回滚或错误提示，不得在未持久化成功时声称开关已永久生效。
 - 组织与时间边界：IPC 均按当前会话 `orgId`（`profile?.org?.id ?? ''`）传参；时间展示 `formatTime` 用 `toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' })`，本月计数前缀基于 ISO 日期前 7 位，改动时保持口径一致。
+
+## 5. 服务端共享真值与历史淘汰补迁（并存追加，对旧 SQLite 条款的例外）
+
+- 适用场景：本页淘汰记录与预检查设置的持久化读取、跨页可见性刷新、本机历史淘汰迁移上云。
+- 事实源现状：淘汰记录与 `filter_on_precheck` 现经 `window.desktop.eliminations.*`（配合 `runWithSessionRetry`）读写服务端组织共享淘汰表（服务端 `eliminated_products` 与设置接口），而非直接读写主进程本机 SQLite；本条为对 §1「数据与契约锚点」末句、§2 各本机 AppDatabase 链路段及 §4「持久化真值源与乐观开关边界」的并存例外，§3 删除二次确认等其余硬门禁继续逐字有效。
+- 跨页同步：本页在保活 `PageFrame` 内切走再切回（`PageVisibilityContext` 由 `false` 转 `true`）时必须自动重拉列表与开关；单条/批量重新启用仍按原回滚语义并调 `onDataChange`。
+- 历史淘汰补迁：本机遗留的 `eliminated_products`（含 `ACTIVE` 与 `REENABLED`）纳入 `exportWorkflowHistory` 导出并走 `POST /api/collection/workflow/migrate-history` 合并上云：必须先 dryRun 预览并在「合并本地历史数据」弹窗展示待新增/跳过淘汰条数，经用户点「确认合并」后才提交；按 `identityKey`（非空）或 `sourceUrl` 幂等跳过，只新增不改既有行，原样保留 `status`/`operator`/`eliminatedAt`/`reenabledAt` 快照与原始 `id` 之外分配新行 id，不得调用会覆盖 status/operator 或连带改优选/候选状态的淘汰接口；服务端写一次审计并带 `elimCreated`/`elimSkipped`。
+- 迁移标记与门禁：迁移完成或零新增预览后的本地完成标记键为 `yd.workflowHistoryMigrated:v2:${orgId}`（不复用 v1 键以免漏迁淘汰）；本机历史迁移导入仅做幂等新增，不重做批量删除，删除记录仍走本页原有二次确认流程。
+- 禁止事项：禁止绕过弹窗确认自动写淘汰上云；禁止把 `REENABLED` 强行改为 `ACTIVE` 或把历史操作人改写为当前登录人；禁止复用 `POST /eliminations` 做历史批量迁移。

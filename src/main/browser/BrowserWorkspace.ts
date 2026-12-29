@@ -1071,12 +1071,22 @@ export class BrowserWorkspace {
   private async extractGigaFacts(wc: WebContents): Promise<Partial<CollectedSupplyProduct>> {
       const issue = await wc.executeJavaScript(String.raw`(() => {
         const text=(document.body?.innerText||'').slice(0,12000), url=location.href
-        if (${challengeRegexSource('VERIFY_RATE')}.test(text+' '+url)) return 'VERIFY'
+        const challenge=${challengeRegexSource('VERIFY_RATE')}.test(text+' '+url)
+        const productData=/单价\(件\)|可售库存|产品规格|打包费|Item Code|Unit Price|Sellable Inventory|Packing Fee/i.test(text)
+        if (challenge&&!productData) return 'VERIFY'
         if (${loginRegexSource('SUPPLY_FULL')}.test(text+' '+url)) return 'LOGIN'
         return ''
       })()`) as string
-      if (issue === 'LOGIN') throw new Error(`${name}登录状态已失效，请先在 IE浏览 中登录${name}后重试`)
-      if (issue === 'VERIFY') throw new Error(`${name}要求安全验证，请先在 IE浏览 中打开该商品页人工完成验证后重试`)
+      if (issue === 'LOGIN') {
+        const loginError = new Error('大健云仓登录状态已失效，请先在 IE浏览 中登录大健云仓后重试') as Error & { code?: string }
+        loginError.code = 'SUPPLY_LOGIN_REQUIRED'
+        throw loginError
+      }
+      if (issue === 'VERIFY') {
+        const verifyError = new Error('大健云仓要求安全验证，请先在 IE浏览 中打开该商品页人工完成验证后重试') as Error & { code?: string }
+        verifyError.code = 'SUPPLY_VERIFY_REQUIRED'
+        throw verifyError
+      }
       for (let index = 0; index < 5; index += 1) {
         await wc.executeJavaScript('window.scrollBy(0, Math.max(900, window.innerHeight * 1.2))')
         await this.sleep(350)

@@ -1,10 +1,11 @@
 /**
  * 淘汰产品收录追踪页：集中管理所有被淘汰商品（优选产品 / 采集侯选两个来源）。
  * 支持搜索、平台/来源/状态筛选、批量重新启用与批量删除记录、采集预检查过滤开关。
- * 数据经 window.desktop.eliminations.* IPC 读写本地 SQLite eliminated_products 表。
+ * 数据经 window.desktop.eliminations.* IPC 读写组织共享服务端淘汰表。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { EliminatedProductRecord } from '../shared/contracts'
+import { PageVisibilityContext } from './PageFrame'
 import { runWithSessionRetry } from './serverApi'
 import { useSession } from './SessionGate'
 import './eliminated-products.css'
@@ -36,6 +37,13 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
     }
   }
   useEffect(() => { void reload() }, [])
+  const pageVisible = useContext(PageVisibilityContext)
+  const prevVisibleRef = useRef(pageVisible)
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current
+    prevVisibleRef.current = pageVisible
+    if (!wasVisible && pageVisible) void reload()
+  }, [pageVisible])
 
   const normalized = query.trim().toLocaleLowerCase()
   const platforms = useMemo(() => [...new Set(records.map(item => item.platformCode))].sort(), [records])

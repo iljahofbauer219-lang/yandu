@@ -3757,7 +3757,7 @@ export class AppDatabase {
       } as SelectionCatalogItem
     })
     const whRows = this.database.prepare(`SELECT id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, delisted_reason, delisted_at, region, collected_at, collected_by, updated_at, payload FROM supply_warehouse_products ORDER BY updated_at DESC`).all() as unknown as Array<Record<string, unknown>>
-    return { selections, warehouse: whRows.map(row => this.mapSupplyWarehouseRow(row)), inbound: this.listInbound() }
+    return { selections, warehouse: whRows.map(row => this.mapSupplyWarehouseRow(row)), inbound: this.listInbound(), eliminations: this.listEliminatedProducts() }
   }
 
   getSupplyWarehouseProducts(): SupplyWarehouseProduct[] {
@@ -3783,7 +3783,10 @@ export class AppDatabase {
     const row = this.database.prepare(`SELECT * FROM supply_warehouse_products WHERE warehouse_code = ? AND source_url = ?`).get(platformCode, sourceUrl) as Record<string, unknown> | undefined
     if (!row) return null
     const { sourceFacts, ...warehouse } = this.mapSupplyWarehouseRow(row)
-    const merged: Record<string, unknown> = { ...mergeCandidateFacts({ ...warehouse, ...sourceFacts }, patch), ...this.collectorStamp() }
+    const stamp = this.collectorStamp()
+    const prevCollectedAt = String(warehouse.collectedAt || sourceFacts?.collectedAt || '')
+    const prevCollectedBy = String(warehouse.collectedBy || sourceFacts?.collectedBy || '')
+    const merged: Record<string, unknown> = { ...mergeCandidateFacts({ ...warehouse, ...sourceFacts }, patch), ...stamp, collectedAt: prevCollectedAt || stamp.collectedAt, collectedBy: prevCollectedBy || stamp.collectedBy }
     const category = merged.sourceCategory as { status?: string; pathNames?: string[] } | undefined
     const categoryPatch = category?.status === 'EXACT' && (category.pathNames?.length ?? 0) >= 2
       ? { category: category.pathNames?.[0] || warehouse.category, subcategory: category.pathNames?.[1] || warehouse.subcategory, tertiaryCategory: category.pathNames?.[2] || '待细分' }

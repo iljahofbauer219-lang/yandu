@@ -245,10 +245,29 @@ const inboundQueueMigrationRowSchema = inboundQueueIntakeRowSchema.extend({
   confirmedAt: z.string().nullable().optional()
 })
 
+const workflowHistoryEliminationSchema = z.object({
+  id: z.string().optional(),
+  identityKey: z.string().min(1).optional(),
+  platformCode: z.string().min(1),
+  productId: z.string().default(''),
+  sourceUrl: z.string().min(1),
+  title: z.string().default(''),
+  imageUrl: z.string().default(''),
+  priceText: z.string().default(''),
+  origin: z.enum(['SELECTION', 'CANDIDATE']),
+  originRecordId: z.string().default(''),
+  reason: z.string().default(''),
+  operator: z.string().default(''),
+  status: z.enum(['ACTIVE', 'REENABLED']),
+  eliminatedAt: z.string().min(1),
+  reenabledAt: z.string().nullable().default(null)
+}).strict()
+
 const workflowMigrationSchema = z.object({
   selections: z.array(workflowHistorySelectionSchema).default([]),
   warehouse: z.array(workflowHistoryWarehouseSchema).default([]),
   inbound: z.array(inboundQueueMigrationRowSchema).default([]),
+  eliminations: z.array(workflowHistoryEliminationSchema).default([]),
   dryRun: z.boolean().default(false)
 })
 
@@ -476,7 +495,8 @@ export async function collectionRoutes(app: FastifyInstance) {
     if (!body.dryRun) {
       await audit(request, 'collection.workflow.migrate-history', 'WORKFLOW', request.currentUser.orgId, {
         selCreated: result.selCreated, whCreated: result.whCreated, selSkipped: result.selSkipped, whSkipped: result.whSkipped,
-        inboundCreated: result.inboundCreated, inboundSkipped: result.inboundSkipped
+        inboundCreated: result.inboundCreated, inboundSkipped: result.inboundSkipped,
+        elimCreated: result.elimCreated ?? 0, elimSkipped: result.elimSkipped ?? 0
       })
     }
     return result

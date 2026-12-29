@@ -173,6 +173,9 @@ export interface SelectionCatalogItem {
   landedCostCny?: number
   estimatedProfitCny?: number
   estimatedMargin?: number
+  collectedAt?: string
+  collectedBy?: string
+  sourceFacts?: Partial<CollectedSupplyProduct>
   updatedAt: string
 }
 
@@ -198,6 +201,11 @@ export interface SupplyWarehouseProduct {
   collectedAt?: string
   collectedBy?: string
   sourceFacts?: Record<string, unknown>
+  shippingFeeText?: string
+  gigaIndex?: number | null
+  gigaIndexText?: string
+  sellableInventory?: number | null
+  salesText?: string
   updatedAt: string
 }
 
@@ -400,6 +408,24 @@ export interface WorkflowHistoryWarehouse {
   createdAt?: string
 }
 
+export interface WorkflowHistoryElimination {
+  id?: string
+  identityKey?: string
+  platformCode: string
+  productId?: string
+  sourceUrl: string
+  title?: string
+  imageUrl?: string
+  priceText?: string
+  origin: 'SELECTION' | 'CANDIDATE'
+  originRecordId?: string
+  reason?: string
+  operator?: string
+  status: 'ACTIVE' | 'REENABLED'
+  eliminatedAt: string
+  reenabledAt?: string | null
+}
+
 export interface WorkflowMigrationResult {
   dryRun: boolean
   selToCreate: number
@@ -411,6 +437,9 @@ export interface WorkflowMigrationResult {
   inboundToCreate: number
   inboundSkipped: number
   inboundCreated: number
+  elimToCreate?: number
+  elimSkipped?: number
+  elimCreated?: number
 }
 
 /** 入库队列组织共享视图（服务端真值；客户端 SQLite 仅作缓存） */

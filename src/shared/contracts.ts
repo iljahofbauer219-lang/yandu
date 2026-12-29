@@ -1847,6 +1847,7 @@ export interface SelectionCatalogItem {
   estimatedMargin?: number
   collectedAt?: string
   collectedBy?: string
+  sourceFacts?: Partial<CollectedSupplyProduct>
   updatedAt: string
 }
 
@@ -1873,6 +1874,11 @@ export interface SupplyWarehouseProduct {
   collectedBy: string
   updatedAt: string
   sourceFacts?: Partial<CollectedSupplyProduct>
+  shippingFeeText?: string
+  gigaIndex?: number | null
+  gigaIndexText?: string
+  sellableInventory?: number | null
+  salesText?: string
 }
 
 /** 历史工作流合并迁移结果（登录自动迁移端点返回）：dryRun 仅预算，commit 实写计数 */
@@ -1887,13 +1893,17 @@ export interface WorkflowMigrationResult {
   inboundToCreate: number
   inboundSkipped: number
   inboundCreated: number
+  elimToCreate?: number
+  elimSkipped?: number
+  elimCreated?: number
 }
 
-/** 客户端本机历史优选/入库/队列导出（全状态），供登录时一次性合并进组织共享 */
+/** 客户端本机历史优选/入库/队列/淘汰导出（全状态），供登录时一次性合并进组织共享 */
 export interface WorkflowHistoryExport {
   selections: SelectionCatalogItem[]
   warehouse: SupplyWarehouseProduct[]
   inbound: InboundProcessingItem[]
+  eliminations?: EliminatedProductRecord[]
 }
 
 export interface MarketplaceSelectionProduct {
