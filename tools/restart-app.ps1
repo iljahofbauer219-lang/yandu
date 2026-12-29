@@ -8,7 +8,11 @@ $gitExe = 'C:\Users\zhuyunchu\.qoder\bin\git\bin\git.exe'
 $electron = Join-Path $root 'node_modules\electron\dist\electron.exe'
 $log = 'D:\yandu-dev-start.log'
 $errLog = 'D:\yandu-dev-start-err.log'
-$hotDir = Join-Path $HOME 'yandu-hot'
+$hotDir = $env:YANDU_HOT_DIR
+if (-not $hotDir) { $hotDir = [Environment]::GetEnvironmentVariable('YANDU_HOT_DIR', 'User') }
+if (-not $hotDir) { $hotDir = Join-Path $HOME 'yandu-hot' }
+[Environment]::SetEnvironmentVariable('YANDU_HOT_DIR', $hotDir, 'Process')
+Write-Output "[restart] hotDir=$hotDir"
 
 # hot build-source guard (same semantics as restart-app.sh)
 $srcFile = Join-Path $hotDir 'build-source.json'

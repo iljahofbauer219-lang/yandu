@@ -7,7 +7,9 @@ PORT=47823
 
 # 热更来源守卫：hot 包若来自落后于当前 HEAD 的提交（其它工作区旧构建覆盖 ~/yandu-hot），
 # 拒绝重启防静默回退（2026-12-25 并行 worktree 覆盖事故）；缺失(legacy)/分叉/领先只警告不拦。
-src_file="$HOME/yandu-hot/build-source.json"
+hot_dir="${YANDU_HOT_DIR:-$HOME/yandu-hot}"
+export YANDU_HOT_DIR="$hot_dir"
+src_file="$hot_dir/build-source.json"
 if [ -f "$src_file" ]; then
   hot_commit=$(node -e "try{process.stdout.write(String(JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8')).commit||''))}catch{process.stdout.write('')}" "$src_file")
   head_commit=$(git rev-parse HEAD 2>/dev/null || echo "")
@@ -59,6 +61,7 @@ if [ "$(uname -s)" = "Darwin" ] && [ "${YANDU_RESTART_NO_LAUNCHCTL:-}" != "1" ];
   mkdir -p "$(dirname "$plist_file")" || exit 1
   esc_root=$(printf '%s' "$repo_root" | sed 's/&/\&amp;/g')
   esc_bin=$(printf '%s' "$electron_bin" | sed 's/&/\&amp;/g')
+  esc_hot=$(printf '%s' "$hot_dir" | sed 's/&/\&amp;/g')
   cat > "$plist_file" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -70,6 +73,7 @@ if [ "$(uname -s)" = "Darwin" ] && [ "${YANDU_RESTART_NO_LAUNCHCTL:-}" != "1" ];
   <dict>
     <key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>LANG</key><string>zh_CN.UTF-8</string>
+    <key>YANDU_HOT_DIR</key><string>${esc_hot}</string>
   </dict>
   <key>ProgramArguments</key>
   <array>

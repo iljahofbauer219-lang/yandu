@@ -21,10 +21,12 @@ describe('macOS 重启统一进入 gui Aqua 会话（防 SSH Background 会话�
     expect(restart).toContain('<key>StandardOutPath</key><string>/tmp/yandu-dev-start.log</string>')
     expect(restart).toContain('<string>--remote-debugging-port=${cdp_port}</string>')
     expect(restart).toContain('cdp_port="${YANDU_CDP_PORT:-9225}"')
+    expect(restart).toContain('hot_dir="${YANDU_HOT_DIR:-$HOME/yandu-hot}"')
+    expect(restart).toContain('<key>YANDU_HOT_DIR</key><string>${esc_hot}</string>')
   })
 
   it('Aqua 引导放在热更来源守卫与清残锁之后，且保留原直启回退分支与同一套启动后验收', () => {
-    const guardAt = restart.indexOf('src_file="$HOME/yandu-hot/build-source.json"')
+    const guardAt = restart.indexOf('src_file="$hot_dir/build-source.json"')
     const singletonAt = restart.indexOf('rm -f "$HOME/Library/Application Support/cross-border-sourcing-desktop/Singleton"*')
     const bootstrapAt = restart.indexOf('launchctl bootstrap "gui/$(id -u)" "$plist_file"')
     const verifyAt = restart.indexOf('main window revealed')
@@ -42,5 +44,12 @@ describe('tools/restart-app.ps1 正式入库脚本安全基线', () => {
     expect(restartPs1).toContain('$port = 47823')
     expect(restartPs1).toContain('external build loaded builtAt=')
     expect(restartPs1).not.toMatch(/Name\s*=\s*['"]Qoder/i)
+  })
+
+  it('热更目录优先读进程 YANDU_HOT_DIR、回退用户级变量与 ~/yandu-hot，并透传给子 Electron', () => {
+    expect(restartPs1).toContain("$env:YANDU_HOT_DIR")
+    expect(restartPs1).toContain("[Environment]::GetEnvironmentVariable('YANDU_HOT_DIR', 'User')")
+    expect(restartPs1).toContain("Join-Path $HOME 'yandu-hot'")
+    expect(restartPs1).toContain("[Environment]::SetEnvironmentVariable('YANDU_HOT_DIR', $hotDir, 'Process')")
   })
 })
