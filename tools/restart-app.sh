@@ -43,8 +43,57 @@ fi
 rm -f "$HOME/Library/Application Support/cross-border-sourcing-desktop/Singleton"* 2>/dev/null || true
 
 # ELECTRON_RUN_AS_NODE 会让 electron 降为纯 Node，主进程加载即 app undefined 崩溃
-# YANDU_CDP_PORT 可选：验收取证需要 CDP 时透传调试端口，默认不传保持原行为
-env -u ELECTRON_RUN_AS_NODE nohup npm start -- ${YANDU_CDP_PORT:+--remote-debugging-port=${YANDU_CDP_PORT}} > /tmp/yandu-dev-start.log 2>&1 &
+# YANDU_CDP_PORT 可选：验收取证需要 CDP 时透传调试端口；macOS launchctl 分支默认 9225 便于活体验证
+# macOS 默认经 launchctl bootstrap gui/$(id -u) 在 Aqua 会话直启 Electron 主进程：SSH Background 会话直启会导致钥匙串解密失败；
+# 主进程由 launchd 直接托管（KeepAlive=false），避免 nohup 包装脚本退出后子进程被 launchd 回收。plist 落固定 ~/Library/Caches 目录，不进 /tmp。
+if [ "$(uname -s)" = "Darwin" ] && [ "${YANDU_RESTART_NO_LAUNCHCTL:-}" != "1" ]; then
+  unset ELECTRON_RUN_AS_NODE
+  cdp_port="${YANDU_CDP_PORT:-9225}"
+  repo_root=$(pwd -P)
+  electron_bin=$(node -p "require('electron')")
+  if [ -z "$electron_bin" ] || [ ! -x "$electron_bin" ]; then
+    echo "[restart] 失败：解析不到可执行 Electron 二进制（$electron_bin）" >&2
+    exit 1
+  fi
+  plist_file="$HOME/Library/Caches/yandu/com.yandu.devapp.plist"
+  mkdir -p "$(dirname "$plist_file")" || exit 1
+  esc_root=$(printf '%s' "$repo_root" | sed 's/&/\&amp;/g')
+  esc_bin=$(printf '%s' "$electron_bin" | sed 's/&/\&amp;/g')
+  cat > "$plist_file" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.yandu.devapp</string>
+  <key>WorkingDirectory</key><string>${esc_root}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key><string>zh_CN.UTF-8</string>
+  </dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>-u</string>
+    <string>ELECTRON_RUN_AS_NODE</string>
+    <string>${esc_bin}</string>
+    <string>${esc_root}</string>
+    <string>--remote-debugging-port=${cdp_port}</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><false/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>/tmp/yandu-dev-start.log</string>
+  <key>StandardErrorPath</key><string>/tmp/yandu-dev-start.log</string>
+</dict>
+</plist>
+PLIST
+  launchctl bootout "gui/$(id -u)/com.yandu.devapp" 2>/dev/null || true
+  rm -f /tmp/yandu-dev-start.log
+  launchctl bootstrap "gui/$(id -u)" "$plist_file" || { echo "[restart] 失败：launchctl bootstrap 进入 Aqua 会话失败" >&2; exit 1; }
+else
+  env -u ELECTRON_RUN_AS_NODE nohup npm start -- ${YANDU_CDP_PORT:+--remote-debugging-port=${YANDU_CDP_PORT}} > /tmp/yandu-dev-start.log 2>&1 &
+fi
 
 pid=""
 for _ in $(seq 1 30); do
