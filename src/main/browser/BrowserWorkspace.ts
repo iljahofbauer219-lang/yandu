@@ -1070,20 +1070,25 @@ export class BrowserWorkspace {
 
   private async extractGigaFacts(wc: WebContents): Promise<Partial<CollectedSupplyProduct>> {
       const issue = await wc.executeJavaScript(String.raw`(() => {
-        const text=(document.body?.innerText||'').slice(0,12000), url=location.href
+        const raw=(document.body?.innerText||''), text=raw.slice(0,12000), url=location.href
         const challenge=${challengeRegexSource('VERIFY_RATE')}.test(text+' '+url)
         const productData=/单价\(件\)|可售库存|产品规格|打包费|Item Code|Unit Price|Sellable Inventory|Packing Fee/i.test(text)
         if (challenge&&!productData) return 'VERIFY'
         if (${loginRegexSource('SUPPLY_FULL')}.test(text+' '+url)) return 'LOGIN'
+        const flat=raw.replace(/\s+/g,' ')
+        const anonMask=/Login To See Price|登录后查看|登录可见|登录后可见/i.test(flat)
+        const maskedRate=/(?:Return Rate|First Arrival Date|退返品率|首次到库时间)\s*[:：]?\s*\*\*/i.test(flat)
+        const loggedIn=/退出登录|个人中心|我的订单|下载次数|下载素材包|logout|log out|sign out|my orders|my seller|buyer中心|buyer center/i.test(flat)
+        if (!loggedIn && (anonMask || maskedRate)) return 'LOGIN'
         return ''
       })()`) as string
       if (issue === 'LOGIN') {
-        const loginError = new Error('大健云仓登录状态已失效，请先在 IE浏览 中登录大健云仓后重试') as Error & { code?: string }
+        const loginError = new Error('大健云仓登录状态已失效，请先在大健云仓采集会话中完成登录后重试') as Error & { code?: string }
         loginError.code = 'SUPPLY_LOGIN_REQUIRED'
         throw loginError
       }
       if (issue === 'VERIFY') {
-        const verifyError = new Error('大健云仓要求安全验证，请先在 IE浏览 中打开该商品页人工完成验证后重试') as Error & { code?: string }
+        const verifyError = new Error('大健云仓要求安全验证，请在大健云仓采集会话中打开该商品页人工完成验证后重试') as Error & { code?: string }
         verifyError.code = 'SUPPLY_VERIFY_REQUIRED'
         throw verifyError
       }

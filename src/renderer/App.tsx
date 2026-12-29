@@ -2162,13 +2162,22 @@ export function App() {
   }
 
   // 未登录提示的「去登录」：供应会话视图直接加载站内登录页，登录完回正式入库重试即可
+  const openSupplySessionHome = async (warehouseCode: '1688' | 'GIGACLOUD') => {
+    const url = warehouseCode === 'GIGACLOUD' ? 'https://www.gigab2b.com/' : 'https://www.1688.com/'
+    try {
+      await window.desktop.browser.openSupply(warehouseCode, url)
+      setPage('tasks'); setPlatform('1688'); setSupplyGroup(warehouseCode); setActiveWarehouse(warehouseCode)
+    } catch (reason) {
+      setError(friendlySupplyError(reason instanceof Error ? reason.message : String(reason), warehouseCode === 'GIGACLOUD' ? '大健云仓' : '1688').text)
+    }
+  }
   const openSupplyLogin = async (warehouseCode: '1688' | 'GIGACLOUD') => {
     const url = warehouseCode === 'GIGACLOUD'
       ? 'https://www.gigab2b.com/index.php?route=account/login'
       : 'https://login.1688.com/member/signin.htm'
     try {
       await window.desktop.browser.openSupply(warehouseCode, url)
-      setPage('tasks'); setPlatform('1688')
+      setPage('tasks'); setPlatform('1688'); setSupplyGroup(warehouseCode); setActiveWarehouse(warehouseCode)
     } catch (reason) {
       setError(friendlySupplyError(reason instanceof Error ? reason.message : String(reason), warehouseCode === 'GIGACLOUD' ? '大健云仓' : '1688').text)
     }
@@ -2440,7 +2449,7 @@ export function App() {
   // 正式入库卡「重读数据」：无回联候选时也能按仓库行源址补采（物流费/GIGA/库存等）
   const rereadWarehouseSource = (item: SupplyWarehouseProduct) => void rereadSource(item.warehouseCode, item.sourceUrl)
 
-  // 优选+正式入库缺值小批限速重读：URL 去重串行限速，遇登录失效/安全验证立即停止剩余批次并引导去 IE浏览 处理
+  // 优选+正式入库缺值小批限速重读：URL 去重串行限速，遇登录失效/安全验证立即停止剩余批次并引导去大健云仓采集会话/对应供应视图处理
   const [batchRereadMissingBusy, setBatchRereadMissingBusy] = useState(false)
   const batchRereadMissingFacts = async (warehouseCode: 'GIGACLOUD' | '1688') => {
     if (batchRereadMissingBusy) return
@@ -2965,6 +2974,7 @@ export function App() {
             <p>{supplyErrorModal.text}</p>
             <div className="supply-error-modal-actions">
               {supplyErrorModal.kind === 'login' ? <button type="button" className="primary" onClick={() => { const target = supplyErrorModal.warehouse; setSupplyErrorModal(null); void openSupplyLogin(target) }}>去登录</button> : null}
+              {supplyErrorModal.kind === 'verify' && supplyErrorModal.warehouse === 'GIGACLOUD' ? <button type="button" className="primary" onClick={() => { const target = supplyErrorModal.warehouse; setSupplyErrorModal(null); void openSupplySessionHome(target) }}>去大健云仓会话处理</button> : null}
               <button type="button" onClick={() => setSupplyErrorModal(null)}>{supplyErrorModal.kind === 'login' ? '稍后再说' : '知道了'}</button>
             </div>
           </div>

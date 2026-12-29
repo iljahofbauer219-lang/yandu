@@ -30,7 +30,7 @@ export interface SupplyBatchRereadOptions {
 
 /**
  * 限速小批重读：URL 去重保序、严格串行；每满 batchSize 后下一项前用 batchDelayMs，其余相邻项用 itemDelayMs；
- * 命中登录失效/安全验证立即中止剩余项并在 stopReason 中引导去 IE浏览 处理。
+ * 命中登录失效/安全验证立即中止剩余项并在 stopReason 中引导去大健云仓采集会话/对应供应采集视图处理。
  */
 export async function runPacedBatchReread(
   urls: readonly string[],
@@ -61,7 +61,7 @@ export async function runPacedBatchReread(
       results.push({ url, ok: false, error: message })
       if (isSupplyRiskControlError(reason)) {
         stoppedByRiskControl = true
-        stopReason = `${message}（请先在 IE浏览 中处理大健云仓登录/安全验证后再重试）`
+        stopReason = `${message}（请先在大健云仓采集会话或对应供应采集视图中完成登录/安全验证后再重试）`
         break
       }
     }

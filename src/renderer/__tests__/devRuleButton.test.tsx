@@ -183,7 +183,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(appSource).toContain('...EBAY_CLOUD_SYNC_RULE_OPTIONS')
   })
 
-  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9、10 节、system-admin-crawler 已确认追加第 5、6 节、my-pallet-all 与 my-pallet-region 已确认追加第 5 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 70 行（含 2 篇平台独立规则样板与 1 篇 eBay 云同步总纲）', () => {
+  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9、10 节、system-admin-crawler 已确认追加第 5、6 节、my-pallet-all 与 my-pallet-region 与 collect-eliminated 已确认追加第 5 节、warehouse-all 已追加第 5 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 70 行（含 2 篇平台独立规则样板与 1 篇 eBay 云同步总纲）', () => {
     const keys = [
       'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
@@ -208,19 +208,23 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'system-admin-crawler' ? 6 : key === 'warehouse-all' || key === 'my-pallet-all' || key === 'my-pallet-region' ? 5 : 4)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'system-admin-crawler' ? 6 : key === 'warehouse-all' || key === 'my-pallet-all' || key === 'my-pallet-region' || key === 'collect-eliminated' ? 5 : 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }
   })
 
-  it('货盘平台独立规则 collect-platform-gigacloud / collect-platform-saleyee 已落盘（各 4 个标准 ## 卡）且 AGENTS.md 写明平台隔离阅读与修改边界', () => {
+  it('货盘平台独立规则 collect-platform-gigacloud（已确认追加第 5、6 节）/ collect-platform-saleyee（4 个标准 ## 卡）已落盘且 AGENTS.md 写明平台隔离阅读与修改边界', () => {
     const agents = readFileSync(agentsPath, 'utf8')
     const expectedHeadings = [
       '## 1. 页面定位与代码锚点',
       '## 2. 流程框架与上下游衔接',
       '## 3. 硬门禁与禁止事项',
       '## 4. 错误文案与持久化边界'
+    ]
+    const gigaExtraHeadings = [
+      '## 5. 重读报错、三卡事实合并、历史淘汰补迁与小批风控即停',
+      '## 6. 重读匿名登录墙判定与大健云仓专属会话登录引导（修正 §5 中 IE浏览 引导口径）'
     ]
     const specs = [
       { key: 'collect-platform-gigacloud', label: '货盘采集 → 平台独立规则 → 大健云仓', scope: "supplyGroup='GIGACLOUD'", needles: ['gigab2b.com', 'persist:supply:GIGACLOUD:default', 'startCollector', 'confirmCollector', 'collectGigaList', 'menu.collect.gigacloud', 'GIGA_INDEX'] },
@@ -242,7 +246,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc.startsWith(`# 开发规则：${label}\n`)).toBe(true)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      expect(doc.match(/^## .*$/gm)).toEqual(expectedHeadings)
+      expect(doc.match(/^## .*$/gm)).toEqual(key === 'collect-platform-gigacloud' ? [...expectedHeadings, ...gigaExtraHeadings] : expectedHeadings)
       expect(doc.length).toBeGreaterThan(1200)
       expect(doc).not.toContain('功能建设中')
       for (const needle of needles) expect(doc, `${key} 缺少事实锚点 ${needle}`).toContain(needle)

@@ -26,9 +26,9 @@ describe('限速小批重读编排：串行限速、去重、遇 LOGIN/VERIFY �
     expect(sleep).toHaveBeenCalledWith(9000)
   })
 
-  it('遇到 LOGIN 报错立即停止剩余批次且提示去 IE浏览 处理', async () => {
+  it('遇到 LOGIN 报错立即停止剩余批次且提示在大健云仓采集会话处理（不指向 IE浏览）', async () => {
     const reread = vi.fn(async (url: string) => {
-      if (url === 'u2') throw new Error('大健云仓登录状态已失效，请先在 IE浏览 中登录大健云仓后重试')
+      if (url === 'u2') throw new Error('大健云仓登录状态已失效，请先在大健云仓采集会话中完成登录后重试')
       return {}
     })
     const summary = await runPacedBatchReread(['u1', 'u2', 'u3', 'u4'], reread, { sleep: noSleep })
@@ -38,6 +38,8 @@ describe('限速小批重读编排：串行限速、去重、遇 LOGIN/VERIFY �
     expect(summary.failed).toBe(1)
     expect(summary.remaining).toBe(2)
     expect(summary.stopReason).toContain('大健云仓')
+    expect(summary.stopReason).toContain('采集会话')
+    expect(summary.stopReason).not.toContain('IE浏览')
   })
 
   it('遇到 VERIFY 报错（含英文 IPC 包装）同样风控即停，普通网络错误则不中断整批', async () => {

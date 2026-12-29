@@ -50,6 +50,17 @@ describe('friendlySupplyError', () => {
     expect(friendlySupplyError('大健云仓登录状态已失效，请先在 IE浏览 中登录大健云仓后重试').kind).toBe('login')
   })
 
+  it('重读专属会话 LOGIN/VERIFY 新文案归入 login/verify 模态且不再写 IE浏览', () => {
+    const loginOut = friendlySupplyError('大健云仓登录状态已失效，请先在大健云仓采集会话中完成登录后重试')
+    expect(loginOut.kind).toBe('login')
+    expect(loginOut.text).toContain('大健云仓采集会话')
+    expect(loginOut.text).not.toContain('IE浏览')
+    const verifyOut = friendlySupplyError('大健云仓要求安全验证，请在大健云仓采集会话中打开该商品页人工完成验证后重试')
+    expect(verifyOut.kind).toBe('verify')
+    expect(verifyOut.text).toContain('大健云仓采集会话')
+    expect(verifyOut.text).not.toContain('IE浏览')
+  })
+
   it('未知错误保留原文并加前缀，不静默吞错', () => {
     const out = friendlySupplyError("Error invoking remote method 'warehouse:download': Error: 商品不存在、已归档或已下架")
     expect(out.kind).toBe('other')

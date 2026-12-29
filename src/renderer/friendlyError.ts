@@ -38,8 +38,11 @@ export function friendlySupplyError(raw: string, warehouseName = '大健云仓')
   if (/服务器建页失败|中央服务器处理请求时上游响应不是有效 JSON/.test(text)) {
     return { kind: 'server', brief: '服务器建页失败', text }
   }
-  if (/SUPPLY_VERIFY_REQUIRED|要求安全验证，请先在|检测到安全验证或访问频繁|要求安全验证，已打开独立验证窗口/.test(text)) {
-    return { kind: 'verify', brief: '需要安全验证', text: `${warehouseName}要求安全验证，请在 IE浏览 中打开该商品页人工完成验证后重试。` }
+  if (/SUPPLY_VERIFY_REQUIRED|要求安全验证，请先在|要求安全验证，请在大健云仓采集会话|检测到安全验证或访问频繁|要求安全验证，已打开独立验证窗口/.test(text)) {
+    const verifyText = text.includes('大健云仓采集会话')
+      ? '大健云仓要求安全验证，请在大健云仓采集会话中打开该商品页人工完成验证后重试。'
+      : `${warehouseName}要求安全验证，请在 IE浏览 中打开该商品页人工完成验证后重试。`
+    return { kind: 'verify', brief: '需要安全验证', text: verifyText }
   }
   if (isNetworkError(text)) {
     return { kind: 'network', brief: '网络波动，连接失败', text: `网络波动，连接${warehouseName}失败，请检查网络后重试。` }
