@@ -692,7 +692,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
               if (manualPick) { setManualPath({ ...manualPick.path, tertiaryCategory: option.name }); return }
               setSelected(option.name); setSelectedSubcategory('')
             }}>
-              <i>{option.icon.endsWith('.png') ? <img src={option.icon} alt={option.name}/> : option.icon}</i><span>{option.name}</span><em>{option.count}</em>
+              <i>{option.icon.endsWith('.png') || option.icon.startsWith('data:image/') ? <img src={option.icon} alt={option.name}/> : option.icon}</i><span>{option.name}</span><em>{option.count}</em>
             </button>)}
           </div>
         </div>}

@@ -152,6 +152,11 @@ describe('目录树基线收敛：10 个基线一级 + 末位待分目录', () =
     expect(MOCK_TERTIARY_CATALOG['卧室家具'][0].name).toBe('实木床')
   })
 
+  it('三级图标渲染分支兼容 Vite 内联 data URL，不得把 base64 串当文本渲染（源码守卫）', () => {
+    const page = readFileSync(path.resolve(process.cwd(), 'src/renderer/erp/PalletWarehousePage.tsx'), 'utf8')
+    expect(page).toContain("option.icon.endsWith('.png') || option.icon.startsWith('data:image/')")
+  })
+
   it('两页目录面板同读单源：页面筛选与归类判定走共享收敛函数（源码守卫）', () => {
     const page = readFileSync(path.resolve(process.cwd(), 'src/renderer/erp/PalletWarehousePage.tsx'), 'utf8')
     expect(page).toContain('buildCatalogTree(masterItems)')

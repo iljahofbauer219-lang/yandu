@@ -578,6 +578,7 @@ const OFFICE_CATS = [
         assert(`${topName}-${subName} flyout ${subCount} 个三级选项`, await page.locator('.tertiary-icon-grid button').count() === subCount)
         const newImgs = page.locator('.tertiary-icon-grid button i img')
         assert(`${topName}-${subName} 图标全部圆形裁切且加载`, await newImgs.evaluateAll(imgs => imgs.length > 0 && imgs.every(img => { const r = getComputedStyle(img).borderRadius; const w = img.getBoundingClientRect().width; return img.complete && img.naturalWidth > 0 && (r === '50%' || parseFloat(r) >= w / 2 - 1) })))
+        assert(`${topName}-${subName} 每个三级选项均为 img 或 emoji（无 base64 文本）`, await page.locator('.tertiary-icon-grid button').evaluateAll(btns => btns.every(b => { const i = b.querySelector('i'); const img = i.querySelector('img'); if (img) return img.complete && img.naturalWidth > 0; const t = (i.textContent || '').trim(); return t.length > 0 && !t.startsWith('data:') })))
       }
     }
 
