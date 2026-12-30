@@ -41,3 +41,10 @@
 - 服务端回源物化：第 2 节「总货盘商品来自 `window.desktop.pallet.list()`」补充为渲染层经 `runWithSessionRetry` 调 `pallet.list(orgId, token)`。主进程在有 `orgId` 与 `accessToken` 时先拉服务端组织共享正式仓 `GET /api/collection/warehouse/products`（服务端只返回 `status='ACTIVE'` 行，退回入库处理的 `ARCHIVED` 与已下架 `DELISTED` 均不在其中）与入库队列 `GET /inbound`，物化本机 `supply_warehouse_products`、 `pallet_warehouse_items` 并刷新 `inbound_processing_items` 缓存后再返回 `listPalletItems()`。断网或服务端不可达时回落本机缓存，不得清空已展示卡片；回源过程只写本机 SQLite 缓存，不写服务端库。
 - 本机删除防复活墓碑：`removePalletItems` 改为置本机软删标记 `local_removed=1`（不硬删行），`listPalletItems` 过滤 `local_removed=0`，防止服务端仍为 ACTIVE 的商品在本机「删除已选」后被回源复活；`inbound:confirm` 重新确认入库必须复位 `local_removed=0` 恢复展示。
 - 个人入选隔离与读取顺序：`my_pallet_items` 仍为本机个人入选关系，不得改成云端同步；mine 作用域 `reloadItems` 必须先等 `pallet.list` 回源完成再调 `myPallet.list()`，避免新库总货盘主数据未物化前把入选行关联滤空。
+
+## 6. 大健云仓地区货盘自动带出与防覆盖（对第 4 节缺省口径的补充）
+
+- 适用场景：大健云仓（`warehouseCode === 'GIGACLOUD'`）商品经优选 APPROVED 直落正式仓（`upsertSupplyWarehouseProduct`）、确认入库队列（`confirmInboundQueue`）或退回后再次确认进入正式仓，以及总货盘卡片展示 `item.region`。
+- 必须按真实平台仓归属自动带出：大健云仓为单一美国仓货源，上述入库/回写链路在商品尚无 `region` 时必须自动写入 `'美国货盘'`（服务端 `defaultWarehouseRegion` / `resolveWarehouseRegion`），不得再因直落正式仓绕过队列而留下空 `region`；非大健云仓平台（如 1688）仍不默认写 `'美国货盘'`。
+- 手动标记优先且防重审覆盖：商品已有非空 `region`（含正式入库页 `setRegion` 手动标记写入 `payload.region` 的值）必须优先保留，重审 APPROVED 或确认入库时 `upsertSupplyWarehouseProduct` 须以既有 payload 打底（不得从零构造抹掉 `region`、`coreTermZh`、`coreTermEn` 等共享事实），`confirmInboundQueue` 也不得让空 `snapshot.region` 覆盖已有地区。
+- 存量补标与展示口径：历史存量大健云仓 `ACTIVE` 且 `region` 为空的正式仓行经一次性服务端补标后，本机经 `pallet.list` 回源物化到 `pallet_warehouse_items.region` 即显示「美国货盘」；卡片 `item.region || '—'` 的缺省展示兜底仍保留，仅针对非大健云仓或未补标的异常空值，不再把大健云仓空地区视为正常业务状态。

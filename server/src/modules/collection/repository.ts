@@ -4,7 +4,7 @@ import { candidateUrlKey, deriveSupplyCandidateFacts, fingerprintSharedCandidate
 import { prisma } from '../../lib/prisma.js'
 import { httpError } from '../../lib/errors.js'
 import { backfillSupplyCollectedAt, planCollectedMarksBackfill, planEliminationHistoryMerge, type CollectedMarkBackfillItem } from './utils.js'
-import { planReturnTarget, resolveConfirmTarget, returnSnapshotFromWarehouse } from './inboundQueue.js'
+import { planReturnTarget, resolveConfirmTarget, resolveWarehouseRegion, returnSnapshotFromWarehouse } from './inboundQueue.js'
 import type { InboundQueueIntakeRow, InboundQueueItemView, InboundQueueMigrationRow } from './types.js'
 import type {
   CandidateCollectionRecord,
@@ -1294,11 +1294,13 @@ export class CollectionRepository {
     const collectedAt = pickText(existingPayload.collectedAt, item.collectedAt, sourceProduct.collectedAt)
     const collectedBy = pickText(existingPayload.collectedBy, item.collectedBy, sourceProduct.collectedBy)
     const product: SupplyWarehouseProduct = {
+      ...existingPayload,
       id: existing?.id || randomUUID(), warehouseCode, selectionId: item.id, sourceUrl,
       productId: sourceProduct.productId || item.productId, title: sourceProduct.title || item.title,
       imageUrl: sourceProduct.imageUrl || item.imageUrl, priceText: sourceProduct.priceText || item.priceText,
       supplierName: sourceProduct.supplierName || '', category: item.category, subcategory: item.subcategory,
       tertiaryCategory: item.tertiaryCategory || '待细分', status: 'ACTIVE', updatedAt: now,
+      region: resolveWarehouseRegion(warehouseCode, existingPayload.region),
       shippingFeeText: shippingFeeText || undefined, gigaIndex, gigaIndexText: gigaIndexText || undefined, sellableInventory, salesText: salesText || undefined,
       collectedAt, collectedBy,
       sourceFacts: {
@@ -1561,8 +1563,9 @@ export class CollectionRepository {
       const selectionId = row.selectionId && await repo.db.selectionRecord.findFirst({ where: { id: row.selectionId, orgId: repo.orgId }, select: { id: true } })
         ? row.selectionId
         : null
-      // 保留既有 payload 中的核心商品词/地区等共享事实，快照覆盖商品资料字段
-      const payload = { ...parsePayload<Record<string, unknown>>(targetRow?.payload ?? {}), ...snapshot, delistedReason: '', delistedAt: null }
+      // 保留既有 payload 中的核心商品词/地区等共享事实，快照覆盖商品资料字段；地区优先既有仓标记与队列标记，快照空值不覆盖
+      const existingWhPayload = parsePayload<Record<string, unknown>>(targetRow?.payload ?? {})
+      const payload = { ...existingWhPayload, ...snapshot, delistedReason: '', delistedAt: null, region: resolveWarehouseRegion(warehouseCode, existingWhPayload.region, row.region, snapshot.region) }
       const data = {
         warehouseCode, selectionId, sourceUrl,
         productId: String(snapshot.itemCode || ''), title: String(snapshot.title || ''),
@@ -1625,7 +1628,7 @@ export class CollectionRepository {
       } else {
         await repo.upsertInboundQueueRow(repo, {
           origin: plan.origin, sourceId: plan.sourceId, selectionId: row!.selectionId || '',
-          warehouseProductId, region: '', snapshot, resetConfirmed: true
+          warehouseProductId, region: resolveWarehouseRegion(row!.warehouseCode, parsePayload<{ region?: unknown }>(row!.payload).region), snapshot, resetConfirmed: true
         })
       }
       const updated = await repo.db.supplyWarehouseProduct.update({ where: { id: warehouseProductId }, data: { status: 'ARCHIVED', updatedAt: now } })

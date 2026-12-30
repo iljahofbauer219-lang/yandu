@@ -9,6 +9,17 @@ export interface ConfirmTargetInput {
 
 export interface WarehouseCandidate { id: string; status: string }
 
+export function defaultWarehouseRegion(warehouseCode: string): string {
+  return warehouseCode === 'GIGACLOUD' ? '美国货盘' : ''
+}
+
+export function resolveWarehouseRegion(warehouseCode: string, ...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim()
+  }
+  return defaultWarehouseRegion(warehouseCode)
+}
+
 export function resolveConfirmTarget(
   input: ConfirmTargetInput,
   candidates: { byId?: WarehouseCandidate; byCodeUrl?: WarehouseCandidate; bySelection: WarehouseCandidate[] }

@@ -34,3 +34,9 @@
 - 卡片字段与缺省文案：与 `renderStoredCard` 一致——原货盘 `warehouseCode === 'GIGACLOUD' ? '大健云仓' : warehouseCode` + ` · Item Code ...`（缺 ID `'—'`）、地区货盘 `item.region || '—'`、预估总额有值时 ``${estimatedTotalText} (含物流费)``（含 `title` 提示）否则 `'待补采'`、物流费缺 `'待补采'`、可售库存取 `sellableInventory` 千分位或剥离 `salesText` 前缀后的文本（否则 `'待补采'`）、原始类目缺省 `'类目待核实'`、货盘类目缺省 `'—'`、中文/英文产品缺省 `'—'`。
 - 持久化边界：分组依据 `region` 字段持久化在总货盘商品记录中（服务端/货盘存储），`selectedRegion`、搜索词 `query`、`selected` 目录筛选、`batchMode`/`checkedKeys` 均为组件内存 state，切换路由保活期间保留、应用重启后重置。`myPalletIds` 由 `myPallet.ids()` 与加入/移出接口返回值维护，不能用本地数组臆造持久化。
 - 打开图文页失败提示：点击主图或「查看页面」调 `window.desktop.warehouses.openDownload(downloadId)` 失败时走 `failInbound(reason, '打开下载图文页')`，写入 `inboundNotice` 错误横幅而非静默吞掉；`downloadId` 为空（非 `DOWNLOADED`）时点击主图不发起任何调用。
+
+## 5. 大健云仓地区自动带出对本篇「不伪造默认地区」条款的例外（对第 3、4 节的补充）
+
+- 例外范围与依据：仅针对大健云仓（`warehouseCode === 'GIGACLOUD'`）。货盘采集采集大健云仓即归属其唯一美国仓货源，「地区货盘」字段对应平台真实仓归属，故在服务端入正式仓（优选 APPROVED 直落、`confirmInboundQueue`）自动写入 `'美国货盘'`，以及对存量大健云仓 `ACTIVE` 空 `region` 行一次性补标为 `'美国货盘'`，属于按真实平台归属带出，**不视为**第 3 节所禁止的「为没有 `region` 的商品伪造默认地区标签」。
+- 其它平台与空值兜底不变：非大健云仓平台仍不得默认写入 `'美国货盘'`；所有平台 `region` 确实为空时卡片仍按 `item.region || '—'` 展示、空分组仍显示「暂无地区货盘」，本页仍不在前端本地伪造内存分组或新增本地改地区按钮。
+- 手动标记优先与写入边界：第 3 节「地区赋值发生在正式入库链路，如正式入库页 `onSetRegion`」补充为「正式入库链路含自动默认带出与手动 `setRegion` 两条来源」；用户手动 `setRegion` 的标记值优先于默认值，重审 APPROVED 与确认入库不得把已有非空 `region` 覆盖回默认或空值。本页自身依然只读展示 `item.region` 分组，不直接调用 `setRegion`。

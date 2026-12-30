@@ -4031,7 +4031,7 @@ export class AppDatabase {
       id: existing?.id || crypto.randomUUID(), warehouseCode, selectionId: item.id, sourceUrl,
       productId: item.productId, title: item.title, imageUrl: item.imageUrl, priceText: item.priceText,
       supplierName: '', category: item.category, subcategory: item.subcategory, tertiaryCategory: item.tertiaryCategory,
-      status: 'ACTIVE', delistedReason: '', delistedAt: null, region: '', collectedAt: item.collectedAt || '', collectedBy: item.collectedBy || '', updatedAt: now
+      status: 'ACTIVE', delistedReason: '', delistedAt: null, region: warehouseCode === 'GIGACLOUD' ? '美国货盘' : '', collectedAt: item.collectedAt || '', collectedBy: item.collectedBy || '', updatedAt: now
     }
     this.database.prepare(`INSERT INTO supply_warehouse_products (id, warehouse_code, selection_id, source_url, product_id, title, image_url, price_text, supplier_name, category, subcategory, tertiary_category, status, payload, created_at, updated_at, collected_at, collected_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?)
@@ -4294,7 +4294,9 @@ export class AppDatabase {
       }
       if (existingWarehouse?.status === 'DELISTED') throw new Error('已下架商品请先恢复后再确认入库')
       const warehouseId = existingWarehouse?.id || crypto.randomUUID()
-      const payload = JSON.stringify(snapshot)
+      const syncedRegion = (this.database.prepare(`SELECT region FROM supply_warehouse_products WHERE id = ?`).get(warehouseId) as { region?: string } | undefined)?.region || ''
+      const region = syncedRegion || item.region || (snapshot.warehouseCode === 'GIGACLOUD' ? '美国货盘' : '')
+      const payload = JSON.stringify({ ...snapshot, region })
       if (existingWarehouse) {
         this.database.prepare(`UPDATE supply_warehouse_products SET warehouse_code = ?, selection_id = ?, source_url = ?, product_id = ?, title = ?, image_url = ?, price_text = ?, category = ?, subcategory = ?, tertiary_category = ?, status = 'ACTIVE', delisted_reason = '', delisted_at = NULL, payload = ?, updated_at = ? WHERE id = ?`)
           .run(snapshot.warehouseCode, this.localSelectionIdOrNull(item.selectionId), snapshot.sourceUrl, snapshot.itemCode, snapshot.title, snapshot.imageUrl, snapshot.priceText, snapshot.category, snapshot.subcategory, snapshot.tertiaryCategory, payload, now, warehouseId)
@@ -4309,7 +4311,7 @@ export class AppDatabase {
         snapshot.promotionText ?? null, snapshot.shippingFeeText ?? null, snapshot.sellableInventory ?? null, snapshot.salesText ?? null,
         snapshot.gigaIndex ?? null, snapshot.gigaIndexText ?? null, snapshot.score ?? null,
         snapshot.sourceCategory ?? null, snapshot.sourceSubcategory ?? null, snapshot.sourceTertiaryCategory ?? null,
-        snapshot.collectedAt ?? null, item.region || '', item.origin
+        snapshot.collectedAt ?? null, region, item.origin
       ]
       if (palletExists) {
         this.database.prepare(`UPDATE pallet_warehouse_items SET warehouse_code = ?, item_code = ?, title = ?, image_url = ?, price_text = ?, category = ?, subcategory = ?, tertiary_category = ?, source_url = ?, stored_at = ?, promotion_text = ?, shipping_fee_text = ?, sellable_inventory = ?, sales_text = ?, giga_index = ?, giga_index_text = ?, score = ?, source_category = ?, source_subcategory = ?, source_tertiary_category = ?, collected_at = ?, region = ?, origin = ?, local_removed = 0 WHERE warehouse_product_id = ?`)

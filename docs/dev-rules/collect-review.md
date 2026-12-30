@@ -38,3 +38,9 @@
 - 会话与网络异常处理：401/会话过期优先经 `runWithSessionRetry` 刷新重试；仍失败时向用户展示中文可读原因（优先服务端 `message`），不得把 Electron IPC 包装前缀或英文堆栈原样铺在卡片上。
 - 持久化真值源：正式入库产品与下架状态的真值源是服务端仓库产品接口（`/api/collection/warehouse/products`），本地缓存与 `warehouses.list` 内存结果仅作镜像；写成功后的列表刷新若失败，不得回滚已成功服务端写，也不得谎报操作未执行诱导重复点击（尤其是 `copyPallet` 与 `returnPreferred`）。
 - 下载文件与源信息重读持久化在本地磁盘目录与对应记录字段中，下载目录路径通过 `warehouse:open-download` 获取；删除本地缓存文件不等于删除服务端正式入库记录，两者代码路径不得合并。
+
+## 5. 大健云仓入正式仓自动带地区与手动标记并存（对第 2、3 节地区语义的补充）
+
+- 自动带出与手动标记并存：大健云仓（`warehouseCode === 'GIGACLOUD'`）商品无论经优选 APPROVED 直落正式仓还是入库队列确认入库，服务端在无既有 `region` 时自动带出 `'美国货盘'`（`defaultWarehouseRegion` / `resolveWarehouseRegion`），不必依赖人工逐件点击「标记地区货盘」；非大健云仓平台不自动写默认地区。
+- 手动标记优先且不可被重审抹掉：`setRegion` 手动标记仍是合法覆盖入口，其写入的非空 `region` 存于仓库行 `payload.region`；`upsertSupplyWarehouseProduct` 重审 APPROVED 须展开保留既有 payload（含 `region`、`coreTermZh`、`coreTermEn`），`confirmInboundQueue` 合并地区时按「既有仓 payload.region → 队列 row.region → snapshot.region → 平台默认」解析，禁止空值覆盖手动标记。
+- 退回重确认与抄送衔接：正式仓退回入库处理再确认时地区不得丢失；退回新建队列行时 `region` 继承仓库行已有地区（含默认 `'美国货盘'`）。正式入库页展示的地区值与服务端 `payload.region` 一致，写操作仍全部走服务端先写接口。
