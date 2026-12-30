@@ -183,7 +183,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(appSource).toContain('...EBAY_CLOUD_SYNC_RULE_OPTIONS')
   })
 
-  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9、10 节、system-admin-crawler 已确认追加第 5、6 节、my-pallet-all 与 my-pallet-region 与 collect-eliminated 与 collect-review 与 warehouse-region 已确认追加第 5 节、warehouse-all 已追加第 5、6 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 70 行（含 2 篇平台独立规则样板与 1 篇 eBay 云同步总纲）', () => {
+  it('货盘采集/我的货盘/AI参谋/系统管理/货盘仓库/AI员工/AI美工/AI视频 32 篇规则已落盘（除 system-admin-members 已确认追加第 5、6、7、8、9、10 节、system-admin-crawler 已确认追加第 5、6 节、my-pallet-all 与 my-pallet-region 与 collect-eliminated 与 collect-review 与 warehouse-region 已确认追加第 5 节、warehouse-all 已追加第 5、6、7、8、9、10 节、warehouse-inbound 已追加第 5、6、7 节外各 4 个 ## 卡）且 AGENTS.md 映射表共 70 行（含 2 篇平台独立规则样板与 1 篇 eBay 云同步总纲）', () => {
     const keys = [
       'collect-home', 'collect-tasks', 'collect-candidates', 'collect-selection', 'collect-comparison', 'collect-review', 'collect-eliminated',
       'my-pallet-all', 'my-pallet-region', 'my-pallet-arriving', 'my-pallet-delisted',
@@ -208,7 +208,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'warehouse-all' ? 8 : key === 'system-admin-crawler' || key === 'warehouse-inbound' ? 6 : ['my-pallet-all', 'my-pallet-region', 'collect-eliminated', 'collect-review', 'warehouse-region', 'warehouse-delisted', 'warehouse-new'].includes(key) ? 5 : 4)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'warehouse-all' ? 10 : key === 'warehouse-inbound' ? 7 : key === 'system-admin-crawler' ? 6 : ['my-pallet-all', 'my-pallet-region', 'collect-eliminated', 'collect-review', 'warehouse-region', 'warehouse-delisted', 'warehouse-new'].includes(key) ? 5 : 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }

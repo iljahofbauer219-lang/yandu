@@ -15,13 +15,15 @@ import {
 } from '../warehouseCatalogData'
 import { recommendCatalogPath } from '../PalletWarehousePage'
 
-const BASELINE_ORDER = ['汽车用品', '汽摩及配件', '五金工具', '办公文化', '居家日用品', '服饰配件、饰品', '运动户外', '日用餐厨饮具', '收纳清洁用具', '家装建材', PENDING_CATEGORY]
+const BASELINE_ORDER = ['汽车用品', '汽摩及配件', '五金工具', '办公文化', '居家日用品', '服饰配件、饰品', '运动户外', '日用餐厨饮具', '收纳清洁用具', '家装建材', '家用电器', '数码、电脑', '家纺家饰', '箱包皮具', '个护/家清', '美容护肤/彩妆', '玩具', '宠物及园艺', '灯饰照明', '电工电气', '安全、防护', '新能源', PENDING_CATEGORY]
 const REMOVED_TOP_CATEGORIES = ['汽车配件与运输', '花园与户外', '家具', '宠物用品', '家居用品与装饰', '卫浴与水龙头', '照明', '旅行用品']
 const NEW_1688_GROUPS: [string, number][] = [['服饰配件、饰品', 37], ['运动户外', 52], ['日用餐厨饮具', 10], ['收纳清洁用具', 6], ['家装建材', 35]]
+// 批2 截图序 12 个一级（数码/电脑、安全/防护各为单个合并一级），二级数量对齐 target-tree-batch2 权威快照
+const BATCH2_GROUPS: [string, number][] = [['家用电器', 12], ['数码、电脑', 18], ['家纺家饰', 30], ['箱包皮具', 25], ['个护/家清', 16], ['美容护肤/彩妆', 20], ['玩具', 21], ['宠物及园艺', 19], ['灯饰照明', 30], ['电工电气', 31], ['安全、防护', 44], ['新能源', 11]]
 
-describe('目录树基线收敛：10 个基线一级 + 末位待分目录', () => {
-  it('静态基线为 10 项（原 5 项 + 1688 新增 5 项同序），旧名与被删项均不在表内', () => {
-    expect(MOCK_CATEGORIES.map(group => group.name)).toEqual(BASELINE_ORDER.slice(0, 10))
+describe('目录树基线收敛：22 个基线一级 + 末位待分目录', () => {
+  it('静态基线为 22 项（原 10 项 + 批2 新增 12 项同序），旧名与被删项均不在表内', () => {
+    expect(MOCK_CATEGORIES.map(group => group.name)).toEqual(BASELINE_ORDER.slice(0, 22))
     for (const name of REMOVED_TOP_CATEGORIES) expect(MOCK_CATEGORIES.some(group => group.name === name)).toBe(false)
     expect(canonicalCatalogCategory('五金、工具')).toBe('五金工具')
     expect(canonicalCatalogCategory('办公、文化')).toBe('办公文化')
@@ -49,7 +51,7 @@ describe('目录树基线收敛：10 个基线一级 + 末位待分目录', () =
     for (const removed of ['收纳用品', '清洁用具', '厨房日用']) expect(tree.tertiary[removed]).toBeUndefined()
   })
 
-  it('空数据源也返回基线 10 项 + 末位待分目录，待分目录无二级', () => {
+  it('空数据源也返回基线 22 项 + 末位待分目录，待分目录无二级', () => {
     const tree = buildCatalogTree([])
     expect(tree.categories.map(group => group.name)).toEqual(BASELINE_ORDER)
     expect(tree.categories[tree.categories.length - 1]).toEqual({ name: PENDING_CATEGORY, children: [] })
@@ -150,6 +152,35 @@ describe('目录树基线收敛：10 个基线一级 + 末位待分目录', () =
     expect(MOCK_TERTIARY_CATALOG['客厅家具']).toHaveLength(39)
     expect(MOCK_TERTIARY_CATALOG['卧室家具']).toHaveLength(32)
     expect(MOCK_TERTIARY_CATALOG['卧室家具'][0].name).toBe('实木床')
+  })
+
+  it('批2 新增 12 个一级：登记序紧接原 10 项之后、二级数量对齐快照、三级合计 2729 且图标为 PNG 或 📦 无 base64', () => {
+    const names = MOCK_CATEGORIES.map(group => group.name)
+    // 新一级按截图序追加：占位索引 10..21，待分目录仍在末位
+    expect(names.slice(10, 22)).toEqual(BATCH2_GROUPS.map(([name]) => name))
+    expect(names).toHaveLength(22)
+    const subs: string[] = []
+    for (const [name, count] of BATCH2_GROUPS) {
+      const group = MOCK_CATEGORIES.find(entry => entry.name === name)!
+      expect(group.children, name).toHaveLength(count)
+      subs.push(...group.children)
+    }
+    let total = 0
+    let emoji = 0
+    for (const sub of subs) {
+      const options = MOCK_TERTIARY_CATALOG[sub]
+      expect(options, sub).toBeTruthy()
+      expect(options.length, sub).toBeGreaterThan(0)
+      for (const option of options) {
+        expect(option.icon.length, `${sub}/${option.name}`).toBeGreaterThan(0)
+        expect(option.icon.startsWith('data:image'), `${sub}/${option.name}`).toBe(false)
+        if (option.icon === '📦') emoji++
+        else expect(option.icon.endsWith('.png'), `${sub}/${option.name}`).toBe(true)
+      }
+      total += options.length
+    }
+    expect(total).toBe(2729)
+    expect(emoji).toBe(87)
   })
 
   it('三级图标渲染分支兼容 Vite 内联 data URL，不得把 base64 串当文本渲染（源码守卫）', () => {
