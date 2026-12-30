@@ -36,3 +36,9 @@
 - 空态文案：本 tab 空列表走专属分支 `delistedVisible.length === 0` → 标题 `'暂无下架产品'`，说明 `'正式入库中下架的商品会保留原因和时间，可在此恢复为有效商品。'`，**不要**落入通用 `'暂无货盘商品'` 文案。
 - 卡片缺省文案：与 `renderStoredCard` 一致（`'价格待核验'`、`'待评分'`/`分 · 级`、`'待补采'`、`'类目待核实'`、`'—'`），下架原因空值兜底 `'—'`，下架时间空值兜底 `'—'`；原货盘 `GIGACLOUD` 显示为 `'大健云仓'`。
 - 持久化真值源：下架原因、下架时间与下架状态持久化在货盘/仓储存储（主进程 `warehouses.*` 背后的存储），`delistedItems` 只是服务端/主进程快照在 React 内存中的镜像；`query`、`selected`、`checkedKeys`、`batchMode` 为纯界面内存态，重启应用后以重新拉取的 `delistedPallet()` 为准。
+
+## 5. 目录基线收敛与待分目录筛选例外（对第 2 节 `selected` 过滤旧条的例外与补充）
+
+- 适用场景：下架产品页签 `delistedVisible` 的目录树筛选与左侧目录库渲染。
+- 必须统一口径：目录过滤由直接比对 `item.category` 改为 `matchCatalogFilter(item, selected)`——一级匹配先经 `canonicalCatalogCategory` 归一（`五金、工具` 归入 `五金工具`），选「待分目录」命中 `resolveCatalogCategory(item.category) === PENDING_CATEGORY` 的下架商品；其余过滤链（`query`、不读 `batchId`/`status`）保持原口径不变。
+- 禁止事项：不得因删除类目或新增「待分目录」改写商品 `category` 存储值；「待分目录」不展开二级，目录树基线与计数口径同 `warehouse-all` 第 7 节。

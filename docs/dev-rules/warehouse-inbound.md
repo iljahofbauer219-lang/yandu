@@ -34,3 +34,9 @@
 - 空态与按钮文案：无权限标题 `'无入库处理权限'`、说明含 `erp.warehouse.edit`；空列表标题 ``暂无${INBOUND_FILTERS...label}产品``（即暂无待确认产品/暂无已确认产品/暂无已驳回产品），说明 `'各货盘（1688、大健云仓等）选品审批通过或服务器采集池 COLLECTED 的原始产品会集中在这里待确认。'`；`自动分类` busy 时显示 `'类目检索中…'` 并禁用该卡按钮，手动分类提示 `manualHint` 四段文案按选择进度切换。
 - 持久化真值源：`inbound_processing_items` 快照、状态、确认/驳回时间、核心商品词与类目均持久化在入库存储（主进程/服务端，经 `window.desktop.inbound.*` 与 `pallet.saveCoreTerms` 写入）；`autoSuggestions`、`inboundEdit` 草稿、`manualPick` 路径只是内存草稿，刷新/重启后丢弃。已采纳判断 `isSuggestionAdopted` 按快照一/二/三级比对，因此重启后不会重复显示未采纳。
 - 卡片展示事实口径：「查看页面」与主图点击仅在 `warehouseDownloads[wp]?.status === 'DOWNLOADED'` 时可点（`openDownload`），预估总额在 `downloadId` 存在时才取 `warehouseDownloads[downloadId]?.estimatedTotal` 并附 `(含物流费)`，否则 `'待补采'`；`inbound` 行本身不存核心商品词，卡片中/英文产品只认 `coreTermsByWp[item.warehouseProductId]`（由补跑 effect 填充），不要把 `inbound` 行字段臆造出 `coreTermZh` 直接读取。
+
+## 5. 基线目录与待分目录归类口径（对第 2 节「库外类目」判定的例外与补充）
+
+- 适用场景：入库处理页卡片 `assignedInCatalog` 归类判定、`recommendCatalogPath` 推荐范围与手动分类目录树交互。
+- 判定新口径（对「库外类目（不在 `MOCK_CATEGORIES`）」的替换性例外）：已归类判据为 `isCatalogBaselineCategory(snapshot.category)`——`五金、工具`/`办公、文化` 经 `canonicalCatalogCategory` 归一后算基线内；被删 8 类、未知类目与空类目均判为非基线（`assignedInCatalog === false`），走 `recommendCatalogPath` 推荐或手动分类，与「待分目录」虚拟桶对应。
+- 推荐与手动分类约束（必须/禁止）：`recommendCatalogPath` 只在 5 个基线一级类目内匹配，不得再推荐家具、花园与户外等已删分类；手动分类 `manualPick` 时一级草稿 `category` 取 `canonicalCatalogCategory` 归一值，且点「待分目录」不得进入草稿路径（虚拟桶名禁止写库）；自动分类 `catalogTree` 传给主进程后「待分目录」因 `children` 为空天然不进千问候选，无需为其补造子类目。

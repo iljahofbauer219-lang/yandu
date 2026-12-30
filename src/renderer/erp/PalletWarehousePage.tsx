@@ -12,7 +12,7 @@ import { fetchErpCapabilities, fetchErpProducts, type ErpCapabilities } from './
 import { describeDesktopError } from '../../shared/desktopErrorText'
 import { runWithSessionRetry } from '../serverApi'
 import { useSession } from '../SessionGate'
-import { MOCK_CATEGORIES, MOCK_TERTIARY_CATALOG, buildCatalogTree } from './warehouseCatalogData'
+import { MOCK_CATEGORIES, MOCK_TERTIARY_CATALOG, PENDING_CATEGORY, buildCatalogTree, canonicalCatalogCategory, countCatalogCategory, countCatalogSubcategory, isCatalogBaselineCategory, matchCatalogFilter, resolveCatalogCategory } from './warehouseCatalogData'
 import type { InboundCategorySuggestion } from '../../shared/inboundCategorySuggestion'
 
 const HUB_TABS = ['入库处理', '全部产品', '地区货盘', '新品速递', '热销产品', '时节热品', '限时促销', '即将到货', '下架产品'] as const
@@ -43,12 +43,10 @@ const CATEGORY_KEYWORDS: { category: string; subcategory?: string; keywords: str
   { category: '汽车用品', subcategory: '车灯', keywords: ['headlight', 'taillight', 'light bar'] },
   { category: '汽车用品', subcategory: '汽车内饰用品', keywords: ['seat cover', 'car interior', 'floor mat'] },
   { category: '汽摩及配件', subcategory: '电动车配件', keywords: ['hub motor', 'controller', 'battery pack'] },
-  { category: '五金、工具', subcategory: '电动工具', keywords: ['drill', 'grinder', 'power tool'] },
-  { category: '五金、工具', subcategory: '手动工具', keywords: ['wrench', 'screwdriver', 'pliers', 'tool set'] },
-  { category: '花园与户外', keywords: ['garden', 'outdoor', 'patio', 'camping', 'lawn'] },
-  { category: '办公、文化', keywords: ['office', 'stationery', 'notebook', 'pen'] },
-  { category: '居家日用品', keywords: ['kitchen', 'storage', 'household', 'cleaning'] },
-  { category: '家具', keywords: ['furniture', 'sofa', 'table', 'chair', 'bed', 'shelf', 'cabinet'] }
+  { category: '五金工具', subcategory: '电动工具', keywords: ['drill', 'grinder', 'power tool'] },
+  { category: '五金工具', subcategory: '手动工具', keywords: ['wrench', 'screwdriver', 'pliers', 'tool set'] },
+  { category: '办公文化', keywords: ['office', 'stationery', 'notebook', 'pen'] },
+  { category: '居家日用品', keywords: ['kitchen', 'storage', 'household', 'cleaning'] }
 ]
 
 const nameHit = (a: string, b: string) => Boolean(a) && Boolean(b) && (a === b || a.includes(b) || b.includes(a))
@@ -59,7 +57,7 @@ const isSuggestionAdopted = (snapshot: InboundSnapshot, suggestion: InboundCateg
 
 // 两级匹配：先按快照原始一/二/三级类目名对目录做包含匹配，再按标题关键词兜底；三级匹配不到只推荐到二级
 export function recommendCatalogPath(source: { title?: string; category?: string; subcategory?: string; tertiaryCategory?: string }): CatalogPath | null {
-  const cat = (source.category || '').trim()
+  const cat = canonicalCatalogCategory(source.category)
   const sub = (source.subcategory || '').trim()
   const ter = (source.tertiaryCategory || '').trim()
   const groupByName = MOCK_CATEGORIES.find(group => nameHit(group.name, cat))
@@ -383,10 +381,10 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const enterManualPick = (item: InboundProcessingItem) => {
     const snapshot = item.snapshot
     // 草稿起点须是树里可继续点选的节点；库外旧类目（如采集原始「汽配」）不作起点，否则「确定」会原样写回并显示已选齐
-    const group = catalogTree.categories.find(entry => entry.name === snapshot.category)
+    const group = catalogTree.categories.find(entry => entry.name === canonicalCatalogCategory(snapshot.category))
     const known = !!group && group.children.length > 0
     setActiveInboundId(item.id)
-    setManualPick({ id: item.id, path: known ? { category: snapshot.category || '', subcategory: snapshot.subcategory || '', tertiaryCategory: snapshot.tertiaryCategory || '' } : { category: '', subcategory: '', tertiaryCategory: '' } })
+    setManualPick({ id: item.id, path: known ? { category: canonicalCatalogCategory(snapshot.category), subcategory: snapshot.subcategory || '', tertiaryCategory: snapshot.tertiaryCategory || '' } : { category: '', subcategory: '', tertiaryCategory: '' } })
     setInboundNotice(''); setInboundOk('')
   }
 
@@ -434,8 +432,8 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
       .catch(reason => failNotice(reason, '退回入库处理'))
   }
 
-  const countCategory = (name: string) => items.filter(item => item.category === name).length
-  const countSubcategory = (category: string, sub: string) => items.filter(item => item.category === category && item.subcategory === sub).length
+  const countCategory = (name: string) => countCatalogCategory(items, name)
+  const countSubcategory = (category: string, sub: string) => countCatalogSubcategory(items, category, sub)
 
   const regionGroups = [...new Set(items.map(entry => entry.region).filter((region): region is string => Boolean(region)))]
   const activeRegion = selectedRegion && regionGroups.includes(selectedRegion) ? selectedRegion : regionGroups[0] || ''
@@ -447,7 +445,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     const normalized = query.trim().toLocaleLowerCase()
     return base.filter(item => {
       if (scope === 'mine' && hubTab === '地区货盘' && item.region !== activeRegion) return false
-      if (selected !== 'ALL' && item.category !== selected && item.subcategory !== selected && item.tertiaryCategory !== selected) return false
+      if (!matchCatalogFilter(item, selected)) return false
       if (normalized && !`${item.title} ${item.itemCode}`.toLocaleLowerCase().includes(normalized)) return false
       if (scope === 'warehouse' && hubTab === '全部产品') {
         if (membershipFilter === 'ADDED' && !myPalletIds.has(item.warehouseProductId)) return false
@@ -464,7 +462,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const delistedVisible = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
     return delistedItems.filter(item => {
-      if (selected !== 'ALL' && item.category !== selected && item.subcategory !== selected && item.tertiaryCategory !== selected) return false
+      if (!matchCatalogFilter(item, selected)) return false
       if (normalized && !`${item.title} ${item.itemCode}`.toLocaleLowerCase().includes(normalized)) return false
       return true
     })
@@ -581,7 +579,9 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     const scoreGrade = scoreValue === null ? null : Math.round(scoreValue) >= 80 ? 'A' : Math.round(scoreValue) >= 65 ? 'B' : 'C'
     const inventoryText = item.sellableInventory !== null && item.sellableInventory !== undefined ? item.sellableInventory.toLocaleString('zh-CN') : item.salesText?.replace(/^(?:Available\s*Stock|可售库存|库存)\s*[:：]?\s*/i, '') || '待补采'
     const sourceCatalogText = item.sourceCategory ? `${item.sourceCategory} / ${item.sourceSubcategory || '—'} / ${item.sourceTertiaryCategory || '—'}` : '类目待核实'
-    const currentCatalogText = item.category ? `${item.category} / ${item.subcategory || '—'} / ${item.tertiaryCategory || '—'}` : '—'
+    const currentCatalogText = item.category ? `${canonicalCatalogCategory(item.category)} / ${item.subcategory || '—'} / ${item.tertiaryCategory || '—'}` : '—'
+    const inPending = resolveCatalogCategory(item.category) === PENDING_CATEGORY
+    const originCatalogText = item.category ? `${item.category}${item.subcategory ? ` / ${item.subcategory}` : ''}` : '未填写'
     const estimatedTotalText = (item.warehouseProductId ? warehouseDownloads[item.warehouseProductId]?.estimatedTotal : '') || ''
     // 主图与「查看页面」共用同一下载图文页链路：仅 DOWNLOADED 档案可点开
     const downloadId = item.warehouseProductId && warehouseDownloads[item.warehouseProductId]?.status === 'DOWNLOADED' ? item.warehouseProductId : ''
@@ -606,6 +606,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
           <div><dt>可售库存</dt><dd>{inventoryText}</dd></div>
           <div><dt>原始类目</dt><dd title={sourceCatalogText}>{sourceCatalogText}</dd></div>
           <div><dt>货盘类目</dt><dd title={currentCatalogText}>{currentCatalogText}</dd></div>
+          {inPending && <div className="pending-origin-fact"><dt>原类目</dt><dd title={originCatalogText}>{originCatalogText}</dd></div>}
           <div><dt>GIGA Index</dt><dd>{item.gigaIndexText ?? item.gigaIndex ?? '待补采'}</dd></div>
           <div><dt>采集时间</dt><dd>{(item.collectedAt || '').slice(0, 10) || '—'}</dd></div>
           <div><dt>中文产品</dt><dd title={coreZh || ''}>{coreZh || '—'}</dd></div>
@@ -659,13 +660,15 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         <button className={`catalog-all ${selected === 'ALL' ? 'active' : ''}`} onClick={() => { setSelected('ALL'); setSelectedSubcategory('') }}><span>全部产品</span><em>{items.length}</em></button>
         <div className="catalog-tree">
           {catalogTree.categories.map(group => {
-            const open = expanded === group.name
+            const isPending = group.name === PENDING_CATEGORY
+            const open = !isPending && expanded === group.name
             return <div className="catalog-group" key={group.name}>
               <button className={treeActiveClass(group.name, '')} title={group.name} onClick={() => {
+                if (isPending && manualPick) return
                 if (manualPick) { setExpanded(group.name); setSelectedSubcategory(''); setManualPath({ category: group.name, subcategory: '', tertiaryCategory: '' }); return }
                 setSelected(group.name); setExpanded(open ? '' : group.name); setSelectedSubcategory('')
               }}>
-                <i>{open ? '⌄' : '›'}</i><span>{group.name}</span><em>{countCategory(group.name)}</em>
+                <i>{open ? '⌄' : isPending ? '' : '›'}</i><span>{group.name}</span><em>{countCategory(group.name)}</em>
               </button>
               {open && <div>
                 {group.children.map(child => <button key={child} className={treeActiveClass(child, group.name)} title={child} aria-expanded={selectedSubcategory===child} onClick={() => {
@@ -742,7 +745,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
               const snapshot = item.snapshot
               const edit = inboundEdit?.id === item.id ? inboundEdit.draft : null
               const termsDraft = inboundEdit?.id === item.id ? editTerms : null
-              const assignedInCatalog = MOCK_CATEGORIES.some(group => group.name === snapshot.category)
+              const assignedInCatalog = isCatalogBaselineCategory(snapshot.category)
               const rec = assignedInCatalog ? null : recommendCatalogPath(snapshot)
               const scoreValue = snapshot.gigaIndex ?? snapshot.score ?? null
               const scoreGrade = scoreValue === null ? null : Math.round(scoreValue) >= 80 ? 'A' : Math.round(scoreValue) >= 65 ? 'B' : 'C'

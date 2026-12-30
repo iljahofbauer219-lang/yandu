@@ -48,3 +48,11 @@
 - 必须按真实平台仓归属自动带出：大健云仓为单一美国仓货源，上述入库/回写链路在商品尚无 `region` 时必须自动写入 `'美国货盘'`（服务端 `defaultWarehouseRegion` / `resolveWarehouseRegion`），不得再因直落正式仓绕过队列而留下空 `region`；非大健云仓平台（如 1688）仍不默认写 `'美国货盘'`。
 - 手动标记优先且防重审覆盖：商品已有非空 `region`（含正式入库页 `setRegion` 手动标记写入 `payload.region` 的值）必须优先保留，重审 APPROVED 或确认入库时 `upsertSupplyWarehouseProduct` 须以既有 payload 打底（不得从零构造抹掉 `region`、`coreTermZh`、`coreTermEn` 等共享事实），`confirmInboundQueue` 也不得让空 `snapshot.region` 覆盖已有地区。
 - 存量补标与展示口径：历史存量大健云仓 `ACTIVE` 且 `region` 为空的正式仓行经一次性服务端补标后，本机经 `pallet.list` 回源物化到 `pallet_warehouse_items.region` 即显示「美国货盘」；卡片 `item.region || '—'` 的缺省展示兜底仍保留，仅针对非大健云仓或未补标的异常空值，不再把大健云仓空地区视为正常业务状态。
+
+## 7. 目录基线收敛与待分目录虚拟桶（对第 2 节目录筛选与点击旧条的例外与补充）
+
+- 适用场景：货盘仓库与我的货盘共用的 `PalletWarehousePage` 左侧产品目录库（`catalogTree`）、一级/二级计数与存放卡归类展示。
+- 基线与虚拟桶（必须）：一级目录固定为 `MOCK_CATEGORIES` 5 项（`汽车用品`、`汽摩及配件`、`五金工具`、`办公文化`、`居家日用品`）+ 末位 `待分目录`（`PENDING_CATEGORY`，`children: []`）；`buildCatalogTree` 只追加基线类目下的二/三级，禁止再把商品数据里的非基线 `category` 生成一级节点，「待分目录」恒在最后一项。
+- 读取态收敛（必须/不得）：`五金、工具`→`五金工具`、`办公、文化`→`办公文化` 经 `canonicalCatalogCategory` 别名归一；被删 8 类（汽车配件与运输、花园与户外、家具、宠物用品、家居用品与装饰、卫浴与水龙头、照明、旅行用品）及未知/空 `category` 经 `resolveCatalogCategory` 归入 `待分目录`；不得为改目录名或删目录改写商品库 `category` 原字符串或写 SQLite/服务端。
+- 筛选与计数例外（对第 2 节 `selected` 直接匹配旧条）：`visible`/`delistedVisible` 目录过滤统一走 `matchCatalogFilter(item, selected)`（一级比较先过 `canonicalCatalogCategory`，`待分目录` 命中所有 `resolveCatalogCategory` 为兜底桶的商品），计数统一走 `countCatalogCategory`/`countCatalogSubcategory`。
+- 交互与原类目展示例外（对第 2 节通用点击行为）：点「待分目录」只切换筛选、不展开二级，手动分类 `manualPick` 期间点「待分目录」忽略（不得把虚拟桶名写库）；凡 `resolveCatalogCategory(item.category) === PENDING_CATEGORY` 的商品卡，在存放卡「货盘类目」行下方以 `.pending-origin-fact` 琥珀色行显示「原类目」（原始 `category / subcategory`，空则 `未填写`），不限于选中「待分目录」时才显示。

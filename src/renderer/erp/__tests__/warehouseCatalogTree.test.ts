@@ -1,54 +1,116 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { MOCK_CATEGORIES, MOCK_TERTIARY_CATALOG, buildCatalogTree } from '../warehouseCatalogData'
+import {
+  MOCK_CATEGORIES,
+  MOCK_TERTIARY_CATALOG,
+  PENDING_CATEGORY,
+  buildCatalogTree,
+  canonicalCatalogCategory,
+  countCatalogCategory,
+  countCatalogSubcategory,
+  isCatalogBaselineCategory,
+  matchCatalogFilter,
+  resolveCatalogCategory,
+} from '../warehouseCatalogData'
+import { recommendCatalogPath } from '../PalletWarehousePage'
 
-describe('目录树名称单源：静态登记 ∪ 总货盘数据类目', () => {
-  it('空数据源与静态登记逐字一致', () => {
+const BASELINE_ORDER = ['汽车用品', '汽摩及配件', '五金工具', '办公文化', '居家日用品', PENDING_CATEGORY]
+const REMOVED_TOP_CATEGORIES = ['汽车配件与运输', '花园与户外', '家具', '宠物用品', '家居用品与装饰', '卫浴与水龙头', '照明', '旅行用品']
+
+describe('目录树基线收敛：5 个基线一级 + 末位待分目录', () => {
+  it('静态基线为 5 项新名，旧名与被删项均不在表内', () => {
+    expect(MOCK_CATEGORIES.map(group => group.name)).toEqual(BASELINE_ORDER.slice(0, 5))
+    for (const name of REMOVED_TOP_CATEGORIES) expect(MOCK_CATEGORIES.some(group => group.name === name)).toBe(false)
+    expect(canonicalCatalogCategory('五金、工具')).toBe('五金工具')
+    expect(canonicalCatalogCategory('办公、文化')).toBe('办公文化')
+  })
+
+  it('空数据源也返回基线 5 项 + 末位待分目录，待分目录无二级', () => {
     const tree = buildCatalogTree([])
-    expect(tree.categories).toEqual(MOCK_CATEGORIES)
+    expect(tree.categories.map(group => group.name)).toEqual(BASELINE_ORDER)
+    expect(tree.categories[tree.categories.length - 1]).toEqual({ name: PENDING_CATEGORY, children: [] })
     expect(tree.tertiary).toEqual(MOCK_TERTIARY_CATALOG)
   })
 
-  it('数据新增一/二/三级类目按首现序追加', () => {
-    const tree = buildCatalogTree([
+  it('被删类目与未知类目不再生成数据派生一级节点，旧名也不产生双节点', () => {
+    const sources = [
+      ...REMOVED_TOP_CATEGORIES.map(category => ({ category, subcategory: '零部件', tertiaryCategory: '绞盘' })),
+      { category: '五金、工具', subcategory: '电动工具', tertiaryCategory: '电钻' },
+      { category: '办公、文化', subcategory: '书写工具' },
       { category: '砚都定制类目', subcategory: '定制二级', tertiaryCategory: '定制三级' },
-      { category: '砚都定制类目', subcategory: '定制二级乙' }
+      { category: '  ', subcategory: '空白类目二级' },
+      {},
+    ]
+    const tree = buildCatalogTree(sources)
+    expect(tree.categories.map(group => group.name)).toEqual(BASELINE_ORDER)
+    expect(tree.categories.find(group => group.name === PENDING_CATEGORY)?.children).toEqual([])
+  })
+
+  it('基线类目的二级/三级仍按数据首现序追加且不重复', () => {
+    const staticSubs = MOCK_CATEGORIES.find(group => group.name === '汽车用品')!.children.length
+    const staticCount = (MOCK_TERTIARY_CATALOG['车身及附件'] || []).length
+    const tree = buildCatalogTree([
+      { category: '汽车用品', subcategory: '定制汽车配件', tertiaryCategory: '定制三级' },
+      { category: '汽车用品', subcategory: '定制汽车配件', tertiaryCategory: '定制三级' },
     ])
-    const appended = tree.categories[tree.categories.length - 1]
-    expect(appended.name).toBe('砚都定制类目')
-    expect(appended.children).toEqual(['定制二级', '定制二级乙'])
-    const tertiary = tree.tertiary['定制二级'] || []
-    expect(tertiary.map(option => option.name)).toContain('定制三级')
-    expect((tertiary.find(option => option.name === '定制三级') || { icon: '' }).icon.endsWith('.png')).toBe(true)
+    const group = tree.categories.find(entry => entry.name === '汽车用品')!
+    expect(group.children).toHaveLength(staticSubs + 1)
+    const options = tree.tertiary['定制汽车配件'] || []
+    expect(options.map(option => option.name)).toEqual(['定制三级'])
+    expect(options[0].icon.endsWith('.png')).toBe(true)
+    expect((tree.tertiary['车身及附件'] || []).length).toBe(staticCount)
   })
 
-  it('与静态表同名不重复登记', () => {
-    const tree = buildCatalogTree([{ category: '家具', subcategory: '卧室家具', tertiaryCategory: '高架床' }])
-    expect(tree.categories).toHaveLength(MOCK_CATEGORIES.length)
-    const furniture = tree.categories.find(group => group.name === '家具')
-    expect((furniture?.children || []).filter(child => child === '卧室家具')).toHaveLength(1)
-    const options = tree.tertiary['卧室家具'] || []
-    expect(options.filter(option => option.name === '高架床')).toHaveLength(1)
+  it('一级归类判定与计数按收敛口径：旧名归新名，被删/空/未知归待分目录', () => {
+    const items = [
+      { category: '家具' },
+      { category: '汽车配件与运输' },
+      { category: '五金、工具' },
+      { category: '五金工具' },
+      { category: '' },
+      {},
+      { category: '陌生新类目' },
+      { category: '汽车用品' },
+    ]
+    expect(isCatalogBaselineCategory('五金、工具')).toBe(true)
+    expect(isCatalogBaselineCategory('家具')).toBe(false)
+    expect(resolveCatalogCategory('家具')).toBe(PENDING_CATEGORY)
+    expect(countCatalogCategory(items, '五金工具')).toBe(2)
+    expect(countCatalogCategory(items, '汽车用品')).toBe(1)
+    expect(countCatalogCategory(items, PENDING_CATEGORY)).toBe(5)
+    expect(countCatalogCategory(items, '五金、工具')).toBe(0)
+    expect(countCatalogSubcategory([{ category: '五金、工具', subcategory: '电动工具' }], '五金工具', '电动工具')).toBe(1)
   })
 
-  it('静态二级下数据新增三级追加在登记序之后', () => {
-    const staticCount = (MOCK_TERTIARY_CATALOG['卧室家具'] || []).length
-    const tree = buildCatalogTree([{ category: '家具', subcategory: '卧室家具', tertiaryCategory: '定制床' }])
-    const options = tree.tertiary['卧室家具'] || []
-    expect(options).toHaveLength(staticCount + 1)
-    expect(options[options.length - 1].name).toBe('定制床')
+  it('matchCatalogFilter：ALL 全量、待分目录命中兜底商品、旧名商品能被新名一级命中', () => {
+    const items = [
+      { category: '家具', subcategory: '卧室家具' },
+      { category: '五金、工具', subcategory: '电动工具' },
+      { category: '汽车用品', subcategory: '车灯' },
+      { category: '' },
+    ]
+    expect(items.filter(item => matchCatalogFilter(item, 'ALL'))).toHaveLength(4)
+    expect(items.filter(item => matchCatalogFilter(item, PENDING_CATEGORY)).map(item => item.category)).toEqual(['家具', ''])
+    expect(items.filter(item => matchCatalogFilter(item, '五金工具'))).toEqual([items[1]])
+    expect(items.filter(item => matchCatalogFilter(item, '车灯'))).toEqual([items[2]])
   })
 
-  it('空白类目名被忽略', () => {
-    const tree = buildCatalogTree([{ category: '  ', subcategory: '', tertiaryCategory: '' }, {}])
-    expect(tree.categories).toEqual(MOCK_CATEGORIES)
+  it('推荐路径只产出基线一级类目，不再推荐已删的家具/花园与户外', () => {
+    expect(recommendCatalogPath({ category: '五金、工具', subcategory: '电动工具' })?.category).toBe('五金工具')
+    expect(recommendCatalogPath({ category: '家具', subcategory: '卧室家具' })?.category ?? '').not.toBe('家具')
+    expect(recommendCatalogPath({ title: 'wooden furniture chair', category: '' })?.category ?? '').not.toBe('家具')
+    expect(recommendCatalogPath({ title: 'garden camping tent', category: '花园与户外' })?.category ?? '').not.toBe('花园与户外')
   })
 
-  it('两页目录面板同读单源：页面渲染树只准走 catalogTree（源码守卫）', () => {
+  it('两页目录面板同读单源：页面筛选与归类判定走共享收敛函数（源码守卫）', () => {
     const page = readFileSync(path.resolve(process.cwd(), 'src/renderer/erp/PalletWarehousePage.tsx'), 'utf8')
     expect(page).toContain('buildCatalogTree(masterItems)')
     expect(page).toContain('catalogTree.categories.map')
     expect(page).not.toContain('MOCK_CATEGORIES.map')
+    expect(page).not.toContain('MOCK_CATEGORIES.some')
+    expect(page).toContain('const assignedInCatalog = isCatalogBaselineCategory(snapshot.category)')
+    expect(page).toContain('if (!matchCatalogFilter(item, selected)) return false')
+    expect(page).toContain('className="pending-origin-fact"')
   })
 })

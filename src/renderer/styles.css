@@ -139,6 +139,8 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .candidate-source-facts>div { min-width:0; display:grid; grid-template-columns:57px minmax(0,1fr); align-items:baseline; gap:6px; }
 .candidate-source-facts dt { color:#8a948f; }
 .candidate-source-facts dd { min-width:0; margin:0; overflow:hidden; color:#4d5b55; font-weight:650; white-space:nowrap; text-overflow:ellipsis; }
+.candidate-source-facts>div.pending-origin-fact dt { color:#92600a; font-weight:700; }
+.candidate-source-facts>div.pending-origin-fact dd { color:#92600a; }
 .supply-source-card .product-tags { margin:8px 0; }
 .supply-source-card .candidate-next-actions { grid-template-columns:repeat(auto-fit, minmax(64px, 1fr)); }
 .supply-source-card .candidate-delete { color:#a33b3b; background:#fff7f6; border-color:#edc5c2; }

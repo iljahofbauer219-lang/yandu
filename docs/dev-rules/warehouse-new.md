@@ -34,3 +34,9 @@
 - 移出个人货盘成功文案：点 `已加入` 移出时 `okNotice` 显示 ``已打回货盘仓库待选：${n} 个产品已移出我的货盘，可在货盘仓库·全部产品重新加入``（横幅类 `erp-banner erp-banner-ok`）；注意新品 tab 移除后该商品仍在本页 `items` 中（`myPalletIds` 更新使按钮变回「加入我的货盘」），只是不再属于个人货盘。
 - 卡片字段展示口径：与 `renderStoredCard` 一致（价格缺 `'价格待核验'`、评分缺 `'待评分'`、库存/预估总额/物流费缺 `'待补采'`、原始类目缺 `'类目待核实'`、核心商品词缺 `'—'`）；`storedAt` 不直接作为「采集时间」展示——卡片「采集时间」一行取的是 `(item.collectedAt || '').slice(0, 10) || '—'`，两者不要混淆。
 - 持久化边界：新品归属完全由持久化的 `storedAt` 字段派生，不单独落库「新品表」；`warehouses.downloads()` 与 `coreTerms` 结果落主进程/服务端存储，`query`/`selected`/`batchId`/`status`/`batchMode` 等筛选与勾选 state 均为纯内存态，刷新或重启后重置。
+
+## 5. 目录基线收敛与待分目录筛选例外（对第 2 节 `selected` 过滤旧条的例外与补充）
+
+- 适用场景：新品速递页签 `visible` 在 7 天窗口后的目录树筛选与左侧目录库渲染。
+- 必须统一口径：7 天窗口与 `storedAt` 降序逻辑不变，之后的目录过滤由直接比对 `item.category` 改为 `matchCatalogFilter(item, selected)`（旧名 `canonicalCatalogCategory` 归一、`待分目录` 命中所有非基线/空 `category` 商品），`query` 过滤不变。
+- 禁止事项：不得为目录收敛改写 `category` 或 `storedAt` 存储值；目录树基线、「待分目录」钉末位且无二级、原类目提示行口径同 `warehouse-all` 第 7 节。

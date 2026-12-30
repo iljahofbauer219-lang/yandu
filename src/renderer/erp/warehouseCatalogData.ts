@@ -962,12 +962,34 @@ import iconOfficeMonitorHeadphone from '../assets/pallet-warehouse-mock/tertiary
 export const MOCK_CATEGORIES: { name: string; children: string[] }[] = [
   { name: '汽车用品', children: ['汽车内饰用品', '车身及附件', '外饰/改装/配件', '摩托车配附件', '车载电器', '车灯', '美容养护', '影音导航', '安全/应急/自驾', '座垫脚垫', '电动车', '汽车内饰改装', '汽车配件', '整车'] },
   { name: '汽摩及配件', children: ['发动系统', '电动车配件', '车用仪表', '电源、点火系统', '冷却系统', '行走系统', '制动系统', '传动系统', '转向系统', '库存汽摩配件', '电动车控制器', '摩托车', '商用车', '汽摩产品制造设备', '汽车维修设备', '专用汽车', '乘用车', '加油站设备', '汽摩及配件项目合作', '停车场设备', '汽摩及配件代理加盟', '二手汽车', 'LED车灯'] },
-  { name: '五金、工具', children: ['紧固件、连接件', '电动工具', '园林五金工具', '通用五金配件', '维护工具', '磨具磨料', '组合工具', '手动扳手', '手动工具', '工具耗材', '钳类工具', '泵', '仓储设备', '刀', '工具刷', '运输搬运设备', '手动螺丝刀', '阀门', '气焊、气割器材', '塑料加工', '钳工工具', '管道及配件', '工艺礼品五金', '钳工工作台', '模型、手板', '减速机、变速机', '库存五金、工具', '3D打印机', '模具标准件', '离合器', '防爆工具', '量仪', '刃具', '电子焊接工具', '办公文教五金', '制动器', '作业平台', '五金工具项目合作', '适老工具'] },
-  { name: '花园与户外', children: [] },
-  { name: '办公、文化', children: ['工艺品', '气氛、布置用品', '书写工具', '学习文具', '仿真园艺', '钥匙配饰', '纸品本册', '圣诞用品', '美术、书法、绘图用品', '办公收纳', '展示用品', '装订、胶粘、桌面用品', '节庆用品', '办公设备', '商务礼品', '婚庆用品', '手账', '乐器', '行政用品', '创意礼品', '工艺摆件', '办公用纸', '文化用品', '动漫/影视/明星周边', '财务用品', '宗教用品', '耗材', '书籍、出版物', '聚会/魔术/演出用品', '祭祀/殡葬用品', '教学模型、器材', '民间工艺品', '工艺品配件', '邮票/钱币/纪念币', '实验室用品', '古董/古玩/收藏', '学习类电子产品', '春节用品', '乐器配件', '西洋乐器', '民族乐器', 'MIDI乐器/电脑音乐'] },
+  { name: '五金工具', children: ['紧固件、连接件', '电动工具', '园林五金工具', '通用五金配件', '维护工具', '磨具磨料', '组合工具', '手动扳手', '手动工具', '工具耗材', '钳类工具', '泵', '仓储设备', '刀', '工具刷', '运输搬运设备', '手动螺丝刀', '阀门', '气焊、气割器材', '塑料加工', '钳工工具', '管道及配件', '工艺礼品五金', '钳工工作台', '模型、手板', '减速机、变速机', '库存五金、工具', '3D打印机', '模具标准件', '离合器', '防爆工具', '量仪', '刃具', '电子焊接工具', '办公文教五金', '制动器', '作业平台', '五金工具项目合作', '适老工具'] },
+  { name: '办公文化', children: ['工艺品', '气氛、布置用品', '书写工具', '学习文具', '仿真园艺', '钥匙配饰', '纸品本册', '圣诞用品', '美术、书法、绘图用品', '办公收纳', '展示用品', '装订、胶粘、桌面用品', '节庆用品', '办公设备', '商务礼品', '婚庆用品', '手账', '乐器', '行政用品', '创意礼品', '工艺摆件', '办公用纸', '文化用品', '动漫/影视/明星周边', '财务用品', '宗教用品', '耗材', '书籍、出版物', '聚会/魔术/演出用品', '祭祀/殡葬用品', '教学模型、器材', '民间工艺品', '工艺品配件', '邮票/钱币/纪念币', '实验室用品', '古董/古玩/收藏', '学习类电子产品', '春节用品', '乐器配件', '西洋乐器', '民族乐器', 'MIDI乐器/电脑音乐'] },
   { name: '居家日用品', children: ['居家日用', '挡风、遮阳、防雨工具', '打火机及烟具', '酒店用品', '秤', '保暖贴/怀炉/保暖用品', 'USB新奇特', '收纳用品', '清洁用具', '厨房日用'] },
-  { name: '家具', children: ['卧室家具', '客厅家具', '电竞家具'] },
 ]
+
+export const PENDING_CATEGORY = '待分目录'
+
+// 旧一级类目名 → 基线新名：读取时收敛，不改商品库内 category 字符串
+export const CATALOG_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
+  '五金、工具': '五金工具',
+  '办公、文化': '办公文化',
+}
+
+export const canonicalCatalogCategory = (raw?: string | null): string => {
+  const name = (raw || '').trim()
+  return CATALOG_CATEGORY_ALIASES[name] || name
+}
+
+export const isCatalogBaselineCategory = (raw?: string | null): boolean => {
+  const name = canonicalCatalogCategory(raw)
+  return !!name && MOCK_CATEGORIES.some(group => group.name === name)
+}
+
+/** 库内原一级类目 → 收敛后一级类目：空值、已下线类目、未知类目一律落「待分目录」 */
+export const resolveCatalogCategory = (raw?: string | null): string => {
+  const canonical = canonicalCatalogCategory(raw)
+  return isCatalogBaselineCategory(canonical) ? canonical : PENDING_CATEGORY
+}
 
 // 三级类目目录（flyout 图标网格唯一来源）：家具沿用 mock 商品三级；汽车内饰用品对照 1688 汽车用品三级类目建设
 export const MOCK_TERTIARY_CATALOG: Record<string, { name: string; icon: string }[]> = {
@@ -1477,22 +1499,19 @@ export type CatalogTree = { categories: { name: string; children: string[] }[]; 
 const DEFAULT_TERTIARY_ICON = iconOtherInterior
 
 /**
- * 目录树名称唯一来源：静态登记表 ∪ 总货盘商品携带的一/二/三级类目。
+ * 目录树名称唯一来源：基线静态登记表；库外/已下线一级类目不再生成数据派生节点，统一收敛到末位「待分目录」。
  * 货盘仓库与我的货盘两页必须同读本函数结果（我的货盘侧传入的也是总货盘商品），
- * 保证任一侧类目名称变化时两页红框目录面板同步呈现；顺序=静态登记序+数据首现序，确定可断言。
+ * 保证任一侧类目名称变化时两页目录面板同步呈现；顺序=基线登记序，「待分目录」恒为末位。
  */
 export function buildCatalogTree(sources: readonly { category?: string; subcategory?: string; tertiaryCategory?: string }[]): CatalogTree {
   const categories = MOCK_CATEGORIES.map(group => ({ name: group.name, children: [...group.children] }))
   const tertiary: Record<string, { name: string; icon: string }[]> = {}
   for (const [sub, options] of Object.entries(MOCK_TERTIARY_CATALOG)) tertiary[sub] = options.map(option => ({ ...option }))
   for (const source of sources) {
-    const category = (source.category || '').trim()
-    if (!category) continue
-    let group = categories.find(entry => entry.name === category)
-    if (!group) {
-      group = { name: category, children: [] }
-      categories.push(group)
-    }
+    const category = canonicalCatalogCategory(source.category)
+    if (!isCatalogBaselineCategory(category)) continue
+    const group = categories.find(entry => entry.name === category)
+    if (!group) continue
     const subcategory = (source.subcategory || '').trim()
     if (subcategory && !group.children.includes(subcategory)) group.children.push(subcategory)
     const tertiaryCategory = (source.tertiaryCategory || '').trim()
@@ -1501,5 +1520,23 @@ export function buildCatalogTree(sources: readonly { category?: string; subcateg
       if (!options.some(option => option.name === tertiaryCategory)) options.push({ name: tertiaryCategory, icon: DEFAULT_TERTIARY_ICON })
     }
   }
+  categories.push({ name: PENDING_CATEGORY, children: [] })
   return { categories, tertiary }
+}
+
+/** 目录筛选：selected='ALL' 全部；selected='待分目录' 命中全部收敛为待分目录的商品；其余按一级（收敛后）/二级/三级名匹配 */
+export function matchCatalogFilter(item: { category?: string; subcategory?: string; tertiaryCategory?: string }, selected: string): boolean {
+  if (selected === 'ALL') return true
+  if (selected === PENDING_CATEGORY) return resolveCatalogCategory(item.category) === PENDING_CATEGORY
+  return canonicalCatalogCategory(item.category) === selected || item.subcategory === selected || item.tertiaryCategory === selected
+}
+
+export function countCatalogCategory(items: readonly { category?: string }[], name: string): number {
+  return name === PENDING_CATEGORY
+    ? items.filter(item => resolveCatalogCategory(item.category) === PENDING_CATEGORY).length
+    : items.filter(item => canonicalCatalogCategory(item.category) === name).length
+}
+
+export function countCatalogSubcategory(items: readonly { category?: string; subcategory?: string }[], category: string, sub: string): number {
+  return items.filter(item => canonicalCatalogCategory(item.category) === category && (item.subcategory || '') === sub).length
 }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { hubTabsForScope } from '../PalletWarehousePage'
+import { matchCatalogFilter } from '../warehouseCatalogData'
 
 describe('入库处理紧凑工具栏', () => {
   const source = readFileSync('src/renderer/erp/PalletWarehousePage.tsx', 'utf8')
@@ -20,12 +21,21 @@ describe('入库处理紧凑工具栏', () => {
   })
 })
 
+const FILTER_PARAM_NAMES = ['items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', 'sentFilter', 'ebaySentIds', 'activeRegion']
+
+// 抽取源码 visible 函数体执行：注入共享目录筛选函数，避免把依赖闭包写进测试
+function makeCatalogFilter(body: string, arity: number) {
+  const params = FILTER_PARAM_NAMES.slice(0, arity)
+  const fn = new Function(...params, 'matchCatalogFilter', body.replace(' as PalletWarehouseItem[]', ''))
+  return (...args: unknown[]) => fn(...params.map((_, index) => args[index]), matchCatalogFilter)
+}
+
 describe('全部货源加入状态筛选', () => {
   const source = readFileSync('src/renderer/erp/PalletWarehousePage.tsx', 'utf8')
   it('全部产品按真实加入关系筛选，并与搜索和目录联动', () => {
     const body = source.match(/const visible = useMemo\(\(\) => \{([\s\S]*?)\n  \}, \[/)?.[1]
     expect(body).toBeTruthy()
-    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', 'sentFilter', 'ebaySentIds', body!.replace(' as PalletWarehouseItem[]', ''))
+    const filter = makeCatalogFilter(body!, 9)
     const items = [{ id: 'a', warehouseProductId: 'wp-a', title: '商品甲', itemCode: 'A', category: '家具' }, { id: 'b', warehouseProductId: 'wp-b', title: '商品乙', itemCode: 'B', category: '汽车' }]
     const ids = new Set(['wp-a'])
     const run = (mode: string, query = '', selected = 'ALL', scope = 'warehouse') => filter(items, '全部产品', selected, query, scope, mode, ids).map((i: { id: string }) => i.id)
@@ -55,7 +65,7 @@ describe('我的货盘抄送状态筛选', () => {
   const source = readFileSync('src/renderer/erp/PalletWarehousePage.tsx', 'utf8')
   it('按送入eBay真实记录筛选，支持搜索目录及状态更新', () => {
     const body = source.match(/const visible = useMemo\(\(\) => \{([\s\S]*?)\n  \}, \[/)?.[1]
-    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', 'sentFilter', 'ebaySentIds', body!.replace(' as PalletWarehouseItem[]', ''))
+    const filter = makeCatalogFilter(body!, 9)
     const items = [{ id: 'a', warehouseProductId: 'wp-a', title: '商品甲', itemCode: 'A', category: '家具' }, { id: 'b', warehouseProductId: 'wp-b', title: '商品乙', itemCode: 'B', category: '汽车' }]
     const ids = new Set(['wp-a'])
     const run = (mode: string, query = '', selected = 'ALL', scope = 'mine', sentIds: Set<string> | undefined = ids) => filter(items, '全部产品', selected, query, scope, 'ALL', new Set(), mode, sentIds).map((item: { id: string }) => item.id)
@@ -93,7 +103,7 @@ describe('我的地区货盘工具栏', () => {
   })
   it('地区结果与搜索目录联动且批量操作共用结果', () => {
     const body = source.match(/const visible = useMemo\(\(\) => \{([\s\S]*?)\n  \}, \[/)?.[1]
-    const filter = new Function('items', 'hubTab', 'selected', 'query', 'scope', 'membershipFilter', 'myPalletIds', 'sentFilter', 'ebaySentIds', 'activeRegion', body!.replace(' as PalletWarehouseItem[]', ''))
+    const filter = makeCatalogFilter(body!, 10)
     const items = [{ id: 'a', title: '商品甲', itemCode: 'A', category: '汽车', region: '美国货盘' }, { id: 'b', title: '商品乙', itemCode: 'B', category: '家具', region: '英国货盘' }]
     const run = (region: string, query = '', category = 'ALL') => filter(items, '地区货盘', category, query, 'mine', 'ALL', new Set(), 'ALL', new Set(), region)
     expect(run('美国货盘')).toEqual([items[0]])

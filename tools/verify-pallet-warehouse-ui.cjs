@@ -98,7 +98,7 @@ const HOME_CATS = [
   ['厨房日用', 10, 'kitchen']
 ]
 
-// 五金、工具 39 个二级类目：[名称, 三级登记数, 截图 slug（仅 3 类出图）]
+// 五金工具（原五金、工具）39 个二级类目：[名称, 三级登记数, 截图 slug（仅 3 类出图）]
 const HW_CATS = [
   ['紧固件、连接件', 11, 'fastener'],
   ['电动工具', 6, 'power'],
@@ -141,7 +141,7 @@ const HW_CATS = [
   ['适老工具', 8, '']
 ]
 
-// 办公、文化 42 个二级类目：[名称, 三级登记数(6), 截图 slug（仅 3 类出图）]
+// 办公文化（原办公、文化）42 个二级类目：[名称, 三级登记数(6), 截图 slug（仅 3 类出图）]
 const OFFICE_CATS = [
   ['工艺品', 6, ''],
   ['气氛、布置用品', 6, ''],
@@ -247,9 +247,9 @@ const OFFICE_CATS = [
     assert('左栏副标题与参考图一致', await page.getByText('大健云仓三级目录 · 支持人工调整', { exact: true }).isVisible())
     const allRow = page.locator('.catalog-all')
     assert('全部产品计数 2', (await allRow.innerText()).includes('2'))
-    const furnitureRow = page.locator('.catalog-group button', { hasText: '家具' }).first()
-    assert('家具计数 2', (await furnitureRow.innerText()).includes('2'))
-    assert('零计数类目存在（花园与户外 0）', (await page.locator('.catalog-group button', { hasText: '花园与户外' }).first().innerText()).includes('0'))
+    const pendingRow = page.locator('.catalog-group > button', { hasText: '待分目录' }).first()
+    assert('待分目录计数 2（种子家具商品收敛进来）', (await pendingRow.innerText()).trim().endsWith('2'))
+    assert('基线一级汽车用品计数 0', (await page.locator('.catalog-group > button', { hasText: '汽车用品' }).first().innerText()).trim().endsWith('0'))
 
     // 黄区：heading / switch / chips / 卡片
     assert('右栏 heading 小标 货盘仓库', await page.getByText('货盘仓库', { exact: true }).first().isVisible())
@@ -282,21 +282,18 @@ const OFFICE_CATS = [
     await page.waitForTimeout(300)
     assert('切回全部产品恢复 2 卡', await page.locator('.product-card').count() === 2)
 
-    // 交互：类目过滤
-    await page.locator('.catalog-group button', { hasText: '花园与户外' }).first().click()
+    // 交互：类目过滤（待分目录虚拟桶：钉末位、无二级、显示原类目）
+    await page.locator('.catalog-group > button', { hasText: '汽车用品' }).first().click()
     await page.waitForTimeout(300)
-    assert('零计数类目显示空态', await page.locator('.empty-state').isVisible())
-    await furnitureRow.click()
+    assert('零计数基线类目显示空态', await page.locator('.empty-state').isVisible())
+    await pendingRow.click()
     await page.waitForTimeout(300)
-    assert('家具类目恢复 2 卡', await page.locator('.product-card').count() === 2)
-    assert('家具展开二级子项', await page.locator('.catalog-group > div button').count() === 3)
-    assert('三级 flyout 展示', await page.locator('.tertiary-flyout').isVisible())
-    assert('flyout 标题为首个二级类目', (await page.locator('.tertiary-flyout > div:first-child > b').innerText()) === '卧室家具')
-    assert('flyout 三级选项 7 个', await page.locator('.tertiary-icon-grid button').count() === 7)
-    await page.locator('.tertiary-icon-grid button', { hasText: '高架床' }).click()
+    assert('待分目录显示 2 张原家具商品卡', await page.locator('.product-card').count() === 2)
+    assert('待分目录商品卡显示原类目提示', (await page.locator('.pending-origin-fact').first().innerText()).includes('家具'))
+    assert('待分目录不展开二级也不弹三级', await page.locator('.catalog-group > div button').count() === 0 && await page.locator('.tertiary-flyout').count() === 0)
+    await allRow.click()
     await page.waitForTimeout(300)
-    assert('三级类目过滤为 1 卡', await page.locator('.product-card').count() === 1)
-    assert('三级选中后 flyout 关闭', await page.locator('.tertiary-flyout').count() === 0)
+    assert('回全部产品时兜底商品仍标注原类目', await page.locator('.pending-origin-fact').count() === 2)
 
     // 汽车用品类目体系：一级 → 14 二级 → 汽车内饰用品 35 三级图标
     const autoRow = page.locator('.catalog-group button', { hasText: '汽车用品' }).first()
@@ -379,12 +376,12 @@ const OFFICE_CATS = [
       if (catSlug) await page.screenshot({ path: path.join(ARTIFACTS, `09-home-${catSlug}.png`) })
     }
 
-    // 五金、工具一级类目：39 二级 + 三级图标循环
-    const hwRow = page.locator('.catalog-group button', { hasText: '五金、工具' }).first()
-    assert('一级五金、工具存在且计数 0', (await hwRow.innerText()).trim().endsWith('0'))
+    // 五金工具一级类目（改名后）：39 二级 + 三级图标循环
+    const hwRow = page.locator('.catalog-group > button', { hasText: '五金工具' }).first()
+    assert('一级五金工具存在且计数 0', (await hwRow.innerText()).trim().endsWith('0'))
     await hwRow.click()
     await page.waitForTimeout(300)
-    assert('五金、工具展开 39 个二级', await page.locator('.catalog-group > div button').count() === 39)
+    assert('五金工具展开 39 个二级', await page.locator('.catalog-group > div button').count() === 39)
     for (const [catName, catCount, catSlug] of HW_CATS) {
       await page.locator('.catalog-group > div button span').filter({ hasText: new RegExp(`^${catName}$`) }).first().click()
       await page.waitForTimeout(250)
@@ -394,12 +391,12 @@ const OFFICE_CATS = [
       if (catSlug) await page.screenshot({ path: path.join(ARTIFACTS, `10-hw-${catSlug}.png`) })
     }
 
-    // 办公、文化一级类目：42 二级 + 三级图标循环
-    const officeRow = page.locator('.catalog-group button', { hasText: '办公、文化' }).first()
-    assert('一级办公、文化存在且计数 0', (await officeRow.innerText()).trim().endsWith('0'))
+    // 办公文化一级类目（改名后）：42 二级 + 三级图标循环
+    const officeRow = page.locator('.catalog-group > button', { hasText: '办公文化' }).first()
+    assert('一级办公文化存在且计数 0', (await officeRow.innerText()).trim().endsWith('0'))
     await officeRow.click()
     await page.waitForTimeout(300)
-    assert('办公、文化展开 42 个二级', await page.locator('.catalog-group > div button').count() === 42)
+    assert('办公文化展开 42 个二级', await page.locator('.catalog-group > div button').count() === 42)
     for (const [catName, catCount, catSlug] of OFFICE_CATS) {
       await page.locator('.catalog-group > div button span').filter({ hasText: new RegExp(`^${catName}$`) }).first().click()
       await page.waitForTimeout(250)
@@ -410,14 +407,14 @@ const OFFICE_CATS = [
     }
 
     // 已删除一级类目不再显示（红框删除项）
-    const REMOVED_CATS = ['健身与运动', '卫浴与水龙头', '厨房用品', '宠物用品', '玩具', '照明', '家居用品与装饰', '旅行用品']
+    const REMOVED_CATS = ['健身与运动', '卫浴与水龙头', '厨房用品', '宠物用品', '玩具', '照明', '家居用品与装饰', '旅行用品', '家具', '花园与户外', '汽车配件与运输', '五金、工具', '办公、文化']
     for (const name of REMOVED_CATS) {
       assert(`已删除类目 ${name} 不再显示`, await page.locator('.catalog-group button', { hasText: name }).count() === 0)
     }
 
     // 一级类目顺序断言（用户指定顺序）
     const catOrder = await page.locator('.catalog-group > button').evaluateAll(btns => btns.map(b => (b.querySelector('span')?.textContent || '').trim()))
-    assert('一级类目顺序为指定 7 项顺序', JSON.stringify(catOrder) === JSON.stringify(['汽车用品', '汽摩及配件', '五金、工具', '花园与户外', '办公、文化', '居家日用品', '家具']))
+    assert('一级类目顺序为 5 个基线项 + 末位待分目录', JSON.stringify(catOrder) === JSON.stringify(['汽车用品', '汽摩及配件', '五金工具', '办公文化', '居家日用品', '待分目录']))
 
     // 交互：搜索过滤
     await allRow.click()
