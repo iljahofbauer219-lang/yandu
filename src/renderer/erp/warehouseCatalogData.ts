@@ -483,34 +483,8 @@ import iconHomeUsbCooler from '../assets/pallet-warehouse-mock/tertiary/home-usb
 import iconHomeUsbOther from '../assets/pallet-warehouse-mock/tertiary/home-usb-other.png'
 import iconHomeStorageBox from '../assets/pallet-warehouse-mock/tertiary/home-storage-box.png'
 import iconHomeStorageBasket from '../assets/pallet-warehouse-mock/tertiary/home-storage-basket.png'
-import iconHomeStorageBag from '../assets/pallet-warehouse-mock/tertiary/home-storage-bag.png'
-import iconHomeStorageShelf from '../assets/pallet-warehouse-mock/tertiary/home-storage-shelf.png'
-import iconHomeClosetDivider from '../assets/pallet-warehouse-mock/tertiary/home-closet-divider.png'
 import iconHomeDeskOrganizer from '../assets/pallet-warehouse-mock/tertiary/home-desk-organizer.png'
-import iconHomeShoeBox from '../assets/pallet-warehouse-mock/tertiary/home-shoe-box.png'
-import iconHomeKitchenRack from '../assets/pallet-warehouse-mock/tertiary/home-kitchen-rack.png'
-import iconHomeBathroomStorage from '../assets/pallet-warehouse-mock/tertiary/home-bathroom-storage.png'
-import iconHomeStorageOther from '../assets/pallet-warehouse-mock/tertiary/home-storage-other.png'
-import iconHomeMop from '../assets/pallet-warehouse-mock/tertiary/home-mop.png'
-import iconHomeBroom from '../assets/pallet-warehouse-mock/tertiary/home-broom.png'
-import iconHomeCloth from '../assets/pallet-warehouse-mock/tertiary/home-cloth.png'
-import iconHomeCleanBrush from '../assets/pallet-warehouse-mock/tertiary/home-clean-brush.png'
-import iconHomeGlassSqueegee from '../assets/pallet-warehouse-mock/tertiary/home-glass-squeegee.png'
-import iconHomeToiletBrush from '../assets/pallet-warehouse-mock/tertiary/home-toilet-brush.png'
-import iconHomeTrashBin from '../assets/pallet-warehouse-mock/tertiary/home-trash-bin.png'
-import iconHomeCleanGloves from '../assets/pallet-warehouse-mock/tertiary/home-clean-gloves.png'
-import iconHomeDuster from '../assets/pallet-warehouse-mock/tertiary/home-duster.png'
-import iconHomeCleanOther from '../assets/pallet-warehouse-mock/tertiary/home-clean-other.png'
-import iconHomeLunchBox from '../assets/pallet-warehouse-mock/tertiary/home-lunch-box.png'
-import iconHomeCuttingBoard from '../assets/pallet-warehouse-mock/tertiary/home-cutting-board.png'
 import iconHomeKnifeSet from '../assets/pallet-warehouse-mock/tertiary/home-knife-set.png'
-import iconHomeCookware from '../assets/pallet-warehouse-mock/tertiary/home-cookware.png'
-import iconHomeTableware from '../assets/pallet-warehouse-mock/tertiary/home-tableware.png'
-import iconHomeWaterBottle from '../assets/pallet-warehouse-mock/tertiary/home-water-bottle.png'
-import iconHomeKitchenShelf from '../assets/pallet-warehouse-mock/tertiary/home-kitchen-shelf.png'
-import iconHomeBakeware from '../assets/pallet-warehouse-mock/tertiary/home-bakeware.png'
-import iconHomeDisposableTableware from '../assets/pallet-warehouse-mock/tertiary/home-disposable-tableware.png'
-import iconHomeKitchenOther from '../assets/pallet-warehouse-mock/tertiary/home-kitchen-other.png'
 // 五金、工具三级类目新增图标（hw- 前缀）；语义命中者复用已有资产变量（含 hw-misc 共用“其他X”类）
 import iconHwMisc from '../assets/pallet-warehouse-mock/tertiary/hw-misc.png'
 import iconHwScrew from '../assets/pallet-warehouse-mock/tertiary/hw-screw.png'
@@ -964,10 +938,13 @@ export const MOCK_CATEGORIES: { name: string; children: string[] }[] = [
   { name: '汽摩及配件', children: ['发动系统', '电动车配件', '车用仪表', '电源、点火系统', '冷却系统', '行走系统', '制动系统', '传动系统', '转向系统', '库存汽摩配件', '电动车控制器', '摩托车', '商用车', '汽摩产品制造设备', '汽车维修设备', '专用汽车', '乘用车', '加油站设备', '汽摩及配件项目合作', '停车场设备', '汽摩及配件代理加盟', '二手汽车', 'LED车灯'] },
   { name: '五金工具', children: ['紧固件、连接件', '电动工具', '园林五金工具', '通用五金配件', '维护工具', '磨具磨料', '组合工具', '手动扳手', '手动工具', '工具耗材', '钳类工具', '泵', '仓储设备', '刀', '工具刷', '运输搬运设备', '手动螺丝刀', '阀门', '气焊、气割器材', '塑料加工', '钳工工具', '管道及配件', '工艺礼品五金', '钳工工作台', '模型、手板', '减速机、变速机', '库存五金、工具', '3D打印机', '模具标准件', '离合器', '防爆工具', '量仪', '刃具', '电子焊接工具', '办公文教五金', '制动器', '作业平台', '五金工具项目合作', '适老工具'] },
   { name: '办公文化', children: ['工艺品', '气氛、布置用品', '书写工具', '学习文具', '仿真园艺', '钥匙配饰', '纸品本册', '圣诞用品', '美术、书法、绘图用品', '办公收纳', '展示用品', '装订、胶粘、桌面用品', '节庆用品', '办公设备', '商务礼品', '婚庆用品', '手账', '乐器', '行政用品', '创意礼品', '工艺摆件', '办公用纸', '文化用品', '动漫/影视/明星周边', '财务用品', '宗教用品', '耗材', '书籍、出版物', '聚会/魔术/演出用品', '祭祀/殡葬用品', '教学模型、器材', '民间工艺品', '工艺品配件', '邮票/钱币/纪念币', '实验室用品', '古董/古玩/收藏', '学习类电子产品', '春节用品', '乐器配件', '西洋乐器', '民族乐器', 'MIDI乐器/电脑音乐'] },
-  { name: '居家日用品', children: ['居家日用', '挡风、遮阳、防雨工具', '打火机及烟具', '酒店用品', '秤', '保暖贴/怀炉/保暖用品', 'USB新奇特', '收纳用品', '清洁用具', '厨房日用'] },
+  { name: '居家日用品', children: ['居家日用', '挡风、遮阳、防雨工具', '打火机及烟具', '保暖贴/怀炉/保暖用品', '酒店用品', '秤', 'USB新奇特'] },
 ]
 
 export const PENDING_CATEGORY = '待分目录'
+
+// 居家日用品二级已按 1688 分类收敛为 7 项；旧二级名不得由商品数据再派生回目录树
+const REMOVED_HOME_SUBCATEGORIES = new Set(['收纳用品', '清洁用具', '厨房日用'])
 
 // 旧一级类目名 → 基线新名：读取时收敛，不改商品库内 category 字符串
 export const CATALOG_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
@@ -1198,18 +1175,6 @@ export const MOCK_TERTIARY_CATALOG: Record<string, { name: string; icon: string 
   USB新奇特: [
     { name: 'USB风扇', icon: iconHomeUsbFan }, { name: 'USB加湿器', icon: iconHomeUsbHumidifier }, { name: 'USB暖手/暖杯垫', icon: iconHomeUsbCoaster }, { name: 'USB小夜灯', icon: iconHomeUsbNightLight }, { name: 'USB吸尘器', icon: iconHomeUsbVacuum }, { name: 'USB按摩器', icon: iconHomeUsbMassager },
     { name: 'USB冰箱/制冷杯', icon: iconHomeUsbCooler }, { name: '其他USB新奇特', icon: iconHomeUsbOther }
-  ],
-  收纳用品: [
-    { name: '收纳箱', icon: iconHomeStorageBox }, { name: '收纳篮/筐', icon: iconHomeStorageBasket }, { name: '收纳袋/压缩袋', icon: iconHomeStorageBag }, { name: '置物架/层架', icon: iconHomeStorageShelf }, { name: '衣柜收纳分隔', icon: iconHomeClosetDivider }, { name: '桌面收纳', icon: iconHomeDeskOrganizer },
-    { name: '鞋盒/鞋架收纳', icon: iconHomeShoeBox }, { name: '厨房收纳架', icon: iconHomeKitchenRack }, { name: '浴室收纳', icon: iconHomeBathroomStorage }, { name: '其他收纳用品', icon: iconHomeStorageOther }
-  ],
-  清洁用具: [
-    { name: '拖把', icon: iconHomeMop }, { name: '扫帚/簸箕', icon: iconHomeBroom }, { name: '抹布/百洁布', icon: iconHomeCloth }, { name: '清洁刷', icon: iconHomeCleanBrush }, { name: '玻璃刮/窗刷', icon: iconHomeGlassSqueegee }, { name: '马桶刷/套装', icon: iconHomeToiletBrush },
-    { name: '垃圾桶', icon: iconHomeTrashBin }, { name: '清洁手套', icon: iconHomeCleanGloves }, { name: '除尘掸/刷', icon: iconHomeDuster }, { name: '其他清洁用具', icon: iconHomeCleanOther }
-  ],
-  厨房日用: [
-    { name: '保鲜盒/饭盒', icon: iconHomeLunchBox }, { name: '砧板/菜板', icon: iconHomeCuttingBoard }, { name: '刀具/剪刀套', icon: iconHomeKnifeSet }, { name: '锅具/炒锅', icon: iconHomeCookware }, { name: '餐具/碗碟', icon: iconHomeTableware }, { name: '水杯/保温杯', icon: iconHomeWaterBottle },
-    { name: '厨房置物架', icon: iconHomeKitchenShelf }, { name: '烘焙用具', icon: iconHomeBakeware }, { name: '一次性餐具', icon: iconHomeDisposableTableware }, { name: '其他厨房日用', icon: iconHomeKitchenOther }
   ],
   '紧固件、连接件': [
     { name: '螺钉', icon: iconHwScrew }, { name: '螺母', icon: iconHwNut }, { name: '螺栓', icon: iconHwBolt }, { name: '垫圈', icon: iconHwWasher }, { name: '铆钉', icon: iconHwRivet }, { name: '销及键', icon: iconHwPinKey },
@@ -1513,6 +1478,7 @@ export function buildCatalogTree(sources: readonly { category?: string; subcateg
     const group = categories.find(entry => entry.name === category)
     if (!group) continue
     const subcategory = (source.subcategory || '').trim()
+    if (category === '居家日用品' && REMOVED_HOME_SUBCATEGORIES.has(subcategory)) continue
     if (subcategory && !group.children.includes(subcategory)) group.children.push(subcategory)
     const tertiaryCategory = (source.tertiaryCategory || '').trim()
     if (subcategory && tertiaryCategory) {

@@ -26,6 +26,28 @@ describe('目录树基线收敛：5 个基线一级 + 末位待分目录', () =>
     expect(canonicalCatalogCategory('办公、文化')).toBe('办公文化')
   })
 
+  it('居家日用品二级按 1688 清单收敛为 7 项同序，旧二级及其三级映射已移除', () => {
+    const home = MOCK_CATEGORIES.find(group => group.name === '居家日用品')!
+    expect(home.children).toEqual(['居家日用', '挡风、遮阳、防雨工具', '打火机及烟具', '保暖贴/怀炉/保暖用品', '酒店用品', '秤', 'USB新奇特'])
+    for (const removed of ['收纳用品', '清洁用具', '厨房日用']) {
+      expect(home.children).not.toContain(removed)
+      expect(removed in MOCK_TERTIARY_CATALOG).toBe(false)
+    }
+  })
+
+  it('居家日用品旧二级即使残留于商品数据也不会再派生回目录树', () => {
+    const tree = buildCatalogTree([
+      { category: '居家日用品', subcategory: '收纳用品', tertiaryCategory: '收纳箱' },
+      { category: '居家日用品', subcategory: '清洁用具', tertiaryCategory: '拖把' },
+      { category: '居家日用品', subcategory: '厨房日用', tertiaryCategory: '厨房置物架' },
+      { category: '居家日用品', subcategory: '居家日用', tertiaryCategory: '冰箱贴' },
+    ])
+    const home = tree.categories.find(group => group.name === '居家日用品')!
+    expect(home.children).toEqual(MOCK_CATEGORIES.find(group => group.name === '居家日用品')!.children)
+    expect(home.children).toHaveLength(7)
+    for (const removed of ['收纳用品', '清洁用具', '厨房日用']) expect(tree.tertiary[removed]).toBeUndefined()
+  })
+
   it('空数据源也返回基线 5 项 + 末位待分目录，待分目录无二级', () => {
     const tree = buildCatalogTree([])
     expect(tree.categories.map(group => group.name)).toEqual(BASELINE_ORDER)

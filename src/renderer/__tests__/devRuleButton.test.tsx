@@ -208,7 +208,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'system-admin-crawler' || key === 'warehouse-all' ? 6 : key === 'my-pallet-all' || key === 'my-pallet-region' || key === 'collect-eliminated' || key === 'collect-review' || key === 'warehouse-region' ? 5 : 4)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'warehouse-all' ? 7 : key === 'system-admin-crawler' ? 6 : ['my-pallet-all', 'my-pallet-region', 'collect-eliminated', 'collect-review', 'warehouse-region', 'warehouse-delisted', 'warehouse-new', 'warehouse-inbound'].includes(key) ? 5 : 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }

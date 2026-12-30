@@ -84,18 +84,15 @@ const QM_CATS = [
   ['LED车灯', 8, 'led']
 ]
 
-// 居家日用品 10 个二级类目：[名称, 三级登记数, 截图 slug（仅 2 类出图）]
+// 居家日用品 7 个二级类目（对齐 1688 分类）：[名称, 三级登记数, 截图 slug（仅 2 类出图）]
 const HOME_CATS = [
   ['居家日用', 18, 'daily'],
   ['挡风、遮阳、防雨工具', 8, ''],
   ['打火机及烟具', 8, ''],
+  ['保暖贴/怀炉/保暖用品', 8, ''],
   ['酒店用品', 8, ''],
   ['秤', 8, ''],
-  ['保暖贴/怀炉/保暖用品', 8, ''],
-  ['USB新奇特', 8, ''],
-  ['收纳用品', 10, ''],
-  ['清洁用具', 10, ''],
-  ['厨房日用', 10, 'kitchen']
+  ['USB新奇特', 8, '']
 ]
 
 // 五金工具（原五金、工具）39 个二级类目：[名称, 三级登记数, 截图 slug（仅 3 类出图）]
@@ -361,12 +358,17 @@ const OFFICE_CATS = [
       if (catSlug) await page.screenshot({ path: path.join(ARTIFACTS, `08-qm-${catSlug}.png`) })
     }
 
-    // 居家日用品一级类目：10 二级 + 三级图标循环
+    // 居家日用品一级类目：7 二级（对齐 1688）+ 三级图标循环
     const homeRow = page.locator('.catalog-group button', { hasText: '居家日用品' }).first()
     assert('一级居家日用品存在且计数 0', (await homeRow.innerText()).trim().endsWith('0'))
     await homeRow.click()
     await page.waitForTimeout(300)
-    assert('居家日用品展开 10 个二级', await page.locator('.catalog-group > div button').count() === 10)
+    assert('居家日用品展开 7 个二级', await page.locator('.catalog-group > div button').count() === 7)
+    const homeNames = await page.locator('.catalog-group > div button span').evaluateAll(els => els.map(el => (el.textContent || '').trim()))
+    assert('居家日用品二级名称与顺序对齐 1688', JSON.stringify(homeNames) === JSON.stringify(HOME_CATS.map(item => item[0])))
+    for (const removed of ['收纳用品', '清洁用具', '厨房日用']) {
+      assert(`居家日用品已删除二级 ${removed} 不再显示`, await page.locator('.catalog-group > div button', { hasText: removed }).count() === 0)
+    }
     for (const [catName, catCount, catSlug] of HOME_CATS) {
       await page.locator('.catalog-group > div button span').filter({ hasText: new RegExp(`^${catName}$`) }).first().click()
       await page.waitForTimeout(250)
