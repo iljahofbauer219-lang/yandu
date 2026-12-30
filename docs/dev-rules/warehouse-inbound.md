@@ -40,3 +40,9 @@
 - 适用场景：入库处理页卡片 `assignedInCatalog` 归类判定、`recommendCatalogPath` 推荐范围与手动分类目录树交互。
 - 判定新口径（对「库外类目（不在 `MOCK_CATEGORIES`）」的替换性例外）：已归类判据为 `isCatalogBaselineCategory(snapshot.category)`——`五金、工具`/`办公、文化` 经 `canonicalCatalogCategory` 归一后算基线内；被删 8 类、未知类目与空类目均判为非基线（`assignedInCatalog === false`），走 `recommendCatalogPath` 推荐或手动分类，与「待分目录」虚拟桶对应。
 - 推荐与手动分类约束（必须/禁止）：`recommendCatalogPath` 只在 5 个基线一级类目内匹配，不得再推荐家具、花园与户外等已删分类；手动分类 `manualPick` 时一级草稿 `category` 取 `canonicalCatalogCategory` 归一值，且点「待分目录」不得进入草稿路径（虚拟桶名禁止写库）；自动分类 `catalogTree` 传给主进程后「待分目录」因 `children` 为空天然不进千问候选，无需为其补造子类目。
+
+## 6. 基线一级扩至 10 项后的归类与推荐范围（对第 5 节「5 个基线」的例外与补充）
+
+- 适用场景：入库处理页 `assignedInCatalog` 判定、`recommendCatalogPath` 推荐范围、手动/自动分类目录树，与货盘仓库·全部产品共用 `warehouseCatalogData.ts` 单源。
+- 范围例外（对第 5 节「只在 5 个基线一级类目内匹配」的替换性例外）：基线一级为 10 项（原 5 项 + `服饰配件、饰品`、`运动户外`、`日用餐厨饮具`、`收纳清洁用具`、`家装建材`，序见 `warehouse-all.md` 第 8 节）；`isCatalogBaselineCategory` 与 `recommendCatalogPath` 随 `MOCK_CATEGORIES` 动态生效，新增 5 类商品不再落「待分目录」，可被推荐与手动归位；被删 8 类、未知与空类目仍判非基线。
+- 不变条款：第 5 节别名归一、待分目录禁写库、自动分类不自动写库、手动分类三级必选等门禁逐字保留；新增二三级名称与图标真源以 `warehouse-all.md` 第 8 节为准，本页不另维护副本。

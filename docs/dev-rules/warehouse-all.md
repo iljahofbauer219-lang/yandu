@@ -56,3 +56,12 @@
 - 读取态收敛（必须/不得）：`五金、工具`→`五金工具`、`办公、文化`→`办公文化` 经 `canonicalCatalogCategory` 别名归一；被删 8 类（汽车配件与运输、花园与户外、家具、宠物用品、家居用品与装饰、卫浴与水龙头、照明、旅行用品）及未知/空 `category` 经 `resolveCatalogCategory` 归入 `待分目录`；不得为改目录名或删目录改写商品库 `category` 原字符串或写 SQLite/服务端。
 - 筛选与计数例外（对第 2 节 `selected` 直接匹配旧条）：`visible`/`delistedVisible` 目录过滤统一走 `matchCatalogFilter(item, selected)`（一级比较先过 `canonicalCatalogCategory`，`待分目录` 命中所有 `resolveCatalogCategory` 为兜底桶的商品），计数统一走 `countCatalogCategory`/`countCatalogSubcategory`。
 - 交互与原类目展示例外（对第 2 节通用点击行为）：点「待分目录」只切换筛选、不展开二级，手动分类 `manualPick` 期间点「待分目录」忽略（不得把虚拟桶名写库）；凡 `resolveCatalogCategory(item.category) === PENDING_CATEGORY` 的商品卡，在存放卡「货盘类目」行下方以 `.pending-origin-fact` 琥珀色行显示「原类目」（原始 `category / subcategory`，空则 `未填写`），不限于选中「待分目录」时才显示。
+
+## 8. 目录基线扩至 10 个一级并对齐 1688 公开类目树（对第 7 节「固定 5 项」的例外与补充）
+
+- 适用场景：货盘仓库与我的货盘共用 `PalletWarehousePage` 左侧产品目录库的一级登记序、二三级名称与三级 flyout 图标。
+- 基线扩容（对第 7 节「一级目录固定为 `MOCK_CATEGORIES` 5 项」的替换性例外）：一级登记为 10 项＝原 5 项（汽车用品、汽摩及配件、五金工具、办公文化、居家日用品）保持原序在前，其后按用户截图序追加 `服饰配件、饰品`、`运动户外`、`日用餐厨饮具`、`收纳清洁用具`、`家装建材`；「待分目录」仍恒为末位虚拟桶，第 7 节其余收敛、筛选、计数与原类目展示条款逐字继续生效。
+- 二三级真源（必须）：新增 5 个一级的二级（37/52/10/6/35 项）与三级（合计 1746 项）名称、顺序、层级 100% 取自 1688 公开类目树快照（匿名 mtop `mtop.cbu.national.multilang.pcindex.catelist` 返回 `treeData`，无需登录），不得遗漏、改名、合并或意译；快照抓取脚本与中间清单不入库，落库真值即 `warehouseCatalogData.ts` 静态登记。
+- 三级图标口径：新增三级图标为 1688 类目缩略图经 `querycategories` 取 `imgUrl` 下载后本地转 96×96 白底 PNG，资产名 `cate-<cateId>.png`（与原 948 张同目录同渲染样式）；接口无图或下载失败者以 `📦` emoji 兜底，不得留空 icon 或引远程 URL。
+- 同名二级唯一真源：`客厅家具`、`卧室家具` 原为已删「家具」一级遗留的 mock 三级表，现被 1688「家装建材」下同名二级的三级清单整体替换（对象键全局唯一，禁止同键双表）；`电竞家具` 等其余遗留键不动。
+- 禁止事项：不得因扩目录改写存量商品 `category`/`subcategory`/`tertiaryCategory` 存储值或写 SQLite/服务端；不得改目录面板、绿色高亮、三级浮层的样式与交互；数据派生追加、别名归一与待分目录兜底逻辑保持第 7 节口径。
