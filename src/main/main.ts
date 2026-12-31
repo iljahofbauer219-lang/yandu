@@ -2339,6 +2339,8 @@ function createWindow() {
   }
   resizeShell()
   mainWindow.on('resize', resizeShell)
+  // Windows 键盘缩放（Win+↓/↑、最小化还原）时尺寸事件可能先于 content size 落定触发，shell 边界会卡在旧尺寸：立即 + 120ms 补算一次
+  const selfHealShellBounds = () => { resizeShell(); setTimeout(resizeShell, 120) }
 
   revealMainWindow = () => {
     if (!mainWindow) return
@@ -2395,8 +2397,9 @@ function createWindow() {
   })
 
   // Windows 下无原生窗口控制按钮，向渲染层推送最大化状态以切换图标
-  mainWindow.on('maximize', () => shellWebContents?.send('window:maximized', true))
-  mainWindow.on('unmaximize', () => shellWebContents?.send('window:maximized', false))
+  mainWindow.on('maximize', () => { selfHealShellBounds(); shellWebContents?.send('window:maximized', true) })
+  mainWindow.on('unmaximize', () => { selfHealShellBounds(); shellWebContents?.send('window:maximized', false) })
+  mainWindow.on('restore', () => { selfHealShellBounds() })
 
   workspace = new BrowserWorkspace(mainWindow, shell.webContents)
   startEbayBackgroundScheduler()
