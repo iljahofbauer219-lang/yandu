@@ -337,6 +337,8 @@ form label{font-size:12px;line-height:17px}
 .ebay-title-review>header b{font-size:16px}
 .ebay-title-review>header p,.ebay-title-review>header>span{font-size:11px;line-height:17px}
 .ebay-title-review .ebay-title-variants{gap:11px;padding:14px}
+.ebay-title-review .ebay-title-variants-two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ebay-title-review .ebay-title-comparison{gap:11px;padding:0 14px 14px}
 .ebay-title-variants label{padding:14px}
 .ebay-title-variants span b{font-size:12px}
 .ebay-title-variants span em,.ebay-title-variants small{font-size:11px;line-height:16px}
