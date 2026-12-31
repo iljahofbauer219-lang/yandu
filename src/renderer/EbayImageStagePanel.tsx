@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ImageModelProfile } from '../shared/contracts'
+import type { EbayImageInspectionReport, ImageModelProfile } from '../shared/contracts'
 import {
   DEFAULT_EBAY_IMAGE_CATEGORY_COUNTS,
   EBAY_IMAGE_CATEGORY_COUNT_MAX,
@@ -135,6 +135,8 @@ interface Props {
   /** 可选：原图转存成功后把新地址回传给持有原图列表的一方（面板回写不了 props.sourceImages） */
   onAssetsStored?: (items: Array<{ sourceUrl: string; url: string }>) => void
   onPersisted?: (state: Record<string, unknown>) => void
+  /** 可选：最终图集自动检查报告（App 侧 inspectFinalImages 结果），仅用于逐张未通过显性提示，不参与门禁 */
+  finalInspection?: EbayImageInspectionReport | null
 }
 
 async function mapWithLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>, onProgress?: (done: number, total: number) => void): Promise<R[]> {
@@ -211,6 +213,7 @@ function EbayImageStageSession(props: Props) {
   const [error, setError] = useState('')
   /** 主进程重试/降级的中文说明（提示条展示） */
   const [genNotice, setGenNotice] = useState('')
+  const [failListOpen, setFailListOpen] = useState(true)
   const lastRunRef = useRef<{ cards: EbayCategoryShotCard[]; replace: boolean; sink: 'model' | 'simple' }>({ cards: [], replace: true, sink: 'model' })
   const errorRef = useRef<HTMLDivElement | null>(null)
   const rotateRef = useRef<Record<string, number>>({})
@@ -878,6 +881,47 @@ function EbayImageStageSession(props: Props) {
   const simpleOrderKey = simpleOrderEffective.join('|')
   const simpleMembersKey = simpleMembers.map(member => `${member.url}:${member.kind}`).join('|')
 
+  // 最终图集检查报告只做逐张显性提示与就地处理入口，不改门禁与人工确认豁免
+  const inspectionByUrl = new Map((props.finalInspection?.images || []).map(item => [item.url, item]))
+  const finalIssues = (props.finalInspection?.images || []).map((item, index) => ({ item, position: index + 1 })).filter(entry => entry.item.status !== 'PASSED')
+  const renderInspection = (url: string) => {
+    const item = inspectionByUrl.get(url)
+    if (!item || item.status === 'PASSED') return null
+    return (
+      <>
+        <em className={`ebay-stage-simple-chip ${item.status === 'BLOCKED' ? 'warn' : 'regen'}`}>{item.status === 'BLOCKED' ? '检查未通过' : '待人工确认'}</em>
+        {item.findings.length > 0 && <span className="ebay-stage-inspect-reason">{item.findings.join('；')}</span>}
+      </>
+    )
+  }
+  const locateStageUrl = (url: string) => {
+    const el = document.querySelector(`[data-stage-url=${JSON.stringify(url)}]`)
+    if (!el) return
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' })
+    el.classList.add('ebay-stage-inspect-flash')
+    window.setTimeout(() => el.classList.remove('ebay-stage-inspect-flash'), 1800)
+  }
+  const renderFailAction = (url: string) => {
+    const sourceIndex = props.sourceImages.indexOf(url)
+    if (sourceIndex >= 0) return (
+      <>
+        <button type="button" className="yd-button yd-button--secondary" disabled={busy || regenBusyUrl === url || !modelId} onClick={() => regenSimpleSource(url, sourceIndex)}>
+          {regenBusyUrl === url ? '生成中…' : '重生成这张'}
+        </button>
+        <button type="button" className="yd-button yd-button--secondary" onClick={() => keepOriginal(url)}>沿用原图</button>
+      </>
+    )
+    const regenKey = Object.keys(simpleRegen).find(key => simpleRegen[key].url === url)
+    if (regenKey) return <button type="button" className="yd-button yd-button--secondary" onClick={() => clearSimpleRegen(regenKey)}>撤销重生成</button>
+    const gen = simpleGenerated.find(image => image.url === url)
+    if (gen) return (
+      <button type="button" className="yd-button yd-button--secondary" disabled={busy || regenBusyUrl === url || !modelId} onClick={() => regenSimpleGenerated(gen)}>
+        {regenBusyUrl === url ? '生成中…' : '↻ 重生成'}
+      </button>
+    )
+    return null
+  }
+
   // 排序即最终图集：同类内顺序=上传顺序，类间按主图→细节→痛点→场景回传下游
   useEffect(() => {
     if (lane !== 'simple') return
@@ -1098,7 +1142,7 @@ function EbayImageStageSession(props: Props) {
                 const replaced = simpleRegen[url]
                 const check = props.sourceChecks.find(item => item.url === url)
                 return (
-                  <div className={`ebay-stage-source-item${usable(replaced ? replaced.url : url) && (replaced || !regenItem) ? ' selected' : ''}`} key={url}>
+                  <div className={`ebay-stage-source-item${usable(replaced ? replaced.url : url) && (replaced || !regenItem) ? ' selected' : ''}`} key={url} data-stage-url={url}>
                     {renderThumb(replaced ? replaced.url : url, `原图 ${index + 1}`)}
                     <span className={`ebay-stage-source-label${props.sourceRoles[index]==='HERO'?' is-hero':''}`} {...sourceLabelProps('triage',url,index)}>{props.sourceLabels[index] || `原图 ${index + 1}`}</span>
                     {renderRolePicker('triage',url,index)}
@@ -1107,6 +1151,7 @@ function EbayImageStageSession(props: Props) {
                       : regenItem ? <em className="ebay-stage-simple-chip warn">待整改</em>
                         : <em className="ebay-stage-simple-chip ok">沿用</em>}
                     {regenItem && !replaced && <em className="ebay-stage-simple-reasons">{regenItem.reasons.join('；')}</em>}
+                    {renderInspection(replaced ? replaced.url : url)}
                     {regenItem && !replaced ? (
                       <span className="ebay-stage-simple-actions">
                         <button type="button" className="yd-button yd-button--primary" disabled={busy || regenBusyUrl === url || !modelId} onClick={() => regenSimpleSource(url, index)}>
@@ -1141,9 +1186,10 @@ function EbayImageStageSession(props: Props) {
       {simpleGenerated.length > 0 && (
         <div className="ebay-stage-simple-gen-grid">
           {simpleGenerated.map(image => (
-            <div className="ebay-stage-simple-gen-cell" key={image.url}>
+            <div className="ebay-stage-simple-gen-cell" key={image.url} data-stage-url={image.url}>
               {renderThumb(image.url, `${marketingFactCategoryLabel(image.category)}生成图`)}
               <em className="ebay-stage-simple-chip gen">{marketingFactCategoryLabel(image.category)}</em>
+              {renderInspection(image.url)}
               {image.model && <span className="ebay-stage-simple-gen-model">{modelLabel(image.model)}</span>}
               <button type="button" className="ebay-stage-simple-regen-btn" disabled={busy || regenBusyUrl === image.url || !modelId} onClick={() => regenSimpleGenerated(image)} title={regenBusyUrl === image.url ? '生成中…' : '用原提示词重新生成这张'}>
                 {regenBusyUrl === image.url ? '生成中…' : '↻ 重生成'}
@@ -1174,7 +1220,7 @@ function EbayImageStageSession(props: Props) {
             const member = simpleMembers.find(item => item.url === url)
             if (!member) return null
             return (
-              <div className="ebay-stage-order-row" key={url}>
+              <div className="ebay-stage-order-row" key={url} data-stage-url={url}>
                 <span className="ebay-stage-order-index">{position + 1}</span>
                 {usable(url) ? renderThumb(url, `排序第 ${position + 1} 张`) : <span aria-label="图片待恢复" />}
                 <span className="ebay-stage-order-tags">
@@ -1182,6 +1228,7 @@ function EbayImageStageSession(props: Props) {
                     {member.kind === 'GENERATED' ? '多生图片' : member.kind === 'REGENERATED' ? '已重生成' : '沿用原图'}
                   </em>}
                   <em>{marketingFactCategoryLabel(member.category)}</em>
+                  {renderInspection(url)}
                 </span>
                 <span className="ebay-stage-order-actions">
                   <button type="button" className="yd-button yd-button--secondary" disabled={position === 0} onClick={() => moveSimpleOrder(url, -1)}>前移</button>
@@ -1191,6 +1238,29 @@ function EbayImageStageSession(props: Props) {
               </div>
             )
           })}
+        </div>
+      )}
+      {props.finalInspection && finalIssues.length > 0 && (
+        <div className="ebay-stage-fail-list" role="region" aria-label="最终图集检查未通过清单">
+          <header className="ebay-stage-fail-head">
+            <b>最终图集检查：{props.finalInspection.blocked} 张未通过、{props.finalInspection.review} 张待人工确认</b>
+            <button type="button" className="yd-button yd-button--secondary" onClick={() => setFailListOpen(open => !open)}>{failListOpen ? '收起清单' : '展开清单'}</button>
+          </header>
+          {failListOpen && finalIssues.map(({ item, position }) => (
+            <div className="ebay-stage-fail-row" key={item.url}>
+              <span className="ebay-stage-order-index">{position}</span>
+              <img className="ebay-stage-fail-thumb" src={item.url} alt={`最终图集第 ${position} 张`} />
+              <span className="ebay-stage-fail-info">
+                <em className={`ebay-stage-simple-chip ${item.status === 'BLOCKED' ? 'warn' : 'regen'}`}>{item.status === 'BLOCKED' ? '检查未通过' : '待人工确认'}</em>
+                <span className="ebay-stage-inspect-reason">{item.findings.join('；') || '未通过自动检查'}</span>
+              </span>
+              <span className="ebay-stage-order-actions">
+                <button type="button" className="yd-button yd-button--secondary" onClick={() => locateStageUrl(item.url)}>定位</button>
+                {renderFailAction(item.url)}
+                <button type="button" className="yd-button yd-button--secondary" onClick={() => removeSimpleOrder(item.url)}>删除</button>
+              </span>
+            </div>
+          ))}
         </div>
       )}
       <div className="ebay-stage-final-confirm-row">

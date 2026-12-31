@@ -6546,6 +6546,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
             searchTerms={topMarketingSearchTerms(confirmedMarketTermStats)}
             imageModels={imageModels}
             listingId={selectedListing.listingId}
+            finalInspection={finalImageInspection}
             onRemoveFromSelection={removeFromSourceSelection}
             onAssetsStored={(items)=>applyStoredSourceUrls(items)}
             onPersisted={(state)=>{const sid=selectedListing.storeId||storeScope;if(!sid)return;window.desktop.ebay.saveListingSyncState({storeId:sid,listingId:selectedListing.listingId,imageSimplified:state}).then(saved=>{if(saved?.updatedAt)listingSyncAppliedRef.current.image[selectedListing.listingId]=saved.updatedAt}).catch(()=>undefined)}}
