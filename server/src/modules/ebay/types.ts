@@ -367,7 +367,7 @@ export interface EbayContentOptimizationRecord {
 export type EbayContentOptimizationRecordInput = Omit<EbayContentOptimizationRecord, 'id' | 'createdAt' | 'updatedAt'>
 
 export interface EbayTitleVariant {
-  id: 'SEARCH' | 'PARAMETER' | 'BENEFIT' | 'SCENARIO' | 'INTENT' | 'BALANCED' | 'READABLE'
+  id: 'SEARCH' | 'PARAMETER' | 'BENEFIT' | 'SCENARIO' | 'INTENT' | 'BALANCED' | 'READABLE' | 'ORIGINAL_TRIM' | 'FIT_SEARCH'
   name: string
   title: string
   keywords: string[]
@@ -381,6 +381,8 @@ export interface EbayTitleAudit {
   danglingConnector: boolean
   confirmedTermHits: string[]
   unverifiedTerms: string[]
+  manuallyVerifiedTerms: string[]
+  pendingUnverifiedTerms: string[]
   coverageScore: number
   passed: boolean
 }
@@ -395,6 +397,9 @@ export interface EbayTitleDecision {
   selectedVariantId: EbayTitleVariant['id']
   variants: EbayTitleVariant[]
   verifiedFacts?: string[]
+  manuallyVerifiedTerms?: string[]
+  source?: 'MARKET' | 'ORIGINAL_FACTS'
+  factsKey?: string
   audit: EbayTitleAudit
   status: 'CONFIRMED'
   confirmedAt: string

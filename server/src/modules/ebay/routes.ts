@@ -196,7 +196,7 @@ const titleDecisionSaveSchema = z.object({
     researchSnapshotId: z.string().default(''),
     originalTitle: z.string().default(''),
     selectedTitle: z.string().min(1),
-    selectedVariantId: z.enum(['SEARCH', 'PARAMETER', 'BENEFIT', 'SCENARIO', 'INTENT', 'BALANCED', 'READABLE']),
+    selectedVariantId: z.enum(['SEARCH', 'PARAMETER', 'BENEFIT', 'SCENARIO', 'INTENT', 'BALANCED', 'READABLE', 'ORIGINAL_TRIM', 'FIT_SEARCH']),
     variants: z.array(z.record(z.unknown())).default([]),
     verifiedFacts: z.array(z.string()).optional()
   }).passthrough(),
@@ -207,6 +207,8 @@ const titleDecisionSaveSchema = z.object({
     danglingConnector: z.boolean().default(false),
     confirmedTermHits: z.array(z.string()).default([]),
     unverifiedTerms: z.array(z.string()).default([]),
+    manuallyVerifiedTerms: z.array(z.string()).default([]),
+    pendingUnverifiedTerms: z.array(z.string()).default([]),
     coverageScore: z.number().default(0),
     passed: z.boolean()
   })
@@ -776,7 +778,19 @@ export async function ebayRoutes(app: FastifyInstance) {
   })
 
   app.put('/title-decisions', { preHandler: [app.requirePermission('product.edit')] }, async request => {
-    const body = titleDecisionSaveSchema.parse(request.body)
+    const parsed = titleDecisionSaveSchema.safeParse(request.body)
+    if (!parsed.success) {
+      const firstPath = parsed.error.issues[0]?.path.join('.') || ''
+      const message = firstPath === 'input.selectedVariantId'
+        ? '标题方案编号与当前优化来源不匹配，请回到标题优化点击「重新生成两套标题方案」后再确认'
+        : firstPath === 'input.selectedTitle'
+          ? '所选标题为空或格式不正确，请重新选择本次生成的标题方案后再确认'
+          : firstPath.startsWith('audit')
+            ? '标题审核结果数据不完整，请刷新页面重新生成标题方案并通过自动检查后再确认'
+            : '标题审核提交参数不完整，请刷新页面重新生成标题方案后再确认'
+      throw httpError(400, 'VALIDATION', message)
+    }
+    const body = parsed.data
     assertStoreAccess(request.currentUser, body.input.storeId)
     const decision = await repoOf(request.currentUser.orgId).saveEbayTitleDecision(body.input as unknown as EbayTitleDecisionInput, body.audit)
     await audit(request, 'ebay.title-decision.save', 'store', body.input.storeId, { listingId: body.input.listingId })

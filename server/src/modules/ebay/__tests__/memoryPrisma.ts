@@ -65,7 +65,11 @@ const MODEL_CONFIG: Record<string, { defaults: () => Row; uniqueKeys: string[][]
     uniqueKeys: [['id'], ['storeId', 'listingId']],
     compoundKeys: { storeId_listingId: ['storeId', 'listingId'] }
   },
-  ebayTitleDecision: { defaults: () => ({}), uniqueKeys: [['id']], compoundKeys: {} },
+  ebayTitleDecision: {
+    defaults: () => ({}),
+    uniqueKeys: [['id'], ['storeId', 'listingId']],
+    compoundKeys: { storeId_listingId: ['storeId', 'listingId'] }
+  },
   ebayContentOptimizationRecord: { defaults: () => ({}), uniqueKeys: [['id']], compoundKeys: {} },
   ebayUploadLedger: {
     defaults: () => ({ sku: '', localProductId: '', draftId: '', loginUsername: '', sourceUserId: '' }),
