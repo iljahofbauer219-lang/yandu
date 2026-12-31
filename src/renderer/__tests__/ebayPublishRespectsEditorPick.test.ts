@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
  * 修复：发布入口开页前把合法 pick（options 成员校验）经既有 IPC 落库再路由；
  * 不改「确定」语义、不下拉即自动写；编辑器关闭的定时链不受影响（controller null _no-op）。
  */
-const app = readFileSync(path.resolve(process.cwd(), 'src/renderer/App.tsx'), 'utf8')
+const app = readFileSync(path.resolve(process.cwd(), 'src/renderer/App.tsx'), 'utf8').replace(/\r\n/g, '\n')
 
 describe('发布尊重编辑器已选平台类目', () => {
   it('helper：编辑器匹配＋pick 合法才用选值；类目空且编辑器关闭时同源自愈拉候选落库', () => {

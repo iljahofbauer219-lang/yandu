@@ -9,7 +9,7 @@ import {
   pageFrameClassName,
 } from '../pageKeepAlive'
 
-const appSource = readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8')
+const appSource = readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
 const ieSource = readFileSync(path.join(__dirname, '..', 'IEBrowserPanel.tsx'), 'utf8')
 const crawlerSource = readFileSync(path.join(__dirname, '..', 'ArticleCrawlerPanel.tsx'), 'utf8')
 const stylesSource = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 const app = readFileSync('src/renderer/App.tsx', 'utf8')
 
 const runReadable = (message: string) => {
-  const source = app.match(/const readableError = [\s\S]*?\n}\n/)?.[0] || ''
+  const source = app.match(/const readableError = [\s\S]*?\r?\n}\r?\n/)?.[0] || ''
   expect(source).toContain('const readableError')
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   return runInNewContext(`${js}; readableError(new Error(${JSON.stringify(message)}), '标题审核保存失败')`, {})

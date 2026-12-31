@@ -42,3 +42,11 @@
 - 适用场景：下架产品页签 `delistedVisible` 的目录树筛选与左侧目录库渲染。
 - 必须统一口径：目录过滤由直接比对 `item.category` 改为 `matchCatalogFilter(item, selected)`——一级匹配先经 `canonicalCatalogCategory` 归一（`五金、工具` 归入 `五金工具`），选「待分目录」命中 `resolveCatalogCategory(item.category) === PENDING_CATEGORY` 的下架商品；其余过滤链（`query`、不读 `batchId`/`status`）保持原口径不变。
 - 禁止事项：不得因删除类目或新增「待分目录」改写商品 `category` 存储值；「待分目录」不展开二级，目录树基线与计数口径同 `warehouse-all` 第 7 节。
+
+## 6. 商品列表分页栏与每页条数本机记忆
+- 适用场景：货盘仓库·下架产品卡片网格底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 勾选与全选（并存更新旧全选口径）：有商品勾选的列表「全选」只勾当前页切片、翻页保留已选、批量条显示已选总数并提供清空，全选按钮文案改为「全选当前页」（或保留原入口文案并配 `aria-label`/提示明确当前页口径）；切 tab、跨筛选、跨类目切换仍按各页既有清理逻辑收敛勾选，不得把其它筛选范围的不可见项误提交批量操作。各列表存储键：`warehouse-delisted`。
+- 修复通用批量条绑空 `visible`（并存更新第 3 节 L26 对应描述）：下架 tab 全选当前页与批量条勾选统计改为基于 `delistedVisible` 的分页切片，卡片渲染同样使用 `delistedVisible` 切片；「删除已选」按钮严格保持 `removeItems([...checkedKeys])` → `window.desktop.pallet.remove`（软移出货盘存放）且受 `canEdit` 约束，严禁改接 `warehouses.deleteProduct` 或反向混用卡片底部三个下架记录按钮。

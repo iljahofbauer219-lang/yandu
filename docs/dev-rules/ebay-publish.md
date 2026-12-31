@@ -64,3 +64,12 @@
 - 云端落点：进入线上发布的草稿数据（优品 `EbayOptimizationDraft`、`publishRef`、描述/图片/标题最新快照）、发布任务 `EbayPublishTask` 结果与上架成功后的线上 `EbayListing` 归属落服务端真源；一台电脑完成上架并移出线上发布后，另一台电脑的线上发布列表同样移除该草稿并可在优品/线上产品看到对应状态。
 - 定时调度本机权威（明确例外，防双机重复刊登）：第 2/4 节「调度状态存 scoped localStorage 与主进程 DB（主进程 DB 为调度权威）」继续有效——定时发布开关、定时计划、后台 tick 与执行会话**只留本机，不跨机同步、不跨机启用**。若用户在多台电脑都手动开启同一店铺的定时发布，各端执行前须以服务端最新草稿状态复核（已上架或已打回优品 `returnedAt` 已清的草稿跳过），并在提示中建议只保留一台电脑开启自动发布。
 - 打回优品与移出衔接：「打回优品」写服务端业务流转（移除云端本地产品有效行、保留优品草稿），各端本机 SQLite 行与临时媒体目录按云端同步结果清理；单机清理本机缓存不得误删云端共享草稿。断网时手动/自动发布的新增准备与状态写回降级为明确中文报错，不得把未确认的上架伪报成功。
+
+## 6. 商品列表分页栏与每页条数本机记忆
+- 适用场景：eBay 线上发布·本地定时发布候选表格（`scheduledCandidates`）底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 本地定时发布表格行按 `scheduledCandidates` 全集分页切片渲染，存储键 `list-page-size:v1:ebay-publish-schedule`；行内开关、手动发布、时间设置等按钮仍按各自行 `item.id` 操作。
+- 并存例外（对第 3 节 L41「表头全选自动发布套到当前 `scheduledCandidates`」的补充说明而非缩窄）：「全选自动发布」（`confirmSelectSchedule`）是批量写入发布计划的即时动作而非勾选态，分页后仍作用于全集 `scheduledCandidates`，避免只设置第 1 页导致其余候选漏发；若后续改为勾选集驱动须先经用户确认并再改规则。
+- 与 `docs/dev-rules/ebay-cloud-sync.md` 同读；`enabled` 开关仍只留本机不上云。

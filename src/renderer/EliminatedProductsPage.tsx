@@ -6,8 +6,10 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { EliminatedProductRecord } from '../shared/contracts'
 import { PageVisibilityContext } from './PageFrame'
+import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from './ListPaginationBar'
 import { runWithSessionRetry } from './serverApi'
 import { useSession } from './SessionGate'
+import { areAllListKeysSelected, toggleListPageKeys } from '../shared/listSelection'
 import './eliminated-products.css'
 
 export default function EliminatedProductsPage({ onBack, onDataChange }: { onBack: () => void; onDataChange?: () => void | Promise<void> }) {
@@ -55,6 +57,23 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
   const monthPrefix = new Date().toISOString().slice(0, 7)
   const countBy = (value: 'ACTIVE' | 'REENABLED') => records.filter(item => item.status === value).length
   const toggleCheck = (id: string) => setChecked(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  const pg = useListPagination(listPageSizeStorageKey('collect-eliminated'), [status, platform, origin, query])
+  const slice = pg.paginate(visible)
+  const pageIds = slice.items.map(item => item.id)
+  const listRef = useRef<HTMLDivElement>(null)
+  // 筛选或记录变化时清理不在当前过滤全集内的失效勾选，避免误提交不可见项
+  useEffect(() => {
+    const validIds = new Set(visible.map(item => item.id))
+    setChecked(current => {
+      let changed = false
+      const next = new Set<string>()
+      for (const id of current) {
+        if (validIds.has(id)) next.add(id)
+        else changed = true
+      }
+      return changed ? next : current
+    })
+  }, [records, status, platform, origin, normalized])
 
   const run = async (label: string, action: () => Promise<unknown>, success: string) => {
     setBusy(label)
@@ -136,13 +155,14 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
       <button className={batchMode ? 'active' : ''} onClick={() => { setBatchMode(!batchMode); setChecked(new Set()) }}>{batchMode ? '退出批量' : '批量管理'}</button>
     </div>
     {batchMode && <div className="eliminated-batchbar">
-      <label><input type="checkbox" checked={visible.length > 0 && visible.every(item => checked.has(item.id))} onChange={event => setChecked(event.target.checked ? new Set(visible.map(item => item.id)) : new Set())} />全选当前结果</label>
+      <label title="仅勾选当前页商品，翻页保留已选"><input type="checkbox" checked={areAllListKeysSelected(checked, pageIds)} ref={el => { if (el) el.indeterminate = !areAllListKeysSelected(checked, pageIds) && pageIds.some(id => checked.has(id)) }} onChange={event => setChecked(current => toggleListPageKeys(current, pageIds, event.target.checked))} />全选当前页</label>
       <span>已选 <b>{checked.size}</b> 条</span>
+      <button type="button" disabled={!checked.size} onClick={() => setChecked(new Set())}>清空</button>
       <button disabled={!checked.size || Boolean(busy)} onClick={() => void batchReenable()}>{busy === '批量重新启用' ? '处理中…' : '重新启用已选'}</button>
       <button className="danger" disabled={!checked.size || Boolean(busy)} onClick={() => void batchRemove()}>{busy === '批量删除' ? '处理中…' : '删除已选记录'}</button>
     </div>}
-    <div className="eliminated-list">
-      {visible.length === 0 ? <div className="eliminated-empty">{records.length ? '当前筛选条件下暂无淘汰记录' : '暂无淘汰记录：在优选产品或采集侯选点击“淘汰”后，商品会自动归集到这里。'}</div> : visible.map(record => <article className={`eliminated-row${record.status === 'REENABLED' ? ' reenabled' : ''}`} key={record.id}>
+    <div className="eliminated-list" ref={listRef}>
+      {visible.length === 0 ? <div className="eliminated-empty">{records.length ? '当前筛选条件下暂无淘汰记录' : '暂无淘汰记录：在优选产品或采集侯选点击“淘汰”后，商品会自动归集到这里。'}</div> : slice.items.map(record => <article className={`eliminated-row${record.status === 'REENABLED' ? ' reenabled' : ''}`} key={record.id}>
         <div className="eliminated-row-check">{batchMode && <input type="checkbox" checked={checked.has(record.id)} onChange={() => toggleCheck(record.id)} />}</div>
         <div className="eliminated-row-thumb">{record.imageUrl ? <img src={record.imageUrl} alt="" /> : <span>无图</span>}</div>
         <div className="eliminated-row-main">
@@ -164,5 +184,6 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
         </div>
       </article>)}
     </div>
+    {visible.length > 0 && <ListPaginationBar slice={slice} onPageChange={pg.setPage} onPageSizeChange={pg.setPageSize} ariaLabel="淘汰产品分页" scrollTargetRef={listRef} />}
   </section>
 }

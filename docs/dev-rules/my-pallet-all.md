@@ -44,3 +44,11 @@
 - 本地表与既有语义边界：本机 SQLite `my_pallet_items` 表结构不改，仅作为本地缓存；`sendToEbay` 与 `ebaySentIds` 链路逐字不动；移除仍只删个人入选不删货盘主数据，失败不得先从 UI 抹掉卡片。
 - 服务端与权限口径：服务端接口挂在已登录成员鉴权（`app.authenticate`）的 `/api/collection/my-pallet`（GET）、`/my-pallet/merge`（POST）、`/my-pallet/remove`（POST），数据存 `member_pallet_items`（唯一键 `orgId + userId + warehouseProductId`），merge 仅接受本组织 `ACTIVE` 货盘商品且不覆盖既有 `addedAt`；不新增 RBAC 权限码，也不改 `requireInboundEditPermission`。
 - 三方对账防复活与失败回落：客户端维护按 `orgId:userId` 隔离的已同步快照（`userData/my-pallet-sync-state.json`）；本地有、服务端无且不在上次快照的项才补传（首同步快照为空即本机存量并集合并，他机已删且在上次快照内的项不补传并随服务端从本机移除）。写操作 `add/remove` 先写服务端成功再刷本机缓存，服务端失败直接抛错不改本地；读操作 `list/ids` 网络或 5xx 失败回落本机缓存，401 抛以 `SERVER_SESSION_EXPIRED` 结尾的错误交由前端 `runWithSessionRetry` 刷新会话重试；无 token 时纯本地行为不发起请求。
+
+## 6. 商品列表分页栏与每页条数本机记忆
+- 适用场景：我的货盘·全部产品卡片网格底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 勾选与全选（并存更新旧全选口径）：有商品勾选的列表「全选」只勾当前页切片、翻页保留已选、批量条显示已选总数并提供清空，全选按钮文案改为「全选当前页」（或保留原入口文案并配 `aria-label`/提示明确当前页口径）；切 tab、跨筛选、跨类目切换仍按各页既有清理逻辑收敛勾选，不得把其它筛选范围的不可见项误提交批量操作。各列表存储键：`my-pallet-all`。
+- 全选当前页只把当前切片卡片的 `item.id` 加入 `checkedKeys`，「移除已选」仍只处理 `checkedKeys` 中属于当前个人货盘的键并走 `removeFromMyPallet`（打回货盘仓库待选而非物理删除）；切 `hubTab`、切目录/会员筛选或清空搜索时按既有或收敛逻辑清理 `checkedKeys`，分页切片不修改 `visible` 全集口径。

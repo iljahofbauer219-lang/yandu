@@ -79,3 +79,11 @@
 - 二三级真源（必须）：新增 12 个一级的二级（12/18/30/25/16/20/21/19/30/31/44/11，合计 277 项）与三级（合计 2729 项）名称、顺序、层级 100% 取自 1688 公开类目树权威快照（匿名 mtop `mtop.cbu.national.multilang.pcindex.catelist` 返回 `treeData`，落盘为 `target-tree-batch2.json`），不得遗漏、改名、合并或意译；快照抓取脚本与中间清单不入库，落库真值即 `warehouseCatalogData.ts` 静态登记。
 - 三级图标口径：新增三级图标同第 8 节口径——1688 类目缩略图经 `cate.querycategories` 取 `imgUrl` 下载后本地转 96×96 白底 PNG，资产名 `cate-<cateId>.png`（与批1 同目录同渲染样式）；接口无图（85 项）或下载失败（2 项 http 404）者合计 87 项以 `📦` emoji 兜底，不得留空 icon、引远程 URL 或在数据模块落 base64 文本串。
 - 禁止事项：不得因本批扩目录改写存量商品 `category`/`subcategory`/`tertiaryCategory` 存储值或写 SQLite/服务端；旧名（照明、宠物用品、家居用品与装饰等）不映射到新一级，相关商品仍落「待分目录」；不得改目录面板、绿色高亮、三级浮层的样式与读取态收敛、筛选、计数逻辑；别名归一与待分目录兜底保持第 7、8 节口径。
+
+## 11. 商品列表分页栏与每页条数本机记忆
+- 适用场景：货盘仓库·全部产品卡片网格底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 勾选与全选（并存更新旧全选口径）：有商品勾选的列表「全选」只勾当前页切片、翻页保留已选、批量条显示已选总数并提供清空，全选按钮文案改为「全选当前页」（或保留原入口文案并配 `aria-label`/提示明确当前页口径）；切 tab、跨筛选、跨类目切换仍按各页既有清理逻辑收敛勾选，不得把其它筛选范围的不可见项误提交批量操作。各列表存储键：`warehouse-all`。
+- 全选当前页只把当前切片卡片的 `item.id` 集写入 `checkedKeys`；批量「加入我的货盘」仍经 `addToMyPallet(checkedWarehouseIds())` 传 `warehouseProductId` 集，「删除已选」仍经 `removeItems([...checkedKeys])` 传 `item.id` 集给 `pallet.remove`（第 3 节 L25 两套 ID 严格区分与无 confirm 现状均不改）。切目录、切 `membershipFilter` 或切 tab 按既有逻辑清空 `checkedKeys`；分页键与搜索/会员筛选重置第 1 页。

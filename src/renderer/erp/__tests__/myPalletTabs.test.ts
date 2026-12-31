@@ -110,7 +110,8 @@ describe('我的地区货盘工具栏', () => {
     expect(run('英国货盘')).toEqual([items[1]])
     expect(run('美国货盘', '商品乙')).toEqual([])
     expect(run('美国货盘', '', '家具')).toEqual([])
-    expect(source).toContain('(isRegionMine ? visible : items.filter(entry => entry.region === activeRegion))')
+    expect(source).toContain("if (scope === 'warehouse' && hubTab === '地区货盘') return items.filter(entry => entry.region === activeRegion)")
+    expect(source).toContain('<div className="product-grid" ref={listGridRef}>{activePageItems.map(item => renderStoredCard(item))}</div>')
   })
 })
 

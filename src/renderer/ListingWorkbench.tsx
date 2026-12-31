@@ -8,6 +8,7 @@ import type { ListingDraftEntry } from '../shared/listingBridge'
 import type { MarketplacePlatformCode, MarketplacePublishDraft } from '../shared/contracts'
 import './listing-workbench.css'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
+import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from './ListPaginationBar'
 
 /** 示例素材（含品牌/型号/术语命中词，便于完整走六阶段流程） */
 const SAMPLE_MATERIAL = '商品名称：一键退毛自洁梳；品牌：PetPal；型号：PP-201；材质：ABS手柄+不锈钢针+TPU软垫；重量180g；包装尺寸22×10×5 cm；功能：双弹簧一键退毛按钮、一体成型不锈钢针头、圆头针尖、TPE防滑握柄；场景：家庭猫犬美容；认证：无。'
@@ -106,8 +107,10 @@ export default function ListingWorkbench() {
   const [drafts, setDrafts] = useState<ListingDraftEntry[]>([])
   const [draftsOpen, setDraftsOpen] = useState(false)
   const [loadingDrafts, setLoadingDrafts] = useState(false)
+  const draftPg = useListPagination(listPageSizeStorageKey('employee-listing:draft-picker'), [draftsOpen])
   const cancelRef = useRef(false)
 
+  const draftSlice = draftPg.paginate(drafts)
   const tasks = batch?.tasks || []
 
   // 批次任何变化（含逐包完成）立即写归档，刷新也不丢
@@ -331,13 +334,18 @@ export default function ListingWorkbench() {
                 ? <small>正在拉取各平台发布草稿…</small>
                 : drafts.length === 0
                   ? <small>暂无发布草稿（可先在「跨境分发」流程生成）</small>
-                  : drafts.map(draft => (
-                    <button key={draft.id} type="button" disabled={running} onClick={() => importDraft(draft)}>
-                      <b>{draft.marketplaceCode}</b>
-                      <span>{draft.title || draft.platformSku}</span>
-                      <i>{draft.platformSku} · {draft.status}</i>
-                    </button>
-                  ))}
+                  : (
+                    <>
+                      {draftSlice.items.map(draft => (
+                        <button key={draft.id} type="button" disabled={running} onClick={() => importDraft(draft)}>
+                          <b>{draft.marketplaceCode}</b>
+                          <span>{draft.title || draft.platformSku}</span>
+                          <i>{draft.platformSku} · {draft.status}</i>
+                        </button>
+                      ))}
+                      <ListPaginationBar slice={draftSlice} onPageChange={draftPg.setPage} onPageSizeChange={draftPg.setPageSize} ariaLabel="发布草稿分页" />
+                    </>
+                  )}
             </div>
           )}
           <textarea

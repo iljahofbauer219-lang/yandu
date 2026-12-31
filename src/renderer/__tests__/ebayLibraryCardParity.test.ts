@@ -8,12 +8,13 @@ import { describe, expect, it } from 'vitest'
  */
 const app = readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8')
 const start = app.indexOf('{pagedLibraryListings.map(item=>')
-const end = app.indexOf('{visibleLocalProducts.map(product=>')
+const end = app.indexOf('{pagedLocalProducts.map(product=>')
 const body = app.slice(start, end)
 
 describe('线上产品卡 · 镜像本地卡样式与内容', () => {
   it('价格对复用本地卡 price-row 与汇率口径', () => {
     expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
     expect(body).toContain('className="ebay-local-price-row"')
     expect(body).toContain('ebayDisplayPrice(item.currency,item.price)')
     expect(body).toContain('readEbayProfitAssumptions(item.id).exchangeRate')

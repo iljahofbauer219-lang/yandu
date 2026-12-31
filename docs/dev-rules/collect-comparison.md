@@ -36,3 +36,11 @@
 - 晋升（`comparisons.promote`）与导入失败时，不得提前清空比价列表或跳离 `sourcing` 让用户误以为已进优选；只有收到成功返回后才能更新 `selectionItems`、移除对应比价项（若实现移除）或执行 `setPage('comparison')`。
 - 持久化边界：比价记录持久化在服务端 `/api/collection/comparisons`（本地缓存镜像供非 401 读失败兜底），优选记录持久化在 `/api/collection/selections`；本地 `comparisons` / `selectionItems` state 与缓存文件均非组织级最终事实源，成员重新登录或换机后以服务端返回为准。
 - 流程计数同步：凡新增或移除优选记录（导入或晋升），必须同步刷新 `workflow.counts()`（或依赖 `SharedWorkflowCoordinator` 的统一失效刷新），保证顶部流程子导航的数量角标与优选页列表一致；刷新计数失败不阻断已成功的写操作，但需避免把计数错误显示为业务写入失败。
+
+## 5. 商品列表分页栏与每页条数本机记忆
+- 适用场景：AI比价 商品主列表底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 无商品勾选列表：不新增勾选列或批量勾选框，仅做卡片/表格行分页切片。存储键：`ComparisonWorkspace` 用 `collect-comparison:crossborder`，`SupplyPlatformComparisonWorkspace` 用 `collect-comparison:supply`。未接数据占位页、栏目首页平台入口卡与未挂载组件不接入分页。
+- 只对商品主列表 `visible` 分页切片；展开行内的货源子列表（如 `record.suppliers`）跟随所属商品行一起出现/隐藏，不单独分页；空态仍按全集 `visible.length` 判断。

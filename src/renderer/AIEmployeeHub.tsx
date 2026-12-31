@@ -187,6 +187,7 @@ export default function AIEmployeeHub({ onEnterAgent, onOpenPage, agentAccess }:
             <ProductLibrary
               onSelect={handleProductSelect}
               onClose={() => setShowProductModal(false)}
+              paginationKey="employee-hub"
             />
           </div>
         </div>

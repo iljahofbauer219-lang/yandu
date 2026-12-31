@@ -43,3 +43,11 @@
 - 历史淘汰补迁：本机遗留的 `eliminated_products`（含 `ACTIVE` 与 `REENABLED`）纳入 `exportWorkflowHistory` 导出并走 `POST /api/collection/workflow/migrate-history` 合并上云：必须先 dryRun 预览并在「合并本地历史数据」弹窗展示待新增/跳过淘汰条数，经用户点「确认合并」后才提交；按 `identityKey`（非空）或 `sourceUrl` 幂等跳过，只新增不改既有行，原样保留 `status`/`operator`/`eliminatedAt`/`reenabledAt` 快照与原始 `id` 之外分配新行 id，不得调用会覆盖 status/operator 或连带改优选/候选状态的淘汰接口；服务端写一次审计并带 `elimCreated`/`elimSkipped`。
 - 迁移标记与门禁：迁移完成或零新增预览后的本地完成标记键为 `yd.workflowHistoryMigrated:v2:${orgId}`（不复用 v1 键以免漏迁淘汰）；本机历史迁移导入仅做幂等新增，不重做批量删除，删除记录仍走本页原有二次确认流程。
 - 禁止事项：禁止绕过弹窗确认自动写淘汰上云；禁止把 `REENABLED` 强行改为 `ACTIVE` 或把历史操作人改写为当前登录人；禁止复用 `POST /eliminations` 做历史批量迁移。
+
+## 6. 商品列表分页栏与每页条数本机记忆
+- 适用场景：淘汰产品列表底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 勾选与全选（并存更新旧全选口径）：有商品勾选的列表「全选」只勾当前页切片、翻页保留已选、批量条显示已选总数并提供清空，全选按钮文案改为「全选当前页」（或保留原入口文案并配 `aria-label`/提示明确当前页口径）；切 tab、跨筛选、跨类目切换仍按各页既有清理逻辑收敛勾选，不得把其它筛选范围的不可见项误提交批量操作。各列表存储键：`collect-eliminated`。
+- 并存例外（对第 3 节 L27「全选当前结果只勾当前 `visible` 的记录」的更新）：全选入口改为只勾当前分页切片中的 `record.id`（过滤全集 `visible` 仍供空态与计数），翻页保留 `checked`，可一键清空；切进/退出 `batchMode` 必须清空 `checked` 的既有约束不变，批量「重新启用」仍受 `disabled={!checked.size || Boolean(busy)}` 与仅 `ACTIVE` 记录可操作的门禁约束。

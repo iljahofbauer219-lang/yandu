@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
-const app = readFileSync('src/renderer/App.tsx', 'utf8')
+const app = readFileSync('src/renderer/App.tsx', 'utf8').replace(/\r\n/g, '\n')
 const slice = (start: string) => {
   const from = app.indexOf(start)
   expect(from, `${start} 必须存在`).toBeGreaterThan(-1)

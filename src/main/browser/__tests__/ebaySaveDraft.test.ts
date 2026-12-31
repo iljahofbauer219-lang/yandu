@@ -22,7 +22,7 @@ describe('eBay 保存草稿 · 主进程点击通道', () => {
     expect(app, '定时候选须远端核实成功，排除已上架且有未打回同源草稿').toContain("return verified&&product.publishRef?.kind!=='listing'&&optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId)?[{...product,publishRef:verified.ref}]:[]")
     expect(app).toContain('const scheduledCandidates=publishDraftsReady?localProducts.flatMap(product=>{')
     expect(app).toContain('const verified=publishDraftVerification.rows.find(row=>row.localProductId===product.id)')
-    expect(app, '列表渲染用候选集').toContain('scheduledCandidates.length?scheduledCandidates.map(product=>{')
+    expect(app, '列表渲染用候选集分页切片').toContain('scheduledCandidates.length?pagedScheduledCandidates.map(product=>{')
     expect(main, '到点调度跳过已上架（主进程）').toContain("if(product.publishRef?.kind==='listing')continue")
     expect(main, '自动发布传产品 id（主进程内部函数）').toContain('publishCurrentListingInternal(id,runTabId||undefined)')
     expect(app, '成功后同步目录与产品').toContain('void syncStoreCategories(activeStore,true)')

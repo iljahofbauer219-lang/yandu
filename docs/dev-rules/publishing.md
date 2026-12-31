@@ -233,3 +233,11 @@ pageKey：`publishing`　对应文件：`docs/dev-rules/publishing.md`
     - `marketplace_publish_audits`（L1048 建表，只追加 INSERT 的审计流水，`action` + `detail` + `created_at`，**永不清理/无上限**，每次 `create`/`update` 都新增一条）
   - `sessionStorage`：`PublishingWorkspace` 自身 0 处直接读写；App 外壳写 **`sessionStorage['yd:last-page'] = 'publishing'`**（L1509）——刷新后必恢复到本页（`pageAllowed` 恒 true）。
   - 栏目记忆 `sectionMemory`：因 `sectionOfPage('publishing') === undefined`，本页**不写 `sectionMemory`**；本页的 `platform`/`section`/`query`/`status` 只活在保活组件 React state 中（**不持久化到 sessionStorage/localStorage**）——刷新浏览器或重启应用后回到 `platform='OZON'`、`section='SELECTION'`、`query=''`、`status='ALL'`（但 `stores` 从 localStorage 重新读回、`platformSelections`/`items`/`audits` 挂载时从 SQLite 重新查回）。栏目 `sectionMemory['...']` 不被本页覆盖，离开本页点侧栏栏目回各自记忆页。
+
+## 5. 商品列表分页栏与每页条数本机记忆
+- 适用场景：AI发布工作台各商品列表底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 无商品勾选列表：不新增勾选列或批量勾选框，仅做卡片/表格行分页切片。存储键：平台选品库左栏仓库商品 `publishing:warehouse-products`、右栏平台选品 `publishing:platform-selections`、AI 做图/洗图队列 `publishing:media-queue`、Ozon 发布中心 `publishing:ozon-publish`、Ozon 在线商品 `publishing:ozon-products`、Ozon 审核与异常 `publishing:ozon-issues` 各自独立键。未接数据占位页、栏目首页平台入口卡与未挂载组件不接入分页。
+- 切平台 `platform` 或业务子页签 `section` 回第 1 页（左/右栏与队列各自按 `platform` 或 `section` 重置）；Ozon 在线商品（`PRODUCTS`）保持原「遍历未筛选 `platformItems`（忽略 `query`/`status`）」口径只做分页切片；Ozon 发布中心右侧详情 `current = visible[0]` 仍取过滤全集首条不随翻页漂移；`selectedIds` 禁用已加入按钮与左侧单卡 `onAdd` 交互不变。

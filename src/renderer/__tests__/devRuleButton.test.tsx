@@ -128,7 +128,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
       expect(doc).toContain(`# 开发规则：AI跨境（eBay平台）→ ${label}`)
       expect(doc).toContain(`pageKey：\`${key}\``)
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-browser' ? 4 : key === 'ebay-library' ? 12 : key === 'ebay-local' ? 8 : 5)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-browser' ? 4 : key === 'ebay-library' ? 13 : key === 'ebay-local' ? 9 : 6)
     }
   })
 
@@ -159,7 +159,8 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       '## 5. 首同步墓碑保护与线上产品缓存新鲜度例外',
       '## 6. 目录同步先写服务端真源与分块推送门禁',
       '## 7. 本 APP 上架台账跨机共享与 listings 范围清理例外',
-      '## 8. 线上产品店铺在售全集同步对台账过滤的并存例外'
+      '## 8. 线上产品店铺在售全集同步对台账过滤的并存例外',
+      '## 9. 商品列表分页栏与每页条数本机记忆'
     ])
     expect(doc).not.toContain('功能建设中')
     expect(doc.length).toBeGreaterThan(1200)
@@ -174,7 +175,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const pageDoc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${pageKey}.md`), 'utf8')
       const headings = pageDoc.match(/^## .*$/gm) ?? []
       expect(headings.some(h => h.includes('跨机云同步'))).toBe(true)
-      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 12 : pageKey === 'ebay-local' ? 8 : ['ebay-content', 'ebay-premium', 'ebay-publish'].includes(pageKey) ? 5 : 6
+      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 13 : pageKey === 'ebay-local' ? 9 : pageKey === 'ebay-content' ? 5 : 6
       expect(headings).toHaveLength(expectedLength)
       expect(pageDoc).toContain('`docs/dev-rules/ebay-cloud-sync.md`')
     }
@@ -208,7 +209,8 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'system-admin-members' ? 10 : key === 'warehouse-all' ? 10 : key === 'warehouse-inbound' ? 7 : key === 'system-admin-crawler' ? 6 : ['my-pallet-all', 'my-pallet-region', 'collect-eliminated', 'collect-review', 'warehouse-region', 'warehouse-delisted', 'warehouse-new'].includes(key) ? 5 : 4)
+      const paginationSectionCounts: Record<string, number> = { 'collect-tasks': 5, 'collect-candidates': 5, 'collect-selection': 5, 'collect-comparison': 5, 'collect-review': 6, 'collect-eliminated': 6, 'my-pallet-all': 6, 'my-pallet-region': 6, 'my-pallet-delisted': 5, 'warehouse-inbound': 8, 'warehouse-all': 11, 'warehouse-region': 6, 'warehouse-new': 6, 'warehouse-delisted': 6, 'employee-researcher': 5, 'employee-listing': 5, 'employee-guardian': 5, 'system-admin-members': 10, 'system-admin-crawler': 6 }
+      expect(doc.match(/^## /gm)).toHaveLength(paginationSectionCounts[key] ?? 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }
@@ -280,7 +282,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
-      expect(doc.match(/^## /gm)).toHaveLength(4)
+      expect(doc.match(/^## /gm)).toHaveLength(key.startsWith('employee-') ? 5 : 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }
@@ -323,6 +325,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
         '## 3. 硬门禁与禁止事项',
         '## 4. 错误文案与持久化边界'
       ]
+      if (key === 'employee-hub' || key === 'search-collect-ebay') expectedHeadings.push('## 5. 商品列表分页栏与每页条数本机记忆')
       if (key === 'hq-linduo-mall') expectedHeadings.push('## 5. 模型分配弹窗等级授权隔离与保存门禁', '## 6. 个人偏好弹窗写入互斥与特例刷新一致性', '## 7. 模型分配权限收紧为 role.manage（并存例外节，优先于 L11/L24/L34 中模型分配门禁口径）')
       expect(doc.match(/^## /gm)).toHaveLength(expectedHeadings.length)
       expect(doc.match(/^## .*$/gm)).toEqual(expectedHeadings)
@@ -373,6 +376,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
         '## 4. 错误文案与持久化边界'
       ]
       if (key === 'article-crawler') expectedHeadings.push('## 5. 行号锚点与交叉引用勘误', '## 6. Compose v1/v2 参数分流与旧已知 bug 口径废止', '## 7. 抓取产物解析与上传字段勘误及 front matter 落盘回读修复', '## 8. 打开安装与数据目录异步等待及失败透传口径', '## 9. MaxKB 同步空 docId 失败计入与计数口径勘误', '## 10. 配置并发初始化去重与 dataDir 联动 trim 口径', '## 11. 配置文件原子落盘、并发串行写与选目录初始化口径', '## 12. start 并发去重、上传失败原因兜底与大写扩展名去后缀口径', '## 13. start 子进程 stdout 排空、非字符串上传路径兜底与 status 并行探测口径', '## 14. extractByUrl 字段类型容错、配置读盘净化与 which 超时口径', '## 15. start stderr 流式 UTF-8 解码定长尾部窗口与 extractByUrl markdown 类型兜底口径')
+      if (key === 'publishing') expectedHeadings.push('## 5. 商品列表分页栏与每页条数本机记忆')
       expect(doc.match(/^## .*$/gm)).toEqual(expectedHeadings)
       expect(doc.length).toBeGreaterThan(1200)
       for (const needle of mustContain) expect(doc, `${key} 缺少事实锚点 ${needle}`).toContain(needle)

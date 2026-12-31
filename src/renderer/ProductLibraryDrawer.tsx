@@ -26,9 +26,10 @@ type Props = {
   onSelectProduct: (item: ProductLibraryItem) => void
   onPickFiles: () => void
   onExtract1688: () => void
+  paginationKey?: string
 }
 
-export default function ProductLibraryDrawer({ open, onClose, onSelectProduct, onPickFiles, onExtract1688 }: Props) {
+export default function ProductLibraryDrawer({ open, onClose, onSelectProduct, onPickFiles, onExtract1688, paginationKey }: Props) {
   // ESC 关闭
   useEffect(() => {
     if (!open) return
@@ -61,6 +62,7 @@ export default function ProductLibraryDrawer({ open, onClose, onSelectProduct, o
           onPickFiles={() => { onPickFiles() }}
           onExtract1688={() => { onExtract1688() }}
           onClose={onClose}
+          paginationKey={paginationKey}
         />
       </aside>
     </div>

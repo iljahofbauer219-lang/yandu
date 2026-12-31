@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 const app = readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8')
 const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
 
-const sectionStart = app.indexOf('<section className="ebay-scheduled-publish">')
+const sectionStart = app.indexOf('className="ebay-scheduled-publish"')
 const headerStart = app.indexOf('<header>', sectionStart)
 const headerEnd = app.indexOf('</header>', headerStart)
 const beforeHeader = app.slice(sectionStart, headerStart)

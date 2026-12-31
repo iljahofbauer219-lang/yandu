@@ -536,15 +536,16 @@ button.ebay-market-card-media { width:100%; border:0; cursor:pointer; font:inher
 .ebay-error-notice.dead-image-notice{flex-direction:column;align-items:stretch;gap:8px}
 .ebay-error-notice.dead-image-notice>div{display:flex;flex-wrap:wrap;gap:8px}
 .ebay-error-notice.dead-image-notice button[type="button"]{margin-left:0}
-.ebay-library-pagination { display:flex; flex-direction:row; flex-wrap:wrap; overflow-y:visible; align-items:center; justify-content:center; gap:8px; margin-top:18px; padding:14px 12px 2px; border-top:1px solid #eef2f2; color:#4b5563; font-size:12px; }
-.ebay-library-layout .ebay-library-pagination button { height:32px; min-width:32px; padding:0 10px; border:1px solid #e3e8e8; border-radius:8px; background:#fff; color:#374151; font-size:12px; cursor:pointer; }
-.ebay-library-layout .ebay-library-pagination button:hover:not(:disabled) { border-color:var(--tiffany); color:var(--yd-content-brand-ink); }
-.ebay-library-layout .ebay-library-pagination button:disabled { opacity:.45; cursor:not-allowed; }
-.ebay-library-layout .ebay-library-pagination .ebay-library-page-number.active { border-color:var(--tiffany); background:var(--tiffany); color:#fff; font-weight:700; }
-.ebay-library-pagination-total { margin-right:6px; color:#6b7280; white-space:nowrap; }
-.ebay-library-page-ellipsis { padding:0 4px; color:#9ca3af; }
-.ebay-library-page-jump,.ebay-library-page-size { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
-.ebay-library-pagination input { width:52px; height:32px; padding:0 8px; border:1px solid #dfe6e5; border-radius:8px; background:#fff; color:#374151; font-size:12px; text-align:center; }
-.ebay-library-pagination input.ebay-library-custom-size { width:68px; }
-.ebay-library-pagination select { height:32px; padding:0 6px; border:1px solid #dfe6e5; border-radius:8px; background:#fff; color:#374151; font-size:12px; }
-.ebay-library-pagination-hint { flex-basis:100%; display:flex; align-items:center; justify-content:center; gap:10px; color:#b45309; font-size:12px; }
+.list-pagination { display:flex; flex-direction:row; flex-wrap:wrap; overflow-y:visible; align-items:center; justify-content:center; gap:8px; margin-top:18px; padding:14px 12px 2px; border-top:1px solid #eef2f2; color:#4b5563; font-size:12px; background:transparent; }
+.list-pagination button { height:32px; min-width:32px; padding:0 10px; border:1px solid #e3e8e8; border-radius:8px; background:#fff; color:#374151; font-size:12px; font-weight:400; cursor:pointer; }
+.list-pagination button:hover:not(:disabled) { border-color:var(--tiffany); color:var(--yd-content-brand-ink); background:#fff; }
+.list-pagination button:disabled { opacity:.45; cursor:not-allowed; }
+.list-pagination button:active { transform:none; }
+.list-pagination .list-pagination-page-number.active { border-color:var(--tiffany); background:var(--tiffany); color:#fff; font-weight:700; }
+.list-pagination-total { margin-right:6px; color:#6b7280; white-space:nowrap; }
+.list-pagination-page-ellipsis { padding:0 4px; color:#9ca3af; }
+.list-pagination-page-jump,.list-pagination-page-size { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.list-pagination input { width:52px; height:32px; padding:0 8px; border:1px solid #dfe6e5; border-radius:8px; background:#fff; color:#374151; font-size:12px; text-align:center; box-sizing:border-box; }
+.list-pagination input.list-pagination-custom-size { width:68px; }
+.list-pagination select { height:32px; padding:0 6px; border:1px solid #dfe6e5; border-radius:8px; background:#fff; color:#374151; font-size:12px; }
+.list-pagination-hint { flex-basis:100%; display:flex; align-items:center; justify-content:center; gap:10px; color:#b45309; font-size:12px; }

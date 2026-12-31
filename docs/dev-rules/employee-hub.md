@@ -115,3 +115,11 @@ pageKey：`employee-hub`　对应文件：`docs/dev-rules/employee-hub.md`
   - Hub 组件自身 state（`query`、`showSkillModal`、`showProductModal`）**只存在内存**：因 Hub 不在 `PageFrame` 内、不保活，切去任何其它 `page`（哪怕打开商品库选了商品跳转）再返回 Hub，输入框 `query` 必清空、弹窗必关闭。
   - Hub 唯一**间接**写入的 sessionStorage 键（通过 App 的 `navigateEmployeePosition`）：`sessionStorage['aiEmployee.hubPrefill']`（字符串，存非空 prefill 文本）。写入后由当前可见的目标 `AIEmployee`（`PageVisibilityContext` 为 true）在激活 effect 或预填事件回调中立即消费并 `removeItem`；无 prefill 导航时生产端也会先 `removeItem` 清旧键，正常消费完成后键必为 `null`、不残留到刷新或重启（禁止其它模块乱用这个键当长期存储）。
   - Hub 不读写 localStorage。跨页相关的 App 级 sessionStorage 键 `yd:last-page` 会记录 `'ai-employee'`（重启恢复时若 `pageReachable` 通过则回 Hub，否则回退首个可访问栏目）；侧栏栏目记忆 `sectionMemory` 记录 AI员工栏目上次所在的成员页（`ai-employee` 或三岗位 `page` 之一），决定下次点侧栏「AI员工」落点。
+
+## 5. 商品列表分页栏与每页条数本机记忆
+- 适用场景：AI员工大全商品选择弹窗内商品库列表底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 无商品勾选列表：不新增勾选列或批量勾选框，仅做卡片/表格行分页切片。存储键：员工大全商品选择弹窗内 `ProductLibrary` 传入 `paginationKey="employee-hub"`（存储键 `product-library:employee-hub`）。
+- 仅对商品选择弹窗里的商品列表分页，不给部门卡片网格（3 个部门 8 张部门卡）加分页；`handleProductSelect` 关弹窗并 `publishEmployeeHubPrefill` 预填给选品调研员的链路不变。

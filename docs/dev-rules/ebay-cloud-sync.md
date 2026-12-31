@@ -90,3 +90,10 @@
 
 - 并存例外声明：本节生效后，第 7 节及 `ebay-library.md` 第 8 节中「`syncListingsScopedFromEbay` 与目录 DOWNLOAD 按本 APP 上架台账过滤收录范围」的限定，按 `docs/dev-rules/ebay-library.md` 第 10 节放宽为**收录 eBay 店铺在线在售商品全集（含非本 APP 上架商品）**；第 7 节其余条款逐字继续有效。
 - 不变边界：本 APP 上架台账 `EbayUploadLedger` 的写入时机、Item ID/SKU 精确认定与跨机共享不变，只作本 APP 上架溯源、不作收录门槛，绝不向台账回填非本 APP 商品；listings 写入仍一律走 `POST /listings/scoped-sync`（≤300/块，`collection.run` 权限与 `storeScope` 隔离）与本机 `upsertEbayListingsPartial` 局部 upsert，先云端成功后本机缓存，不调整店替换接口；`listListings` 被动拉取第 5 节新鲜度门禁与 `cleanup-non-app` 口令清理门禁不变；绝不触碰 `ebay_local_products`、优品草稿与 eBay 线上刊登。
+
+## 9. 商品列表分页栏与每页条数本机记忆
+- 适用场景：AI跨境 eBay 9 个业务页接入分页后的本地界面态底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 分页页码、每页条数、分页勾选集合与「全选当前页」勾选结果均属本机界面瞬时状态/本机 UI 偏好：仅存 React state 与本机 `localStorage`（条数记忆键），绝不写入 `baseUpdatedAt`、不触发乐观锁版本比较、不进入云端 `PUT`/同步 payload，也不因本机翻页触发跨机拉取或离线横幅。各业务页数据全集仍以服务端真源与本机镜像规则为准，分页切片不得当作增量同步数据源。

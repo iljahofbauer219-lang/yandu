@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
-const app = readFileSync('src/renderer/App.tsx', 'utf8')
+const app = readFileSync('src/renderer/App.tsx', 'utf8').replace(/\r\n/g, '\n')
 
 const runHelper = (stored: string | null) => {
   const source = app.match(/function readPersistedFinalAdoption\([\s\S]*?\n}\n/)?.[0] || ''

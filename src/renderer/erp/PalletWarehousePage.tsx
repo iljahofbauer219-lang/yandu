@@ -14,6 +14,8 @@ import { runWithSessionRetry } from '../serverApi'
 import { useSession } from '../SessionGate'
 import { MOCK_CATEGORIES, MOCK_TERTIARY_CATALOG, PENDING_CATEGORY, buildCatalogTree, canonicalCatalogCategory, countCatalogCategory, countCatalogSubcategory, isCatalogBaselineCategory, matchCatalogFilter, resolveCatalogCategory } from './warehouseCatalogData'
 import type { InboundCategorySuggestion } from '../../shared/inboundCategorySuggestion'
+import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from '../ListPaginationBar'
+import { areAllListKeysSelected, toggleListPageKeys } from '../../shared/listSelection'
 
 const HUB_TABS = ['入库处理', '全部产品', '地区货盘', '新品速递', '热销产品', '时节热品', '限时促销', '即将到货', '下架产品'] as const
 type HubTab = (typeof HUB_TABS)[number]
@@ -300,6 +302,12 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }
 
   const checkedWarehouseIds = () => visible.filter(item => checkedKeys.has(item.id)).map(item => item.warehouseProductId)
+  // 下架 tab 的 checkedKeys 来自 delistedVisible 切片，仅保留属于当前个人货盘的项做移除
+  const checkedMinePalletIds = () => {
+    if (hubTab !== '下架产品') return checkedWarehouseIds()
+    const selectedWp = new Set(delistedVisible.filter(entry => checkedKeys.has(entry.id)).map(entry => entry.warehouseProductId))
+    return items.filter(entry => selectedWp.has(entry.warehouseProductId)).map(entry => entry.warehouseProductId)
+  }
 
   const inboundVisible = useMemo(() => {
     const byStatus = inboundItems.filter(item => item.status === inboundFilter)
@@ -438,6 +446,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const regionGroups = [...new Set(items.map(entry => entry.region).filter((region): region is string => Boolean(region)))]
   const activeRegion = selectedRegion && regionGroups.includes(selectedRegion) ? selectedRegion : regionGroups[0] || ''
   const visible = useMemo(() => {
+    if (scope === 'warehouse' && hubTab === '地区货盘') return items.filter(entry => entry.region === activeRegion)
     if (hubTab !== '全部产品' && hubTab !== '新品速递' && !(scope === 'mine' && hubTab === '地区货盘')) return [] as PalletWarehouseItem[]
     const base = hubTab === '新品速递'
       ? items.filter(item => Date.now() - Date.parse(item.storedAt) <= 7 * DAY_MS).sort((a, b) => Date.parse(b.storedAt) - Date.parse(a.storedAt))
@@ -467,6 +476,54 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
       return true
     })
   }, [delistedItems, query, selected])
+
+  // 8 组商品列表独立分页与每页条数本机记忆：切 tab/筛选/地区/搜索或改条数回第 1 页
+  const pgAllMine = useListPagination(listPageSizeStorageKey('my-pallet-all'), [hubTab, selected, query, sentFilter])
+  const pgRegionMine = useListPagination(listPageSizeStorageKey('my-pallet-region'), [hubTab, activeRegion, selected, query])
+  const pgDelistedMine = useListPagination(listPageSizeStorageKey('my-pallet-delisted'), [hubTab, selected, query])
+  const pgInbound = useListPagination(listPageSizeStorageKey('warehouse-inbound'), [hubTab, inboundFilter, query])
+  const pgAllWarehouse = useListPagination(listPageSizeStorageKey('warehouse-all'), [hubTab, selected, query, membershipFilter])
+  const pgRegionWarehouse = useListPagination(listPageSizeStorageKey('warehouse-region'), [hubTab, activeRegion])
+  const pgNewWarehouse = useListPagination(listPageSizeStorageKey('warehouse-new'), [hubTab, selected, query])
+  const pgDelistedWarehouse = useListPagination(listPageSizeStorageKey('warehouse-delisted'), [hubTab, selected, query])
+
+  const allMineSlice = pgAllMine.paginate(visible)
+  const regionMineSlice = pgRegionMine.paginate(visible)
+  const delistedMineSlice = pgDelistedMine.paginate(delistedVisible)
+  const inboundSlice = pgInbound.paginate(inboundVisible)
+  const allWarehouseSlice = pgAllWarehouse.paginate(visible)
+  const regionWarehouseSlice = pgRegionWarehouse.paginate(visible)
+  const newWarehouseSlice = pgNewWarehouse.paginate(visible)
+  const delistedWarehouseSlice = pgDelistedWarehouse.paginate(delistedVisible)
+
+  const activeDelistedSlice = scope === 'mine' ? delistedMineSlice : delistedWarehouseSlice
+  const activeStoredSlice = hubTab === '下架产品'
+    ? activeDelistedSlice
+    : scope === 'mine'
+      ? (hubTab === '地区货盘' ? regionMineSlice : allMineSlice)
+      : (hubTab === '地区货盘' ? regionWarehouseSlice : hubTab === '新品速递' ? newWarehouseSlice : allWarehouseSlice)
+  const activePg = hubTab === '下架产品'
+    ? (scope === 'mine' ? pgDelistedMine : pgDelistedWarehouse)
+    : scope === 'mine'
+      ? (hubTab === '地区货盘' ? pgRegionMine : pgAllMine)
+      : (hubTab === '地区货盘' ? pgRegionWarehouse : hubTab === '新品速递' ? pgNewWarehouse : pgAllWarehouse)
+  const activePageItems = activeStoredSlice.items
+  const activePageKeys = activePageItems.map(item => item.id)
+  const canBatchSelectList = DATA_READY_TABS.includes(hubTab) || hubTab === '地区货盘'
+  const listGridRef = useRef<HTMLDivElement | null>(null)
+
+  // 切目录/跨地区清空勾选；搜索或数据收缩时剔除不在当前过滤全集中的失效键
+  useEffect(() => { setCheckedKeys(new Set()) }, [selected, activeRegion])
+  useEffect(() => {
+    if (hubTab === '入库处理') return
+    const pool = hubTab === '下架产品' ? delistedVisible : visible
+    const validIds = new Set(pool.map(item => item.id))
+    setCheckedKeys(current => {
+      if (!current.size) return current
+      const next = new Set([...current].filter(key => validIds.has(key)))
+      return next.size === current.size ? current : next
+    })
+  }, [query, hubTab, visible, delistedVisible])
 
   const reloadDelisted = () => window.desktop.warehouses.delistedPallet().then(setDelistedItems).catch(reason => failNotice(reason, '下架产品加载', retryLoad))
 
@@ -723,12 +780,13 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         </div>
         {isSecondaryMine && toolbarSummary}
         </div>
-        {batchMode && <div className="candidate-batchbar">
-          <label><input type="checkbox" checked={visible.length > 0 && visible.every(item => checkedKeys.has(item.id))} onChange={event => setCheckedKeys(event.target.checked ? new Set(visible.map(item => item.id)) : new Set())}/>全选当前结果</label>
+        {batchMode && hubTab !== '入库处理' && canBatchSelectList && <div className="candidate-batchbar">
+          <label><input type="checkbox" aria-label="全选当前页" checked={areAllListKeysSelected(checkedKeys, activePageKeys)} onChange={event => setCheckedKeys(current => toggleListPageKeys(current, activePageKeys, event.target.checked))}/>全选当前页</label>
           <span>已选 <b>{checkedKeys.size}</b> 个</span>
+          <button type="button" disabled={!checkedKeys.size} onClick={() => setCheckedKeys(new Set())}>清空</button>
           {scope === 'warehouse'
             ? <button disabled={!checkedKeys.size} onClick={() => addToMyPallet(checkedWarehouseIds())}>加入我的货盘</button>
-            : <button disabled={!checkedKeys.size} onClick={() => removeFromMyPallet(checkedWarehouseIds())}>移除已选</button>}
+            : <button disabled={!checkedKeys.size} onClick={() => removeFromMyPallet(checkedMinePalletIds())}>移除已选</button>}
           {canEdit && scope === 'warehouse' && <button className="danger" disabled={!checkedKeys.size} onClick={() => removeItems([...checkedKeys])}>删除已选</button>}
         </div>}
         {!isSecondaryMine && toolbarSummary}
@@ -740,8 +798,9 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
           caps !== null && !caps.canEdit ? (
             <div className="empty-state"><span>◎</span><h2>无入库处理权限</h2><p>当前账号缺少 ERP 仓库编辑权限（erp.warehouse.edit），无法同步采集池与确认入库，请联系管理员开通。</p></div>
           ) : inboundVisible.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无{INBOUND_FILTERS.find(filter => filter.key === inboundFilter)?.label}产品</h2><p>各货盘（1688、大健云仓等）选品审批通过或服务器采集池 COLLECTED 的原始产品会集中在这里待确认。</p></div> : (
-          <div className="product-grid">
-            {inboundVisible.map(item => {
+          <>
+          <div className="product-grid" ref={listGridRef}>
+            {inboundSlice.items.map(item => {
               const snapshot = item.snapshot
               const edit = inboundEdit?.id === item.id ? inboundEdit.draft : null
               const termsDraft = inboundEdit?.id === item.id ? editTerms : null
@@ -840,21 +899,30 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
               </article>
               )
             })}
-          </div>)
-        ) : hubTab === '下架产品' ? (
-          delistedVisible.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无下架产品</h2><p>正式入库中下架的商品会保留原因和时间，可在此恢复为有效商品。</p></div> : <div className="product-grid">
-            {delistedVisible.map(item => renderStoredCard(item, { reason: item.delistedReason, at: item.delistedAt }))}
           </div>
+          <ListPaginationBar slice={inboundSlice} onPageChange={pgInbound.setPage} onPageSizeChange={pgInbound.setPageSize} ariaLabel="入库处理分页" scrollTargetRef={listGridRef} />
+          </>)
+        ) : hubTab === '下架产品' ? (
+          delistedVisible.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无下架产品</h2><p>正式入库中下架的商品会保留原因和时间，可在此恢复为有效商品。</p></div> : <>
+            <div className="product-grid" ref={listGridRef}>
+              {activeDelistedSlice.items.map(item => renderStoredCard(item, { reason: item.delistedReason, at: item.delistedAt }))}
+            </div>
+            <ListPaginationBar slice={activeDelistedSlice} onPageChange={activePg.setPage} onPageSizeChange={activePg.setPageSize} ariaLabel="下架产品分页" scrollTargetRef={listGridRef} />
+          </>
         ) : hubTab === '地区货盘' ? (
           regionGroups.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无地区货盘</h2><p>产品确认入库时携带地区货盘（如美国货盘）后，会在此按国家货盘分组展示。</p></div> : <>
             {!isRegionMine && <div className="candidate-view-switch inbound-status-filter">{regionGroups.map(region => <button key={region} className={activeRegion === region ? 'active' : ''} onClick={() => setSelectedRegion(region)}>{region} <em>{items.filter(entry => entry.region === region).length}</em></button>)}</div>}
-            <div className="product-grid">{(isRegionMine ? visible : items.filter(entry => entry.region === activeRegion)).map(item => renderStoredCard(item))}</div>
+            <div className="product-grid" ref={listGridRef}>{activePageItems.map(item => renderStoredCard(item))}</div>
+            <ListPaginationBar slice={activeStoredSlice} onPageChange={activePg.setPage} onPageSizeChange={activePg.setPageSize} ariaLabel="地区货盘分页" scrollTargetRef={listGridRef} />
           </>
         ) : !DATA_READY_TABS.includes(hubTab) ? (
           <div className="empty-state"><span>◎</span><h2>{hubTab} · 即将上线</h2><p>该栏目暂未接入数据源，敬请期待；当前可使用「入库处理 / 全部产品 / 新品速递 / 下架产品」。</p></div>
-        ) : visible.length === 0 ? <div className="empty-state"><span>◎</span><h2>{scope === 'mine' ? '暂无我的货盘产品' : '暂无货盘商品'}</h2><p>{scope === 'mine' ? '到「货盘仓库」在产品卡点击「加入我的货盘」挑选适合你营运的产品；加入后可在本页送 AI跨境 营运。' : '当前栏目或筛选条件下没有商品。产品经“入库处理”审核确认后转入这里。'}</p></div> : <div className="product-grid">
-          {visible.map(item => renderStoredCard(item))}
-        </div>}
+        ) : visible.length === 0 ? <div className="empty-state"><span>◎</span><h2>{scope === 'mine' ? '暂无我的货盘产品' : '暂无货盘商品'}</h2><p>{scope === 'mine' ? '到「货盘仓库」在产品卡点击「加入我的货盘」挑选适合你营运的产品；加入后可在本页送 AI跨境 营运。' : '当前栏目或筛选条件下没有商品。产品经“入库处理”审核确认后转入这里。'}</p></div> : <>
+          <div className="product-grid" ref={listGridRef}>
+            {activePageItems.map(item => renderStoredCard(item))}
+          </div>
+          <ListPaginationBar slice={activeStoredSlice} onPageChange={activePg.setPage} onPageSizeChange={activePg.setPageSize} ariaLabel={isAllMine ? '我的货盘全部产品分页' : hubTab === '新品速递' ? '新品速递分页' : '全部产品分页'} scrollTargetRef={listGridRef} />
+        </>}
       </div>
     </section>
   </>

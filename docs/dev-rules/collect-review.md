@@ -44,3 +44,11 @@
 - 自动带出与手动标记并存：大健云仓（`warehouseCode === 'GIGACLOUD'`）商品无论经优选 APPROVED 直落正式仓还是入库队列确认入库，服务端在无既有 `region` 时自动带出 `'美国货盘'`（`defaultWarehouseRegion` / `resolveWarehouseRegion`），不必依赖人工逐件点击「标记地区货盘」；非大健云仓平台不自动写默认地区。
 - 手动标记优先且不可被重审抹掉：`setRegion` 手动标记仍是合法覆盖入口，其写入的非空 `region` 存于仓库行 `payload.region`；`upsertSupplyWarehouseProduct` 重审 APPROVED 须展开保留既有 payload（含 `region`、`coreTermZh`、`coreTermEn`），`confirmInboundQueue` 合并地区时按「既有仓 payload.region → 队列 row.region → snapshot.region → 平台默认」解析，禁止空值覆盖手动标记。
 - 退回重确认与抄送衔接：正式仓退回入库处理再确认时地区不得丢失；退回新建队列行时 `region` 继承仓库行已有地区（含默认 `'美国货盘'`）。正式入库页展示的地区值与服务端 `payload.region` 一致，写操作仍全部走服务端先写接口。
+
+## 6. 商品列表分页栏与每页条数本机记忆
+- 适用场景：正式入库 正式库各视图与下架列表底部统一使用公共分页组件 `ListPaginationBar` 与 hook `useListPagination`（`src/renderer/ListPaginationBar.tsx`），切片/页码/条数纯函数复用 `src/shared/ebayLibraryPagination.ts`（`paginateEbayListings` 等）。样式统一用全局 `.list-pagination` 系列类名（定义于 `src/renderer/image-studio.css`），显式声明 `flex-direction:row; overflow-y:visible`，不得恢复 `.ebay-library-layout` 父级作用域限制或引入全局裸 `<nav>` 竖排污染。
+- 分页栏组成与条数口径：仅在过滤结果非空时渲染，包含「共 X 条 / 共 N 页」、`‹`/`›` 上/下一页、页码窗（首尾保留、中间 `…` 折叠、当前页 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉 50/100/200/500] 条 + 自定义输入 + 设置」。默认每页 100 条，自定义收 1～1000 正整数（非预设值在下拉临时补显当前值）；非法条数或非法跳页给完整中文提示（带「知道了」动作按钮）并保持当前生效值/页码、清空草稿输入。
+- 独立本机记忆：每页条数写入本机 `localStorage` 独立键（`list-page-size:v1:<listKey>`；线上产品主列表沿用原键 `ebay-library-page-size:v1`），各列表之间互不干扰、跨重启记忆；纯本机 UI 偏好，不上云、不触发跨机同步或脏标记，动态存储键变化时重新读取对应键值。
+- 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
+- 无商品勾选列表：不新增勾选列或批量勾选框，仅做卡片/表格行分页切片。存储键：正式库按当前 `view`（FORMAL/NOT_COPIED/NOT_DOWNLOADED/ALL/DELISTED）分键 `collect-review:<view>`，`MarketOpportunityWarehouse` 用 `collect-review:market-opportunity`。未接数据占位页、栏目首页平台入口卡与未挂载组件不接入分页。
+- 渲染与切片：各 `view` 对对应完整过滤全集（含下架分支的 `delistedProducts` 全集）切片渲染，不在切片后列表上再做过滤；`handleSetRegion` 地区标记、正式入库变更「服务端先写」等门禁不受分页影响，操作成功后当前页超界自动收敛。

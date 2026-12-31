@@ -1804,6 +1804,7 @@ ${selectionReportPayloadFactBlock(reportPayload)}` : ''}`
         onSelectProduct={handleSelectProduct}
         onPickFiles={() => { setShowProductDrawer(false); void pickFiles() }}
         onExtract1688={extractAndSaveToLibrary}
+        paginationKey={position === 'Listing精造师' ? 'employee-listing' : position === '知识库守卫' ? 'employee-guardian' : 'employee-researcher'}
       />
 
       {/* 内容区 */}

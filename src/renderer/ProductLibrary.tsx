@@ -19,6 +19,7 @@
  */
 
 import { useMemo, useState } from 'react'
+import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from './ListPaginationBar'
 import {
   loadProductLibrary,
   removeProductItem,
@@ -35,9 +36,10 @@ type Props = {
   onPickFiles?: () => void
   onExtract1688?: () => void
   onClose?: () => void
+  paginationKey?: string
 }
 
-export default function ProductLibrary({ onSelect, onPickFiles, onExtract1688, onClose }: Props) {
+export default function ProductLibrary({ onSelect, onPickFiles, onExtract1688, onClose, paginationKey = 'default' }: Props) {
   const [filter, setFilter] = useState<SourceFilter>('all')
   const [keyword, setKeyword] = useState('')
   // 简单 forceReload 计数：删除后列表需要重读
@@ -60,6 +62,9 @@ export default function ProductLibrary({ onSelect, onPickFiles, onExtract1688, o
       .filter(it => filter === 'all' || it.source === filter)
       .filter(it => !lower || (it.title || '').toLowerCase().includes(lower) || (it.summary || '').toLowerCase().includes(lower))
   }, [items, filter, keyword])
+
+  const pg = useListPagination(listPageSizeStorageKey(`product-library:${paginationKey}`), [paginationKey, filter, keyword])
+  const slice = pg.paginate(filtered)
 
   const handleRemove = (id: string) => {
     if (!window.confirm('确认从商品库移除该商品？')) return
@@ -114,16 +119,19 @@ export default function ProductLibrary({ onSelect, onPickFiles, onExtract1688, o
           <p>暂无商品{items.length === 0 ? '。从工作台使用「📎 上传」或「🛒 1688 提取」可加入商品库。' : '匹配当前筛选。'}</p>
         </div>
       ) : (
-        <div className="ai-employee-product-library-grid">
-          {filtered.map(item => (
-            <ProductCard
-              key={item.id}
-              item={item}
-              onSelect={() => onSelect(item)}
-              onRemove={() => handleRemove(item.id)}
-            />
-          ))}
-        </div>
+        <>
+          <div className="ai-employee-product-library-grid">
+            {slice.items.map(item => (
+              <ProductCard
+                key={item.id}
+                item={item}
+                onSelect={() => onSelect(item)}
+                onRemove={() => handleRemove(item.id)}
+              />
+            ))}
+          </div>
+          <ListPaginationBar slice={slice} onPageChange={pg.setPage} onPageSizeChange={pg.setPageSize} ariaLabel="商品库分页" />
+        </>
       )}
     </div>
   )
