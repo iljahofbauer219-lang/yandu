@@ -221,6 +221,36 @@
   transition: all 0.15s;
 }
 
+.ebay-stage-source-item .ebay-stage-placeholder {
+  padding: 6px 4px;
+}
+
+.ebay-stage-recovery {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px;
+}
+
+.ebay-stage-recovery-reason {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #b45309;
+  text-align: left;
+  word-break: break-word;
+}
+
+.ebay-stage-recovery-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary, #64748b);
+  text-align: left;
+  word-break: break-word;
+}
+
 .ebay-stage-source-item:hover {
   border-color: var(--accent, #2563eb);
 }

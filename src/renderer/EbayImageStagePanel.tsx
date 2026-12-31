@@ -51,6 +51,7 @@ import {
 } from '../shared/ebayImageSimpleLane'
 import { fillMissingFinalCategories } from '../shared/ebayFinalSetConfirmFill'
 import { getTokens } from './serverApi'
+import { refreshSession } from '../shared/serverHttp'
 
 // 简化流程：合规内置 → 原图 → 事实卡自动 → 模型+出图模式 → 生图规则勾选 → 一键生成四类图 → 逐图采纳/单张重生 → 保留回显
 const CATEGORIES: EbayImageCategory[] = ['HERO', 'PRODUCT', 'PAIN_POINT', 'SCENE']
@@ -198,7 +199,7 @@ function EbayImageStageSession(props: Props) {
   const [preConfirmKept, setPreConfirmKept] = useState<Partial<Record<EbayImageCategory, string[]>> | null>(persisted.current?.preConfirmKept ?? null)
   const [simpleCounts, setSimpleCounts] = useState<EbayImageCategoryCounts>(persisted.current?.simpleCounts || { ...ZERO_EBAY_IMAGE_CATEGORY_COUNTS })
   const [simpleTriage, setSimpleTriage] = useState<EbaySimpleTriage | null>(persisted.current?.simpleTriage || null)
-  const [simpleRegen, setSimpleRegen] = useState<Record<string, { url: string; model?: string }>>(persisted.current?.simpleRegen || {})
+  const [simpleRegen, setSimpleRegen] = useState<Record<string, { url: string; model?: string }>>(() => Object.fromEntries(Object.entries(persisted.current?.simpleRegen || {}).filter(([, entry]) => Boolean(entry?.url))))
   const [simpleGenerated, setSimpleGenerated] = useState<GeneratedImage[]>(persisted.current?.simpleGenerated || [])
   const [simpleOrder, setSimpleOrder] = useState<string[]>(persisted.current?.simpleOrder || [])
   const [simpleDeleted, setSimpleDeleted] = useState<string[]>(persisted.current?.simpleDeleted || [])
@@ -254,14 +255,15 @@ function EbayImageStageSession(props: Props) {
     if (changed) persist({ simpleTriage: nextTriage, simpleOrder: nextOrder, simpleDeleted: nextDeleted, simpleRegen: Object.fromEntries(nextRegenKeys.map(url => [url, simpleRegen[url]])) })
   }, [lane, props.listingId, props.sourceImages])
 
-  const [assetRecovery, setAssetRecovery] = useState<Record<string, AssetRecovery>>(persisted.current?.assetRecovery || {})
+  const [assetRecovery, setAssetRecovery] = useState<Record<string, AssetRecovery>>(() => Object.fromEntries(Object.entries(persisted.current?.assetRecovery || {}).filter(([key]) => Boolean(key))))
   const [recovering, setRecovering] = useState<string[]>([])
+  const [retryMarks, setRetryMarks] = useState<Record<string, { count: number; time: string }>>({})
   const latest = useRef<PersistedState>(null!)
   latest.current = { mode, counts, rules, presence, facts, generated, keptByCategory, preConfirmKept, lane, simpleCounts, simpleTriage, simpleRegen, simpleGenerated, simpleOrder, simpleDeleted, assetRecovery }
   const generatedUrlsOf = (state: PersistedState) => [...new Set([
     ...state.generated.map(image => image.url), ...(state.simpleGenerated || []).map(image => image.url),
     ...Object.values(state.simpleRegen || {}).map(image => image.url)
-  ])]
+  ].filter(Boolean))]
   /** 转存成功的记录自带可显示地址；显示与回传一律走它，避免原地址失效后反复破图 */
   const resolveAssetUrl = (url: string) => {
     const asset = latest.current.assetRecovery?.[url]
@@ -290,17 +292,28 @@ function EbayImageStageSession(props: Props) {
     try { props.onPersisted?.(state as unknown as Record<string, unknown>) } catch { /* 云同步失败不阻断本机操作 */ }
   }
 
+  // 清理旧版写入 localStorage 的空 url 重生成与空键转存记录，避免持续同步脏数据
+  useEffect(() => {
+    const raw = persisted.current
+    if (!raw) return
+    const dirtyRegen = Object.values(raw.simpleRegen || {}).some(entry => !entry?.url)
+    const dirtyRecovery = Object.keys(raw.assetRecovery || {}).some(key => !key)
+    if (dirtyRegen || dirtyRecovery) persist({ simpleRegen, assetRecovery })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // One transaction replaces references in every collection, preserving user edits made while IPC was pending.
   const applyRecovery = (items: AssetRecovery[]) => {
     if (!alive.current) return
+    const cleanItems = items.filter(item => item && Boolean(item.sourceUrl))
     const current = latest.current
     const generatedBefore = generatedUrlsOf(current)
     const sourceSet = new Set(props.sourceImages)
     const recovery = { ...current.assetRecovery }
     const replacements = new Map<string, string>()
-    for (const item of items) {
+    for (const item of cleanItems) {
       recovery[item.sourceUrl] = item
-      if (item.status === 'STORED') {
+      if (item.status === 'STORED' && item.url) {
         replacements.set(item.sourceUrl, item.url)
         recovery[item.url] = { ...item, sourceUrl: item.url }
       }
@@ -324,23 +337,44 @@ function EbayImageStageSession(props: Props) {
     setSimpleOrder(next.simpleOrder); setSimpleDeleted(next.simpleDeleted); setAssetRecovery(recovery)
     // 只把「本商品原图、地址确实变了、且新地址不是生成图」的转存结果回传给持有原图列表的一方
     const generatedAfter = generatedUrlsOf({ ...current, ...next })
-    const stored = items.filter(item => item.status === 'STORED' && Boolean(item.url) && item.url !== item.sourceUrl
+    const stored = cleanItems.filter(item => item.status === 'STORED' && Boolean(item.url) && item.url !== item.sourceUrl
       && sourceSet.has(item.sourceUrl) && !generatedBefore.includes(item.url) && !generatedAfter.includes(item.url))
     if (stored.length) props.onAssetsStored?.(stored.map(item => ({ sourceUrl: item.sourceUrl, url: item.url })))
   }
   const inFlightRecovery = useRef(new Set<string>())
-  const recoverAssets = async (urls: string[]) => {
-    const requested = [...new Set(urls)].filter(url => !inFlightRecovery.current.has(url))
+  const recoverAssets = async (urls: string[], manual = false) => {
+    const requested = [...new Set(urls.filter(url => typeof url === 'string' && Boolean(url.trim())))].filter(url => !inFlightRecovery.current.has(url))
     if (!requested.length || !alive.current) return
     requested.forEach(url => inFlightRecovery.current.add(url))
     setRecovering([...inFlightRecovery.current])
     const unchecked = requested.filter(url => !latest.current.assetRecovery?.[url])
     if (unchecked.length) applyRecovery(unchecked.map(url => ({ sourceUrl: url, url, status: 'PENDING' })))
     try {
-      const result = await window.desktop.image.recoverAssets(requested, getTokens()?.accessToken ?? '')
+      let token = getTokens()?.accessToken ?? ''
+      let result = await window.desktop.image.recoverAssets(requested, token)
+      if (result.items.some(item => item.status !== 'STORED' && (item.error || '').includes('SERVER_SESSION_EXPIRED'))) {
+        const refreshed = await refreshSession(token).catch(() => false)
+        if (!alive.current) return
+        if (refreshed) {
+          token = getTokens()?.accessToken ?? ''
+          result = await window.desktop.image.recoverAssets(requested, token)
+        }
+      }
       if (!alive.current) return
       result.items.filter(item => item.status === 'STORED').forEach(item => checkedAssets.current.add(item.url))
-      applyRecovery(requested.map(url => result.items.find(item => item.sourceUrl === url) || { sourceUrl: url, url, status: 'PENDING', error: '转存未完成，请重试转存。' }))
+      const resolved: AssetRecovery[] = requested.map(url => result.items.find(item => item.sourceUrl === url) || { sourceUrl: url, url, status: 'PENDING', error: '转存未完成，请重试转存。' })
+      applyRecovery(resolved)
+      if (manual) {
+        const now = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+        setRetryMarks(prev => {
+          const next = { ...prev }
+          requested.forEach(url => { next[url] = { count: (prev[url]?.count || 0) + 1, time: now } })
+          return next
+        })
+        if (resolved.every(item => item.status === 'STORED' && Boolean(item.url))) {
+          setGenNotice('图片转存成功，已恢复服务器永久地址并更新卡片。')
+        }
+      }
     } catch {
       applyRecovery(requested.map(url => ({ sourceUrl: url, url, status: latest.current.assetRecovery?.[url]?.status === 'MISSING' ? 'MISSING' : 'PENDING', error: '转存服务暂时不可用，请重试转存；不会重新生成图片。' })))
     } finally {
@@ -357,10 +391,24 @@ function EbayImageStageSession(props: Props) {
   }, [recoveryKey])
   const imageFailed = (url: string) => applyRecovery([{ sourceUrl: url, url, status: 'MISSING', error: '图片暂时无法读取，请重试转存恢复原图。' }])
   const recoveryLabel = (url: string) => assetRecovery[url]?.status === 'MISSING' ? '原图待恢复' : '待转存'
-  const renderRecovery = (url: string) => <>
-    <span className="ebay-stage-simple-chip warn" title={assetRecovery[url]?.error}>{recoveryLabel(url)}</span>
-    <button type="button" className="yd-button yd-button--secondary" disabled={recovering.includes(url)} onClick={() => void recoverAssets([url])}>{recovering.includes(url) ? '转存中…' : '重试转存'}</button>
-  </>
+  const formatRecoveryError = (reason?: string) => {
+    if (reason && reason.includes('SERVER_SESSION_EXPIRED')) return '登录会话已过期或未登录，图片已安全保存在本机。请重新登录后再点击「重试转存」。'
+    return reason || '尚未完成服务器转存，请点击「重试转存」重试；不会重新调用模型生成。'
+  }
+  const renderRecovery = (url: string) => {
+    const asset = assetRecovery[url]
+    const isBusy = recovering.includes(url)
+    const mark = retryMarks[url]
+    return <div className="ebay-stage-recovery">
+      <span className="ebay-stage-simple-chip warn" title={asset?.error}>{recoveryLabel(url)}</span>
+      {isBusy ? <p className="ebay-stage-recovery-hint" role="status">正在转存到服务器，请稍候…</p> : <>
+        <p className="ebay-stage-recovery-reason">{formatRecoveryError(asset?.error)}</p>
+        {asset?.status === 'MISSING' && <p className="ebay-stage-recovery-hint">原图已失效且本机无缓存：请点下方「重新生成」重出，或「撤销重生成」恢复原图；不会复活死链。</p>}
+        {mark && <p className="ebay-stage-recovery-hint">已重试 {mark.count} 次（最近 {mark.time}）仍未完成，可再次重试或稍后重试</p>}
+      </>}
+      <button type="button" className="yd-button yd-button--secondary" disabled={isBusy} onClick={() => void recoverAssets([url], true)}>{isBusy ? '转存中…' : '重试转存'}</button>
+    </div>
+  }
 
   const emit = (kept: Partial<Record<EbayImageCategory, string[]>>) => {
     const mapped: Record<string, string[]> = {}
@@ -468,9 +516,9 @@ function EbayImageStageSession(props: Props) {
           modelsUsed.push(result.model || activeModel)
           const assets: AssetRecovery[] = result.assetRecovery?.length ? result.assetRecovery : result.imageUrls.map(url => ({ sourceUrl: url, url, status: 'STORED' }))
           const recovery = { ...latest.current.assetRecovery }
-          assets.forEach(asset => { recovery[asset.sourceUrl] = asset; recovery[asset.url] = asset })
+          assets.forEach(asset => { if (!asset.sourceUrl) return; recovery[asset.sourceUrl] = asset; if (asset.url) recovery[asset.url] = asset })
           persist({ assetRecovery: recovery }); setAssetRecovery(recovery)
-          return { failed: false, noChannel: false, cardId: card.id, images: assets.map(asset => ({ cardId: card.id, category: card.category, title: card.title, url: asset.url, model: result.model || activeModel, taskId: result.taskId, notice: result.notice, instruction: card.instruction })), message: '' }
+          return { failed: false, noChannel: false, cardId: card.id, images: assets.filter(asset => Boolean(asset.sourceUrl || asset.url)).map(asset => ({ cardId: card.id, category: card.category, title: card.title, url: asset.status === 'STORED' && asset.url ? asset.url : asset.sourceUrl, model: result.model || activeModel, taskId: result.taskId, notice: result.notice, instruction: card.instruction })), message: '' }
         } catch (reason) {
           // 单个分镜失败不再销毁其余已出图的分类：缺的那张走卡上「↻ 重新生成」
           const raw = reason instanceof Error ? reason.message : '图片生成失败'
@@ -1069,6 +1117,7 @@ function EbayImageStageSession(props: Props) {
                       </span>
                     ) : replaced ? (
                       <span className="ebay-stage-simple-actions">
+                        {!usable(replaced.url) && <button type="button" className="yd-button yd-button--secondary" disabled={busy || regenBusyUrl === url || !modelId} onClick={() => regenSimpleSource(url, index)}>{regenBusyUrl === url ? '生成中…' : '重新生成'}</button>}
                         <button type="button" className="yd-button yd-button--secondary" onClick={() => clearSimpleRegen(url)}>撤销重生成</button>
                       </span>
                     ) : null}

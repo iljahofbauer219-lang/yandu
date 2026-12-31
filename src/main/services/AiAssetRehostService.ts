@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { app } from 'electron'
+import { app, net } from 'electron'
 
 export interface AiAssetRehostResult {
   /** 原始 URL → 服务器永久 URL（仅成功转存的条目） */
@@ -38,6 +38,14 @@ export interface AiAssetRehostOptions {
 const MAX_ASSETS = 40
 const DOWNLOAD_TIMEOUT_MS = 120_000
 const UPLOAD_TIMEOUT_MS = 240_000
+
+// 生产服务端为自签证书：Node 全局 fetch 会拒证书，须走 Electron net.fetch（Chromium 栈，尊重 setCertificateVerifyProc 钉扎）
+function resolveHttpFetch(): (input: string, init?: RequestInit) => Promise<Response> {
+  try {
+    if (net && typeof net.fetch === 'function') return (input, init) => net.fetch(input, init)
+  } catch { /* 单测 electron mock 未导出 net 时回退全局 fetch */ }
+  return (input, init) => globalThis.fetch(input, init)
+}
 
 const EXTENSION_BY_CONTENT_TYPE: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -122,7 +130,7 @@ async function loadAsset(url: string): Promise<LoadedAsset> {
     return { contentType, buffer }
   }
   if (!/^https?:\/\//i.test(url)) throw new Error('无法识别的地址协议')
-  const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), headers: { 'User-Agent': 'Mozilla/5.0' } })
+  const response = await resolveHttpFetch()(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), headers: { 'User-Agent': 'Mozilla/5.0' } })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const buffer = Buffer.from(await response.arrayBuffer())
   if (!buffer.length) throw new Error('下载内容为空')
@@ -137,7 +145,7 @@ async function postAssetChunk(url: string, accessToken: string, payload: unknown
   for (let attempt = 0; ; attempt += 1) {
     let response: Response
     try {
-      response = await fetch(url, {
+      response = await resolveHttpFetch()(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${accessToken}` },
         body,
@@ -281,7 +289,7 @@ async function atomicRecoveryWrite(filePath: string, contents: string | Buffer):
 /** 单次限时 HEAD，不携带登录令牌、不跟随跳转，不将错误页当作图片。 */
 async function verifyStoredAsset(url: string): Promise<{ status: 'STORED' | 'MISSING' | 'PENDING'; error?: string }> {
   try {
-    const response = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+    const response = await resolveHttpFetch()(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(15_000) })
     if (response.status === 404 || response.status === 410) return { status: 'MISSING' }
     const mime = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     if (response.status === 200 && /^(image|video)\/[a-z0-9.+-]+$/.test(mime)) return { status: 'STORED' }
@@ -393,8 +401,10 @@ async function recoverOne(options: GeneratedMediaRecoveryOptions, sourceUrl: str
 
 /** 仅下载、落盘与转存现有资产，绝不重新调用生成模型。 */
 export async function recoverGeneratedMediaUrls(options: GeneratedMediaRecoveryOptions): Promise<{ items: GeneratedMediaRecoveryItem[] }> {
+  const urls = [...new Set(options.urls.filter(url => typeof url === 'string' && Boolean(url.trim())))]
+  if (!urls.length) return { items: [] }
   const root = path.join(app.getPath('userData'), 'ebay-local-products', 'ai-recovery')
-  const items = await Promise.all(options.urls.map(async (sourceUrl): Promise<GeneratedMediaRecoveryItem> => {
+  const items = await Promise.all(urls.map(async (sourceUrl): Promise<GeneratedMediaRecoveryItem> => {
     let originalSource = sourceUrl
     let knownMissing: string | undefined
     if (isServerHostedAiAsset(sourceUrl, options.serverUrl)) {
