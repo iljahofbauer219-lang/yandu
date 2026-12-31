@@ -2338,9 +2338,10 @@ function createWindow() {
     shell.setBounds({ x: 0, y: 0, width, height })
   }
   resizeShell()
-  mainWindow.on('resize', resizeShell)
-  // Windows 键盘缩放（Win+↓/↑、最小化还原）时尺寸事件可能先于 content size 落定触发，shell 边界会卡在旧尺寸：立即 + 120ms 补算一次
-  const selfHealShellBounds = () => { resizeShell(); setTimeout(resizeShell, 120) }
+  // Windows 键盘缩放（Win+↓/↑、Win+←/→ snap、拖拽边缘、最小化还原）时尺寸事件可能先于 content size 落定触发，shell 边界会卡在旧尺寸：立即 + 120ms 去抖补算
+  let shellHealTimer: NodeJS.Timeout | undefined
+  const selfHealShellBounds = () => { resizeShell(); if (shellHealTimer) clearTimeout(shellHealTimer); shellHealTimer = setTimeout(() => { shellHealTimer = undefined; resizeShell() }, 120) }
+  mainWindow.on('resize', () => selfHealShellBounds())
 
   revealMainWindow = () => {
     if (!mainWindow) return
@@ -2356,6 +2357,17 @@ function createWindow() {
   }
 
   shellWebContents = shell.webContents
+  // 误按 Ctrl+-/Ctrl+滚轮 会把壳页缩到极小，且 Chromium 按 origin 持久化缩放、重启仍还原（窗口「缩小后回不来」真身）：
+  // 每次 dom-ready 强制 100%，缩放请求即时复位；嵌入浏览器页不受影响，保留主动缩放能力
+  shell.webContents.on('dom-ready', () => shell.webContents.setZoomFactor(1))
+  shell.webContents.on('zoom-changed', () => shell.webContents.setZoomFactor(1))
+  // 键盘缩放走 Chromium 加速器路径、不触发 zoom-changed（真机实测 zoom-changed 后 zoom 掉到 0.83），必须在输入事件层掐掉
+  shell.webContents.on('before-input-event', (event, input) => {
+    if ((input.control || input.meta) && (['Minus', 'Equal', 'Digit0', 'NumpadSubtract', 'NumpadAdd', 'Numpad0'].includes(input.code) || ['-', '_', '=', '+', '0'].includes(input.key))) {
+      console.log('[zoom-guard] block', input.type, input.code, input.key)
+      event.preventDefault()
+    }
+  })
   const devUrl = process.env.VITE_DEV_SERVER_URL
   if (devUrl) void shell.webContents.loadURL(devUrl)
   else void shell.webContents.loadFile(hotFile('renderer', 'index.html') ?? path.join(__dirname, '../../renderer/index.html'))

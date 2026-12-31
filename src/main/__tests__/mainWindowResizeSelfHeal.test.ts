@@ -11,8 +11,12 @@ const read = (...parts: string[]) => readFileSync(path.join(__dirname, '..', '..
 const main = read('main', 'main.ts')
 
 describe('主窗口键盘缩放后 shell 边界自愈', () => {
-  it('selfHealShellBounds 立即重算并延迟 120ms 补算 resizeShell', () => {
-    expect(main).toContain('const selfHealShellBounds = () => { resizeShell(); setTimeout(resizeShell, 120) }')
+  it('selfHealShellBounds 立即重算并 120ms 去抖补算（拖拽连续 resize 不堆定时器）', () => {
+    expect(main).toContain('let shellHealTimer: NodeJS.Timeout | undefined')
+    expect(main).toContain('const selfHealShellBounds = () => { resizeShell(); if (shellHealTimer) clearTimeout(shellHealTimer); shellHealTimer = setTimeout(() => { shellHealTimer = undefined; resizeShell() }, 120) }')
+  })
+  it('resize 事件也走延迟补算（Win+←/→ snap 与拖拽边缘时 content size 可能未落定）', () => {
+    expect(main).toContain("mainWindow.on('resize', () => selfHealShellBounds())")
   })
   it('maximize/unmaximize 事件先自愈边界再推送 window:maximized 状态', () => {
     expect(main).toContain("mainWindow.on('maximize', () => { selfHealShellBounds(); shellWebContents?.send('window:maximized', true) })")
