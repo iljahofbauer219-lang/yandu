@@ -53,3 +53,10 @@
 - 必须在「③ 图片排序」区提供集中未通过清单：头部汇总「N 张未通过、M 张待人工确认」（取报告 `blocked/review` 计数），逐行按最终图集位序列出缩略图、原因与处理入口——「定位」高亮对应卡片，原图给「重生成这张/沿用原图」、重生成结果给「撤销重生成」、多生图给「↻ 重生成」，并附「删除」；清单可收起/展开。
 - 清单展开态与定位高亮仅会话内存态，不得写入 `localStorage` 持久化键或随云同步载荷上服务端。
 - 不得以显性提示替代或改变既有门禁口径：第 3 节存优品 `blocked/review` 拦截与死链清零、第 5 节人工确认豁免、「下一步」不硬拦均保持不变；底栏汇总文案口径不变。
+
+## 8. 最终图集检查抓取传输层
+- 适用场景：最终图集自动检查（`inspectEbayImages`）http(s) 分支抓取图片字节。
+- 内部服务器（自签证书）图片必须经 Electron `net.fetch` 抓取（复用主进程 `setCertificateVerifyProc` 证书钉扎，与 `AiAssetRehostService` 同口径）；不得用 Node 全局 fetch 直抓内部自签地址（undici 拒证书，必报「图片无法读取：fetch failed」）。
+- 内部判定必须复用 `readServerUrl()` 配置的同源 hostname 口径（协议可不同，如配置 http、资产 https），不得硬编码服务器 IP；实现落点 `src/main/services/imageInspectionTransport.ts`。
+- 外部公信证书站点仍走 Node 全局 fetch；`net` 不可用（单测环境）时回退全局 fetch。
+- 传输层改动不得变更检查超时、UA、瞬时失败重试、findings 文案与门禁口径（第 3 节拦截与死图清零、第 5 节人工确认豁免、「下一步」不硬拦均保持不变）。

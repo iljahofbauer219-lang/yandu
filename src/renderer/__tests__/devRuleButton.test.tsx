@@ -93,7 +93,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(ruleDoc.length).toBeGreaterThan(1500)
   })
 
-  it('AI 优化其余 4 个子模式规则文件已落盘（追加云同步节后标题 9 节、描述 5 节、视频/售价各 6 节、图片加显性化节 7 节）且 AGENTS.md 映射表 5 行齐全', () => {
+  it('AI 优化其余 4 个子模式规则文件已落盘（追加云同步节后标题 9 节、描述 5 节、视频/售价各 6 节、图片加显性化与传输层节 8 节）且 AGENTS.md 映射表 5 行齐全', () => {
     const agents = readFileSync(agentsPath, 'utf8')
     for (const [key, label] of [
       ['ebay-title', '标题优化'],
@@ -107,7 +107,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
       expect(doc).toContain(`# 开发规则：AI跨境（eBay平台）→ AI优化 → ${label}`)
       expect(doc).toContain(`pageKey：\`${key}\``)
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-title' ? 9 : key === 'ebay-content' ? 5 : key === 'ebay-image' ? 7 : 6)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-title' ? 9 : key === 'ebay-content' ? 5 : key === 'ebay-image' ? 8 : 6)
     }
   })
 
@@ -175,7 +175,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const pageDoc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${pageKey}.md`), 'utf8')
       const headings = pageDoc.match(/^## .*$/gm) ?? []
       expect(headings.some(h => h.includes('跨机云同步'))).toBe(true)
-      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 13 : pageKey === 'ebay-local' ? 9 : pageKey === 'ebay-content' ? 5 : pageKey === 'ebay-image' ? 7 : 6
+      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 13 : pageKey === 'ebay-local' ? 9 : pageKey === 'ebay-content' ? 5 : pageKey === 'ebay-image' ? 8 : 6
       expect(headings).toHaveLength(expectedLength)
       expect(pageDoc).toContain('`docs/dev-rules/ebay-cloud-sync.md`')
     }
