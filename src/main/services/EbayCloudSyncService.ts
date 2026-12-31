@@ -1055,9 +1055,9 @@ export class EbayCloudSyncService {
       }
       const cloud = await this.client.request<EbayTitleDecision | null>('GET', `/ebay/stores/${resolved.cloudStoreId}/listings/${listingId}/title-decision`)
       this.markOnline([])
-      if (!cloud) return this.db.getEbayTitleDecision(localStoreId, listingId) || undefined
+      if (!cloud || !cloud.listingId) return this.db.getEbayTitleDecision(localStoreId, listingId) || undefined
       const local = this.db.saveEbayTitleDecision({
-        storeId: localStoreId, listingId: cloud.listingId, researchSnapshotId: cloud.researchSnapshotId,
+        storeId: localStoreId, listingId: cloud.listingId || listingId, researchSnapshotId: cloud.researchSnapshotId || '',
         originalTitle: cloud.originalTitle, selectedTitle: cloud.selectedTitle, selectedVariantId: cloud.selectedVariantId,
         variants: cloud.variants, verifiedFacts: cloud.verifiedFacts, manuallyVerifiedTerms: cloud.manuallyVerifiedTerms,
         source: cloud.source, factsKey: cloud.factsKey
@@ -1094,7 +1094,7 @@ export class EbayCloudSyncService {
       }
       const cloud = await this.client.request<EbayContentOptimizationRecord | null>('GET', `/ebay/stores/${resolved.cloudStoreId}/listings/${listingId}/content-optimization`)
       this.markOnline([])
-      if (!cloud) return this.db.getEbayContentOptimizationRecord(localStoreId, listingId) || undefined
+      if (!cloud || !cloud.listingId) return this.db.getEbayContentOptimizationRecord(localStoreId, listingId) || undefined
       this.db.saveEbayContentOptimizationRecord({ storeId: localStoreId, listingId: cloud.listingId, selectedTitle: cloud.selectedTitle, result: cloud.result })
       return { ...cloud, storeId: localStoreId }
     } catch (error) {

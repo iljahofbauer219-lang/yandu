@@ -77,10 +77,9 @@ export class EbayCloudClient {
     }
   }
 
-  private async parseJson(response: Response): Promise<Record<string, unknown>> {
+  private async parseJson(response: Response): Promise<unknown> {
     try {
-      const data = await response.json()
-      return data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+      return await response.json()
     } catch {
       return {}
     }
@@ -102,27 +101,28 @@ export class EbayCloudClient {
     }
     const response = await this.doFetch(url, { method: method.toUpperCase(), headers, body: payloadBody }, true, options?.timeoutMs)
     const data = await this.parseJson(response)
+    const record: Record<string, unknown> = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
     if (response.status === 401) {
       throw new EbayCloudApiError(EBAY_SESSION_EXPIRED_CODE, 'AUTH', 401)
     }
     if (response.status === 403) {
-      const code = String(data.error || '')
-      const message = code === 'STORE_ACCESS_DENIED' ? EBAY_STORE_FORBIDDEN_MESSAGE : (typeof data.message === 'string' && data.message && !/^[A-Za-z_]+$/.test(data.message) ? data.message : EBAY_STORE_FORBIDDEN_MESSAGE)
+      const code = String(record.error || '')
+      const message = code === 'STORE_ACCESS_DENIED' ? EBAY_STORE_FORBIDDEN_MESSAGE : (typeof record.message === 'string' && record.message && !/^[A-Za-z_]+$/.test(record.message) ? record.message : EBAY_STORE_FORBIDDEN_MESSAGE)
       throw new EbayCloudApiError(message, 'FORBIDDEN', 403, code)
     }
     if (response.status === 409) {
-      const code = String(data.error || '')
+      const code = String(record.error || '')
       if (apiPath.startsWith('/ebay/') || code === 'VERSION_CONFLICT') {
-        throw new EbayCloudApiError(EBAY_VERSION_CONFLICT_MESSAGE, 'CONFLICT', 409, code || 'VERSION_CONFLICT', data.latest)
+        throw new EbayCloudApiError(EBAY_VERSION_CONFLICT_MESSAGE, 'CONFLICT', 409, code || 'VERSION_CONFLICT', record.latest)
       }
-      throw new EbayCloudApiError(String(data.message || ''), 'HTTP', 409, code)
+      throw new EbayCloudApiError(String(record.message || ''), 'HTTP', 409, code)
     }
     if (!response.ok) {
-      const rawMsg = typeof data.message === 'string' ? data.message : ''
+      const rawMsg = typeof record.message === 'string' ? record.message : ''
       const safeMsg = rawMsg && !/net::|ERR_/.test(rawMsg) ? rawMsg : `服务器请求失败（HTTP ${response.status}），请稍后重试。`
-      throw new EbayCloudApiError(safeMsg, 'HTTP', response.status, String(data.error || ''))
+      throw new EbayCloudApiError(safeMsg, 'HTTP', response.status, String(record.error || ''))
     }
-    return data as T
+    return (data ?? null) as T
   }
 
   async uploadMedia(input: { fileName: string; contentType: string; data: Buffer; prefix?: string }): Promise<EbayMediaUploadResult> {

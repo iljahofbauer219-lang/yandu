@@ -22,7 +22,7 @@ describe('预设弹窗显隐联动（W）', () => {
 
   it('弹窗打开时残留通知/错误/下载/登录横条不渲染，关闭后恢复', () => {
     expect(source).toContain('{notice&&!ebayFixedPresetOpen&&')
-    expect(source).toContain('{ebayError&&!ebayFixedPresetOpen&&')
+    expect(source).toContain('{visibleEbayError&&!ebayFixedPresetOpen&&')
     expect(source).toContain('{downloadToast&&!ebayFixedPresetOpen&&')
   })
 

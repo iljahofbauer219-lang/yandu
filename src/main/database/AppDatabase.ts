@@ -1877,7 +1877,7 @@ export class AppDatabase {
   }
 
   saveEbayTitleDecision(input:EbayTitleDecisionInput,audit:EbayTitleDecision['audit']):EbayTitleDecision {
-    const decision:EbayTitleDecision={...input,audit,id:crypto.randomUUID(),status:'CONFIRMED',confirmedAt:new Date().toISOString()}
+    const decision:EbayTitleDecision={...input,researchSnapshotId:input.researchSnapshotId||'',audit,id:crypto.randomUUID(),status:'CONFIRMED',confirmedAt:new Date().toISOString()}
     this.database.prepare(`INSERT INTO ebay_title_decisions (id,store_id,listing_id,research_snapshot_id,payload,confirmed_at) VALUES (?,?,?,?,?,?) ON CONFLICT(store_id,listing_id) DO UPDATE SET id=excluded.id,research_snapshot_id=excluded.research_snapshot_id,payload=excluded.payload,confirmed_at=excluded.confirmed_at`).run(decision.id,decision.storeId,decision.listingId,decision.researchSnapshotId,JSON.stringify(decision),decision.confirmedAt)
     return decision
   }
