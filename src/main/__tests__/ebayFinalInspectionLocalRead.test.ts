@@ -25,7 +25,7 @@ describe('inspectEbayImages 本机媒体接线', () => {
 
   it('data: 与 http(s) 分支保留', () => {
     expect(main).toContain("if(url.startsWith('data:image/'))")
-    expect(main).toContain("const response=await fetch(url,{signal:AbortSignal.timeout(12_000),headers:{'User-Agent':'Mozilla/5.0'}})")
+    expect(main).toContain("const response=await resolveInspectionFetch(url,readServerUrl())(url,{signal:AbortSignal.timeout(12_000),headers:{'User-Agent':'Mozilla/5.0'}})")
   })
 
   it('批量读图有界并发（4），不再无限并发打爆上游', () => {

@@ -178,6 +178,7 @@ import { AiEmployeeChatService } from './services/AiEmployeeChatService'
 import type { ExecutionEvent } from '../shared/executionEvent'
 import { materializeGeneratedMarkdownReply } from './services/generatedReportArtifact'
 import { isLocalServerUrl, readServerUrl, writeServerUrl } from './serverConfig'
+import { resolveInspectionFetch } from './services/imageInspectionTransport'
 import { autoUpdater } from 'electron-updater'
 import { reloadLinduoChatModels, shutdownAdvisorRuntime } from './advisor/AdvisorRuntime'
 import { auditEbayTitle } from '../shared/ebayTitleAudit'
@@ -1361,7 +1362,7 @@ async function inspectEbayImages(urls:string[]):Promise<EbayImageInspectionRepor
         contentType=match[1].toLowerCase()
         buffer=match[2]?Buffer.from(match[3],'base64'):Buffer.from(decodeURIComponent(match[3]))
       } else {
-        const response=await fetch(url,{signal:AbortSignal.timeout(12_000),headers:{'User-Agent':'Mozilla/5.0'}})
+        const response=await resolveInspectionFetch(url,readServerUrl())(url,{signal:AbortSignal.timeout(12_000),headers:{'User-Agent':'Mozilla/5.0'}})
         if(!response.ok)throw new Error(`HTTP ${response.status}`)
         buffer=Buffer.from(await response.arrayBuffer())
         contentType=(response.headers.get('content-type')||'').toLowerCase().split(';')[0]
