@@ -18,7 +18,8 @@ import { collectorDisplayText, firstNonEmptyText, mergeSupplyDisplayFacts } from
 import { runPacedBatchReread } from '../shared/supplyRereadBatch'
 import { EBAY_STORE_KEY_MISSING_MESSAGE, EBAY_VERSION_CONFLICT_MESSAGE, formatEbayOfflineBanner, isEbayVersionConflictError, mergeEbayListingSyncStateToLocal } from '../shared/ebayCloudSyncState'
 import { resolveUnsavedEbayExchangeRate } from '../shared/ebayProfitRate'
-import { buildEbayLibraryApiSyncConfirmMessage, buildEbayLibraryCategorySyncConfirmMessage, buildEbayLibraryProductSyncConfirmMessage } from '../shared/ebayLibrarySyncScope'
+import { buildEbayAppScope, buildEbayLibraryApiSyncConfirmMessage, buildEbayLibraryCategorySyncConfirmMessage, buildEbayLibraryProductSyncConfirmMessage, isEbayListingInAppScope, type EbayAppScope, type EbayLibrarySourceFilter } from '../shared/ebayLibrarySyncScope'
+import { DEFAULT_EBAY_LIBRARY_PAGE_SIZE, EBAY_LIBRARY_PAGE_SIZE_OPTIONS, EBAY_LIBRARY_PAGE_SIZE_STORAGE_KEY, MAX_EBAY_LIBRARY_PAGE_SIZE, MIN_EBAY_LIBRARY_PAGE_SIZE, buildEbayLibraryPageNumbers, normalizeEbayLibraryPageSize, paginateEbayListings, parseEbayLibraryPageJump, readStoredEbayLibraryPageSize } from '../shared/ebayLibraryPagination'
 import DevRuleModal from './DevRuleModal'
 import { installModalBrowserSuppression } from './modalSuppression'
 import { COLLECT_PLATFORM_RULE_OPTIONS, DEV_RULE_REGISTRY, EBAY_CLOUD_SYNC_PAGE_KEYS, EBAY_CLOUD_SYNC_RULE_OPTIONS, SYSTEM_ADMIN_RULE_OPTIONS, isCollectPublicRuleKey, resolveCollectPlatformRuleKey, resolveDevRuleKey } from '../shared/devRules'
@@ -3905,6 +3906,14 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const [directoryProductSyncOpen,setDirectoryProductSyncOpen]=useState(false)
   const [directoryProductSyncDirection,setDirectoryProductSyncDirection]=useState<'DOWNLOAD'|'UPLOAD'>('DOWNLOAD')
   const [directoryLedgerCount,setDirectoryLedgerCount]=useState(0)
+  const [librarySourceFilter,setLibrarySourceFilter]=useState<EbayLibrarySourceFilter>('ALL')
+  const [libraryAppScope,setLibraryAppScope]=useState<EbayAppScope>({itemIds:[],skus:[]})
+  const [libraryPage,setLibraryPage]=useState(1)
+  const [libraryPageSize,setLibraryPageSize]=useState<number>(()=>{try{return readStoredEbayLibraryPageSize(window.localStorage.getItem(EBAY_LIBRARY_PAGE_SIZE_STORAGE_KEY))}catch{return DEFAULT_EBAY_LIBRARY_PAGE_SIZE}})
+  const [libraryPageJumpInput,setLibraryPageJumpInput]=useState('')
+  const [libraryCustomPageSizeInput,setLibraryCustomPageSizeInput]=useState('')
+  const [libraryPaginationHint,setLibraryPaginationHint]=useState('')
+  const librarySectionRef=useRef<HTMLElement|null>(null)
   const [directoryProductSyncing,setDirectoryProductSyncing]=useState(false)
   const [directoryProductCategoryIds,setDirectoryProductCategoryIds]=useState<string[]>([])
   const [directoryProductSyncResult,setDirectoryProductSyncResult]=useState<EbayDirectoryProductSyncResult|null>(null)
@@ -4422,7 +4431,51 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
     if(selectedCategoryId==='MISSING_IMAGE')return !item.imageUrl
     return selectedCategoryIds.has(item.categoryId)
   }
-  const visibleListings=listings.filter(item=>categoryMatches(item)&&(!search.trim()||[item.title,item.sku,item.listingId].some(value=>value.toLowerCase().includes(search.trim().toLowerCase()))))
+  useEffect(()=>{
+    if(!storeScope||activeTab!=='library'){setLibraryAppScope({itemIds:[],skus:[]});return}
+    let cancelled=false
+    void window.desktop.ebay.uploadLedger(storeScope).then(rows=>{if(!cancelled)setLibraryAppScope(buildEbayAppScope(rows))}).catch(()=>{if(!cancelled)setLibraryAppScope({itemIds:[],skus:[]})})
+    return()=>{cancelled=true}
+  },[storeScope,activeTab])
+  useEffect(()=>{setLibrarySourceFilter('ALL')},[storeScope])
+  const isLibraryAppUpload=(item:EbayListing)=>isEbayListingInAppScope(item,libraryAppScope)
+  const appUploadListingCount=listings.filter(isLibraryAppUpload).length
+  const platformDownloadListingCount=listings.length-appUploadListingCount
+  const librarySourceMatches=(item:EbayListing)=>librarySourceFilter==='ALL'||(librarySourceFilter==='APP_UPLOAD'?isLibraryAppUpload(item):!isLibraryAppUpload(item))
+  const visibleListings=listings.filter(item=>categoryMatches(item)&&librarySourceMatches(item)&&(!search.trim()||[item.title,item.sku,item.listingId].some(value=>value.toLowerCase().includes(search.trim().toLowerCase()))))
+  const libraryPageSlice=paginateEbayListings(visibleListings,libraryPage,libraryPageSize)
+  const pagedLibraryListings=libraryPageSlice.items
+  useEffect(()=>{setLibraryPage(1)},[storeScope,activeTab,selectedCategoryId,librarySourceFilter,search,libraryPageSize])
+  const applyLibraryPageSize=(raw:unknown)=>{
+    const next=normalizeEbayLibraryPageSize(raw)
+    if(next===null){setLibraryPaginationHint(`每页条数须为 ${MIN_EBAY_LIBRARY_PAGE_SIZE}～${MAX_EBAY_LIBRARY_PAGE_SIZE} 之间的整数，已保持当前每页 ${libraryPageSize} 条`);setLibraryCustomPageSizeInput('');return}
+    setLibraryPageSize(next)
+    try{window.localStorage.setItem(EBAY_LIBRARY_PAGE_SIZE_STORAGE_KEY,String(next))}catch{/* 本地存储不可用时仅本次会话生效 */}
+    setLibraryCustomPageSizeInput('')
+    setLibraryPaginationHint('')
+  }
+  const goToLibraryPage=(nextPage:number)=>{
+    const target=Math.min(Math.max(1,Math.floor(nextPage)),libraryPageSlice.totalPages)
+    setLibraryPage(target)
+    setLibraryPageJumpInput('')
+    setLibraryPaginationHint('')
+    librarySectionRef.current?.scrollIntoView({block:'start',behavior:'smooth'})
+  }
+  const submitLibraryPageJump=()=>{
+    const target=parseEbayLibraryPageJump(libraryPageJumpInput,libraryPageSlice.totalPages)
+    if(target===null){setLibraryPaginationHint(`请输入 1 到 ${libraryPageSlice.totalPages} 之间的页码，当前仍在第 ${libraryPageSlice.page} 页`);setLibraryPageJumpInput('');return}
+    goToLibraryPage(target)
+  }
+  const isPresetLibraryPageSize=(EBAY_LIBRARY_PAGE_SIZE_OPTIONS as readonly number[]).includes(libraryPageSize)
+  const libraryPaginationBar=<nav className="ebay-library-pagination" aria-label="线上产品分页">
+    <span className="ebay-library-pagination-total">共 {libraryPageSlice.total} 条 / 共 {libraryPageSlice.totalPages} 页</span>
+    <button type="button" className="ebay-library-page-step" aria-label="上一页" title="上一页" disabled={libraryPageSlice.page<=1} onClick={()=>goToLibraryPage(libraryPageSlice.page-1)}>‹</button>
+    {buildEbayLibraryPageNumbers(libraryPageSlice.page,libraryPageSlice.totalPages).map((entry,index)=>entry==='ellipsis'?<span key={`ellipsis-${index}`} className="ebay-library-page-ellipsis">…</span>:<button key={entry} type="button" className={`ebay-library-page-number${entry===libraryPageSlice.page?' active':''}`} aria-current={entry===libraryPageSlice.page?'page':undefined} onClick={()=>goToLibraryPage(entry)}>{entry}</button>)}
+    <button type="button" className="ebay-library-page-step" aria-label="下一页" title="下一页" disabled={libraryPageSlice.page>=libraryPageSlice.totalPages} onClick={()=>goToLibraryPage(libraryPageSlice.page+1)}>›</button>
+    <span className="ebay-library-page-jump">到 <input value={libraryPageJumpInput} inputMode="numeric" placeholder={String(libraryPageSlice.page)} aria-label="跳转页码" onChange={event=>setLibraryPageJumpInput(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')submitLibraryPageJump()}}/> 页 <button type="button" onClick={submitLibraryPageJump}>确定</button></span>
+    <span className="ebay-library-page-size">每页 <select value={libraryPageSize} aria-label="每页展示条数" onChange={event=>applyLibraryPageSize(Number(event.target.value))}>{EBAY_LIBRARY_PAGE_SIZE_OPTIONS.map(size=><option key={size} value={size}>{size}</option>)}{!isPresetLibraryPageSize&&<option value={libraryPageSize}>{libraryPageSize}</option>}</select> 条 <input className="ebay-library-custom-size" value={libraryCustomPageSizeInput} inputMode="numeric" placeholder="自定义" aria-label="自定义每页条数" onChange={event=>setLibraryCustomPageSizeInput(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')applyLibraryPageSize(libraryCustomPageSizeInput)}}/><button type="button" onClick={()=>applyLibraryPageSize(libraryCustomPageSizeInput)}>设置</button></span>
+    {libraryPaginationHint&&<span className="ebay-library-pagination-hint" role="alert"><span>{libraryPaginationHint}</span><button type="button" onClick={()=>{setLibraryPaginationHint('');setLibraryPageJumpInput('');setLibraryCustomPageSizeInput('')}}>知道了</button></span>}
+  </nav>
   // 已进优品仓库（存在同 listingId 优品草稿）的产品不再列本地产品环节；与优品仓库的反向排除同口径，仅过滤展示、不动 localProducts state
   const localStageProducts=localProducts.filter(product=>!optimizationDrafts.some(draft=>!draft.returnedAt&&draft.listing.listingId===product.listingId))
   const localListings=localStageProducts.map(product=>product.snapshot.sourceListing)
@@ -6252,9 +6305,9 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
           <div className="ebay-catalog-filters"><b>其他筛选</b><button className={selectedCategoryId==='UNCLASSIFIED'?'active':''} onClick={()=>setSelectedCategoryId('UNCLASSIFIED')}>未分类 <em>{unclassifiedCount}</em></button><button className={selectedCategoryId==='MISSING_IMAGE'?'active':''} onClick={()=>setSelectedCategoryId('MISSING_IMAGE')}>缺少主图 <em>{imageIssues}</em></button></div>
           {ebayInfoInAside&&<div className="ebay-workbench-info">{ebayInfoBoxes}</div>}
         </aside>}
-        <section>
-          <div className="ebay-toolbar ebay-toolbar-report"><input value={search} onChange={event=>setSearch(event.target.value)} placeholder="搜索标题、SKU、Item ID"/><select><option>在线商品</option></select><button disabled={!activeStore||activeStore.status!=='CONNECTED'||Boolean(busy)} onClick={()=>activeStore&&void syncStore(activeStore)}>{busy===`sync:${activeStore?.id}`?'同步中':'API同步'}</button><div className="ebay-library-sync"><div className="ebay-library-sync-status"><b>{categoryWorkspace.categories.length} 个目录</b><small>上次同步：{categorySyncedAt}</small>{categoryImportantChanges>0&&<em>{categoryImportantChanges} 项变化</em>}</div><div className="ebay-library-sync-actions"><button type="button" title={ebayLogin?.status==='ONLINE'?'同步 eBay 店铺目录':'请先完成店铺登录'} disabled={categorySyncing||ebayLogin?.status!=='ONLINE'} onClick={()=>void syncStoreCategories()}>{categorySyncing?'目录同步中…':'同步目录'}</button><button type="button" className="primary" title={ebayLogin?.status==='ONLINE'?'按店铺目录同步线上产品':'请先完成店铺登录'} disabled={!directoryProductCategories.length||ebayLogin?.status!=='ONLINE'} onClick={()=>void openDirectoryProductSync()}>同步产品</button></div></div></div>
-          {visibleListings.length?<div className="ebay-listing-grid">{visibleListings.map(item=>{const priceNumber=ebayMoneyNumber(item.price);const currencyCode=(item.currency||'').trim().toUpperCase();const cnyPrice=currencyCode==='CNY'||currencyCode==='RMB'||priceNumber<=0?0:priceNumber*readEbayProfitAssumptions(item.id).exchangeRate;const storeText=item.categoryId&&activeCategoryIds.has(item.categoryId)?storePathText(item.categoryId):'未分类';return <article className="ebay-market-card ebay-online-product-card" key={item.id}>
+        <section ref={librarySectionRef}>
+          <div className="ebay-toolbar ebay-toolbar-report"><input value={search} onChange={event=>setSearch(event.target.value)} placeholder="搜索标题、SKU、Item ID"/><div className="ebay-library-source-tabs" role="group" aria-label="线上产品来源分类"><button type="button" className={librarySourceFilter==='ALL'?'active':''} onClick={()=>setLibrarySourceFilter('ALL')}>线上全部产品 <em>{listings.length}</em></button><button type="button" className={`ebay-library-source-app${librarySourceFilter==='APP_UPLOAD'?' active':''}`} title="由本 APP 成功上架（上架台账 Item ID/SKU 精确命中）的商品" onClick={()=>setLibrarySourceFilter('APP_UPLOAD')}>本地上传产品 <em>{appUploadListingCount}</em></button><button type="button" className={`ebay-library-source-platform${librarySourceFilter==='PLATFORM_DOWNLOAD'?' active':''}`} title="从 eBay 平台同步收录的非本 APP 上架商品" onClick={()=>setLibrarySourceFilter('PLATFORM_DOWNLOAD')}>平台下载产品 <em>{platformDownloadListingCount}</em></button></div><button disabled={!activeStore||activeStore.status!=='CONNECTED'||Boolean(busy)} onClick={()=>activeStore&&void syncStore(activeStore)}>{busy===`sync:${activeStore?.id}`?'同步中':'API同步'}</button><div className="ebay-library-sync"><div className="ebay-library-sync-status"><b>{categoryWorkspace.categories.length} 个目录</b><small>上次同步：{categorySyncedAt}</small>{categoryImportantChanges>0&&<em>{categoryImportantChanges} 项变化</em>}</div><div className="ebay-library-sync-actions"><button type="button" title={ebayLogin?.status==='ONLINE'?'同步 eBay 店铺目录':'请先完成店铺登录'} disabled={categorySyncing||ebayLogin?.status!=='ONLINE'} onClick={()=>void syncStoreCategories()}>{categorySyncing?'目录同步中…':'同步目录'}</button><button type="button" className="primary" title={ebayLogin?.status==='ONLINE'?'按店铺目录同步线上产品':'请先完成店铺登录'} disabled={!directoryProductCategories.length||ebayLogin?.status!=='ONLINE'} onClick={()=>void openDirectoryProductSync()}>同步产品</button></div></div></div>
+          {visibleListings.length?<><div className="ebay-listing-grid">{pagedLibraryListings.map(item=>{const priceNumber=ebayMoneyNumber(item.price);const currencyCode=(item.currency||'').trim().toUpperCase();const cnyPrice=currencyCode==='CNY'||currencyCode==='RMB'||priceNumber<=0?0:priceNumber*readEbayProfitAssumptions(item.id).exchangeRate;const storeText=item.categoryId&&activeCategoryIds.has(item.categoryId)?storePathText(item.categoryId):'未分类';return <article className={`ebay-market-card ebay-online-product-card ${isLibraryAppUpload(item)?'is-app-upload':'is-platform-download'}`} key={item.id}>
             <button type="button" className="ebay-market-card-media" title={item.viewUrl?'在店铺采集浏览器新标签打开 eBay 原商品':'原商品链接缺失，请重新同步产品'} aria-label={`打开 eBay 原商品：${item.title}`} disabled={busy===`open:${item.id}`||!item.viewUrl} onClick={()=>void openOriginalProduct(item)}>
               {item.imageUrl?<img src={ebayDisplayImage(item.imageUrl)} alt={item.title} loading="lazy" onError={event=>{if(event.currentTarget.dataset.fallback)return;event.currentTarget.dataset.fallback='1';event.currentTarget.src=item.imageUrl}}/>:<span>无主图</span>}
             </button>
@@ -6277,7 +6330,7 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
                 </div>
               </details>
             </div>
-          </article>})}</div>:<EbayEmpty title={selectedCategoryId==='ALL'?'暂无已上架商品':'当前目录暂无商品'} description={activeStore?'可切换其他目录，本页展示已发布到 eBay 的商品。':'请先在顶部添加或选择具体店铺。'}/>} 
+          </article>})}</div>{libraryPaginationBar}</>:<EbayEmpty title={librarySourceFilter!=='ALL'&&listings.length>0?'当前来源分类暂无商品':selectedCategoryId==='ALL'?'暂无已上架商品':'当前目录暂无商品'} description={activeStore?'可切换其他目录，本页展示已发布到 eBay 的商品。':'请先在顶部添加或选择具体店铺。'}/>}
         </section>
       </div>}
       {activeTab==='local'&&<div className={`ebay-library-layout ebay-local-products-layout${ebayCatalogPanel.collapsed?' side-collapsed':''}`}>

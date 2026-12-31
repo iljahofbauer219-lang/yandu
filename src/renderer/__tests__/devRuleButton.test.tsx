@@ -128,7 +128,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const doc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${key}.md`), 'utf8')
       expect(doc).toContain(`# 开发规则：AI跨境（eBay平台）→ ${label}`)
       expect(doc).toContain(`pageKey：\`${key}\``)
-      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-browser' ? 4 : key === 'ebay-library' ? 10 : key === 'ebay-local' ? 8 : 5)
+      expect(doc.match(/^## /gm)).toHaveLength(key === 'ebay-browser' ? 4 : key === 'ebay-library' ? 12 : key === 'ebay-local' ? 8 : 5)
     }
   })
 
@@ -174,7 +174,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       const pageDoc = readFileSync(path.resolve(__dirname, `../../../docs/dev-rules/${pageKey}.md`), 'utf8')
       const headings = pageDoc.match(/^## .*$/gm) ?? []
       expect(headings.some(h => h.includes('跨机云同步'))).toBe(true)
-      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 10 : pageKey === 'ebay-local' ? 8 : ['ebay-content', 'ebay-premium', 'ebay-publish'].includes(pageKey) ? 5 : 6
+      const expectedLength = pageKey === 'ebay-title' ? 9 : pageKey === 'ebay-library' ? 12 : pageKey === 'ebay-local' ? 8 : ['ebay-content', 'ebay-premium', 'ebay-publish'].includes(pageKey) ? 5 : 6
       expect(headings).toHaveLength(expectedLength)
       expect(pageDoc).toContain('`docs/dev-rules/ebay-cloud-sync.md`')
     }

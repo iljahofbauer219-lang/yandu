@@ -89,3 +89,14 @@
 - 目录下架核对范围回归完整目录安全口径：`syncEbayDirectoryProducts`（云端与本机）目录 DOWNLOAD 时 `scopeListingIds` 传 `undefined`（`scopeListingSet=null`），不再按台账跳过缺席行；下架/疑似下架判定仍只对 `scan.complete === true` 的完整读取目录、且 `payload.categoryId === scan.categoryId` 归属该目录的 ACTIVE 行生效，并保留「首次缺席只记 `suspectedEnded`、连续两次缺席才标 `ENDED`」证据门禁，未选中或读取不完整的目录绝不错判下架。被动拉取 `listListings` 的跨机云端真源与第 5/6 节新鲜度门禁不变。
 - 清理工具定位与防误清：第 8 节 `cleanup-non-app` IPC 与口令 `确认清理非本 APP 商品`、SKU 底表完整、云端与本机备份、实时 diff 数量核对门禁原样保留作显式受控治理工具；**严禁再以「上架台账为 0」为由自动或脚本化清空已由店铺同步收录的 listings 镜像**。
 - 2026-12-28 被清理的 5113 条店铺镜像恢复授权：2026-12-28 18:31（北京）因台账为 0 被清理的 5113 条 `EBAY_STORE_LINK` listings 已有全量备份（`artifacts/ebay-cloud-sync-production/ebay-tombstone-20261228T040403Z/pre-cleanup-backup-2026-12-28T10-21-08-585Z/cloud-listings.json`，sha256 与 `manifest.json` 校验一致），恢复时按备份原记录经 `scoped-sync`（≤300/块）原样回写云端与本机 listings 镜像，**不写上架台账、不触碰 `ebay_local_products`（7 行）与优品草稿（3 条）、不修改或下架任何 eBay 线上刊登**。
+
+## 11. 工具条来源三分类筛选与按钮/卡片分色（对第 1/2 节「在线商品」下拉与工具条列序的并存替代）
+- 对第 1/2 节「固定『在线商品』下拉 `<select>`」与工具条列序描述的替代：工具条固定「在线商品」`<select>` 已删除；「API同步」（`syncStore` 及确认门禁）、「同步目录」「同步产品」三个同步入口及其功能全部保留不变。搜索框右侧、「API同步」左侧新增 `.ebay-library-source-tabs` 三个来源分类键（会话内状态 `librarySourceFilter`，不入库、不跨机同步），依次为「线上全部产品」「本地上传产品」「平台下载产品」，各键显示对应商品数量。
+- 来源认定与筛选口径：直接复用跨机共享的本 APP 上架台账（`window.desktop.ebay.uploadLedger(storeScope)` 读取，进入本页与切换店铺时重新拉取）与共享纯函数 `buildEbayAppScope` / `isEbayListingInAppScope`（Item ID 精确相等为主、非空 SKU 精确交叉认定，严禁标题模糊匹配、严禁伪造回填台账）。「线上全部产品」= 当前 `listings` 全集（默认选中），「本地上传产品」= 台账命中商品，「平台下载产品」= 台账未命中商品；三键互斥切换，与左侧目录树（全部/普通目录/未分类/缺少主图）及搜索框关键词叠加过滤 `visibleListings`；切换店铺时重置回「线上全部产品」。台账读取失败时降级为空台账范围（即暂时全部归入「平台下载产品」），不得导致页面崩溃。
+- 分色与空态展示：「本地上传产品」分类键与对应商品卡片（`.is-app-upload`）外边框统一用蓝色（`--yd-ebay-source-app`），「平台下载产品」分类键与对应商品卡片（`.is-platform-download`）外边框统一用橙色（`--yd-ebay-source-platform`），「线上全部产品」选中态沿用品牌青色系；来源筛选非全部且当前库内非空但筛选结果为空时，空态标题显示「当前来源分类暂无商品」，其余空态文案与同步/删除门禁继续遵守第 2–4 节。
+
+## 12. 列表底部 1688 风格分页与每页条数记忆
+- 对第 2 节「无额外条数截断」的限定补充：过滤层 `visibleListings`（目录 + 来源三分类 + 搜索叠加结果）保持完整全集，用于三来源分类键计数与空态判断；商品卡片渲染改为按分页切片 `pagedLibraryListings`（共享纯函数 `paginateEbayListings` / `buildEbayLibraryPageNumbers` / `parseEbayLibraryPageJump` / `normalizeEbayLibraryPageSize` 统一位于 `src/shared/ebayLibraryPagination.ts`），不再一次挂载全部卡片。
+- 分页栏位置与组成：仅在 `.ebay-library-layout` 商品列表底部（过滤结果非空时）渲染 `.ebay-library-pagination`，纯 CSS 实现；包含「共 X 条 / 共 N 页」、`‹`/`›` 上一页/下一页、页码窗（首尾保留、中间 `…` 折叠，当前页带 `aria-current="page"` 高亮）、「到 [输入] 页 确定」跳页，以及「每页 [下拉] 条 + 自定义输入 + 设置」。
+- 每页条数档位与记忆：下拉档位为 50 / 100 / 200 / 500，默认 100；支持自定义输入 1～1000 正整数（非预设值在下拉中临时补显当前值）；生效值写入本机 `localStorage`（键 `ebay-library-page-size:v1`）跨重启记忆，仅属本机 UI 偏好、不上云；非法自定义输入给完整中文提示（带「知道了」动作按钮）并保持当前生效条数、回退清空输入草稿。非法跳页输入同样给中文提示并保持当前页。
+- 页码收敛与交互边界：切店铺、进出本页、切目录（含未分类/缺少主图）、切来源分类键、改搜索词或改每页条数均回到第 1 页；数据删减导致当前页超出总页数时由切片纯函数自动收敛到有效页；手动翻页/跳页后滚动回列表区块顶部；分页只影响当次展示切片，不修改 `listings` 数据，同步、下载与物理删除等第 2–4 节门禁不变。

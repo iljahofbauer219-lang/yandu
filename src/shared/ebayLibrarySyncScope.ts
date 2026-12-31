@@ -24,6 +24,8 @@ export interface EbayAppScope {
   skus: string[]
 }
 
+export type EbayLibrarySourceFilter = 'ALL' | 'APP_UPLOAD' | 'PLATFORM_DOWNLOAD'
+
 export function normalizeEbayScopeItemId(value: unknown): string {
   const id = String(value ?? '').trim()
   return /^\d{6,}$/.test(id) ? id : ''

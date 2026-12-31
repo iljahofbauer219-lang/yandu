@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
  * 事实行 dl（仅线上真字段）、⋮ 菜单保留原方式（原商品入口移入菜单不丢功能）。
  */
 const app = readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8')
-const start = app.indexOf('{visibleListings.map(item=>')
+const start = app.indexOf('{pagedLibraryListings.map(item=>')
 const end = app.indexOf('{visibleLocalProducts.map(product=>')
 const body = app.slice(start, end)
 
