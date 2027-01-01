@@ -52,25 +52,27 @@ describe('AppDatabase 服务端正式仓回源物化与本机缓存一致性', (
     expect(db.addMyPalletItems(['wp-1']).map(item => item.warehouseProductId)).toEqual(['wp-1'])
   })
 
-  it('重复回源保留本机核心词与 storedAt，removePalletItems 软删墓碑防回源复活，重新 confirmInbound 恢复展示', async () => {
+  it('重复回源保留本机核心词与 storedAt，服务端 ACTIVE 全集回源清除本机软删漂移与非 ACTIVE 残留（组织共享一致）', async () => {
     const db = await freshDatabase()
-    db.syncWarehousePalletFromServer([serverProduct('wp-1')])
-    const firstStoredAt = db.listPalletItems()[0]!.storedAt
+    db.syncWarehousePalletFromServer([serverProduct('wp-1'), serverProduct('wp-2')])
+    const firstStoredAt = db.listPalletItems().find(i => i.warehouseProductId === 'wp-1')!.storedAt
     db.setPalletItemCoreTerms('wp-1', '电动车配件', 'scooter parts')
     db.syncWarehousePalletFromServer([serverProduct('wp-1', { title: 'Title updated', updatedAt: '2026-12-26T00:00:00.000Z' })])
-    expect(db.listPalletItems()[0]).toMatchObject({ title: 'Title updated', storedAt: firstStoredAt, coreTermZh: '电动车配件', coreTermEn: 'scooter parts' })
+    expect(db.listPalletItems()).toHaveLength(1)
+    expect(db.listPalletItems()[0]).toMatchObject({ warehouseProductId: 'wp-1', title: 'Title updated', storedAt: firstStoredAt, coreTermZh: '电动车配件', coreTermEn: 'scooter parts' })
 
+    // 甲本机软删墓碑 + 服务端已 ARCHIVED 的 wp-1 移出列表，重新回源后与服务端 ACTIVE 完全一致
     const palletId = db.listPalletItems()[0]!.id
     db.removePalletItems([palletId])
     expect(db.listPalletItems()).toHaveLength(0)
     db.syncWarehousePalletFromServer([serverProduct('wp-1')])
-    expect(db.listPalletItems()).toHaveLength(0)
-
-    // 重新走队列确认入库：pallet_warehouse_items 软删行已存在，confirmInbound 走 UPDATE 分支必须复位墓碑且不撞 UNIQUE
-    rawExec(db, `INSERT INTO inbound_processing_items (id, origin, source_id, selection_id, warehouse_product_id, region, status, snapshot_json, created_at, updated_at) VALUES ('inq-1', 'WAREHOUSE', 'warehouse:wp-1', '', 'wp-1', '', 'PENDING', ?, '2026-12-26T01:00:00.000Z', '2026-12-26T01:00:00.000Z')`,
-      JSON.stringify({ platformCode: 'GIGACLOUD', warehouseCode: 'GIGACLOUD', itemCode: 'ITEM-wp-1', title: 'Title updated', imageUrl: '', priceText: '$34.50', category: '汽车用品', subcategory: '摩托车配附件', tertiaryCategory: '车身附件', sourceUrl: 'https://www.gigacloudtech.com/item/wp-1', tags: [], collectedAt: '2026-12-26T01:00:00.000Z' }))
-    db.confirmInbound('inq-1')
     expect(db.listPalletItems().map(item => item.warehouseProductId)).toEqual(['wp-1'])
+
+    // 服务端正式仓清空时本机存放列表同步清空，不误删个人入选关系
+    db.addMyPalletItems(['wp-1'])
+    db.syncWarehousePalletFromServer([])
+    expect(db.listPalletItems()).toHaveLength(0)
+    expect(db.listMyPalletWarehouseIds()).toEqual(['wp-1'])
   })
 
   it('materializeMissingSupplyDownloads 只补缺漏/非完整记录，不覆盖本机已 DOWNLOADED 档案', async () => {

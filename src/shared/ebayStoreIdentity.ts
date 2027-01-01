@@ -28,13 +28,14 @@ export interface EbayLocalProductExtrasData {
   titleZhAt: string | undefined
   draftQuantity: number | null | undefined
   draftQuantityAt: string | undefined
+  ownerUserId: string
 }
 
 export type EbayLocalProductRowExtras = Partial<EbayLocalProductExtrasData>
 
 const EXTRAS_KEYS = [
   'platformCategoryId', 'platformCategoryName', 'coreTermZh', 'coreTermEn', 'publishRef',
-  'draftSavedAt', 'titleZh', 'titleZhAt', 'draftQuantity', 'draftQuantityAt'
+  'draftSavedAt', 'titleZh', 'titleZhAt', 'draftQuantity', 'draftQuantityAt', 'ownerUserId'
 ] as const
 
 export function normalizeEbayMarketplaceId(value?: string | null): string {
@@ -100,7 +101,8 @@ export function normalizeEbayLocalProductExtras(input?: Partial<EbayLocalProduct
     titleZh: raw.titleZh ? String(raw.titleZh) : undefined,
     titleZhAt: raw.titleZhAt ? String(raw.titleZhAt) : undefined,
     draftQuantity: raw.draftQuantity === undefined || raw.draftQuantity === null ? (raw.draftQuantity === null ? null : undefined) : (Number.isFinite(Number(raw.draftQuantity)) ? Number(raw.draftQuantity) : null),
-    draftQuantityAt: raw.draftQuantityAt ? String(raw.draftQuantityAt) : undefined
+    draftQuantityAt: raw.draftQuantityAt ? String(raw.draftQuantityAt) : undefined,
+    ownerUserId: String(raw.ownerUserId ?? '')
   }
 }
 

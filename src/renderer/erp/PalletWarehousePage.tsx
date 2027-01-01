@@ -230,7 +230,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
       })
   }, [hubTab, masterItems, inboundItems, delistedItems, coreTermsByWp])
 
-  // ERP 能力摘要惰性加载：仅进入「入库处理」tab 才拉取；无 canEdit 不发起同步与队列加载
+  // ERP 能力摘要惰性加载：进入「入库处理」tab 拉取；canEdit 决定写按钮与采集池同步，队列读取对所有有栏目权限成员开放
   useEffect(() => {
     if (hubTab !== '入库处理' || capsLoaded) return
     let alive = true
@@ -243,10 +243,11 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
 
   const reloadInbound = () => runWithSessionRetry(token => window.desktop.inbound.list(orgId, token)).then(setInboundItems).catch(reason => failInbound(reason, '入库队列加载'))
 
-  // 进入 tab 且具备 canEdit：先同步服务器采集池（COLLECTED）快照，再加载本地队列
+  // 进入 tab 即加载组织共享队列；具备 canEdit 时先同步服务器采集池（COLLECTED）快照，无权限只读共享队列
   useEffect(() => {
-    if (hubTab !== '入库处理' || !caps?.canEdit) return
+    if (hubTab !== '入库处理') return
     let alive = true
+    if (!caps?.canEdit) { void reloadInbound(); return () => { alive = false } }
     fetchErpProducts({ status: 'COLLECTED', pageSize: 100 })
       .then(result => runWithSessionRetry(token => window.desktop.inbound.erpIntake(orgId, result.items.map(product => ({
         sourceId: product.id,
@@ -271,9 +272,14 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }, [hubTab, caps])
 
   const removeItems = (ids: string[]) => {
-    if (!ids.length) return
-    void runWithSessionRetry(token => window.desktop.pallet.remove(ids, token))
-      .then(list => { setItems(list); setCheckedKeys(new Set()) })
+    if (!caps?.canEdit) return
+    const wpIds = items.filter(item => ids.includes(item.id)).map(item => item.warehouseProductId)
+    if (!wpIds.length) return
+    void (async () => {
+      for (const wpId of wpIds) await runWithSessionRetry(token => window.desktop.inbound.return(orgId, wpId, token))
+    })()
+      .then(() => reloadItems())
+      .then(list => { setItems(list); setMasterItems(list); setCheckedKeys(new Set()) })
       .catch(reason => failNotice(reason, '删除'))
   }
 
@@ -317,6 +323,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }, [inboundItems, inboundFilter, query])
 
   const patchSnapshot = (item: InboundProcessingItem, next: InboundSnapshot, okMessage: string) => {
+    if (!caps?.canEdit) return
     void runWithSessionRetry(token => window.desktop.inbound.reedit(orgId, item.id, next, token))
       .then(list => { setInboundItems(list); setInboundEdit(null); setEditTerms(null); setInboundNotice(''); setInboundOk(okMessage) })
       .catch(reason => failInbound(reason, '保存'))
@@ -330,6 +337,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }
 
   const openInboundEdit = (item: InboundProcessingItem) => {
+    if (!caps?.canEdit) return
     const core = coreOf(item)
     setInboundEdit({ id: item.id, draft: { ...item.snapshot } })
     setEditTerms({ zh: core.zh, en: core.en, enFrom: core.zh, busy: false, reason: '' })
@@ -360,6 +368,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
 
   // 保存＝标题写入库快照 + 中/英文产品写进货盘核心商品词；两步都成功才算保存完成
   const saveInboundEdit = (item: InboundProcessingItem) => {
+    if (!caps?.canEdit) return
     const draft = inboundEdit?.id === item.id ? inboundEdit.draft : null
     if (!draft) return
     const wp = item.warehouseProductId || ''
@@ -387,6 +396,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const catalogPathText = (path: CatalogPath) => [path.category, path.subcategory, path.tertiaryCategory].filter(Boolean).join(' / ')
 
   const enterManualPick = (item: InboundProcessingItem) => {
+    if (!caps?.canEdit) return
     const snapshot = item.snapshot
     // 草稿起点须是树里可继续点选的节点；库外旧类目（如采集原始「汽配」）不作起点，否则「确定」会原样写回并显示已选齐
     const group = catalogTree.categories.find(entry => entry.name === canonicalCatalogCategory(snapshot.category))
@@ -401,6 +411,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const setManualPath = (path: CatalogPath) => setManualPick(prev => (prev ? { ...prev, path } : prev))
 
   const confirmManualPick = (item: InboundProcessingItem) => {
+    if (!caps?.canEdit) return
     if (!manualPick || manualPick.id !== item.id) return
     const path = manualPick.path
     assignCatalog(item, path, `已按手动选择归位类目：${catalogPathText(path)}`, true)
@@ -417,6 +428,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }
 
   const confirmInbound = (id: string) => {
+    if (!caps?.canEdit) return
     void runWithSessionRetry(token => window.desktop.inbound.confirm(orgId, id, token))
       .then(list => {
         setInboundItems(list)
@@ -427,6 +439,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }
 
   const rejectInbound = (id: string) => {
+    if (!caps?.canEdit) return
     if (!window.confirm('确认驳回该产品？驳回后不写入正式入库与货盘仓库。')) return
     void runWithSessionRetry(token => window.desktop.inbound.reject(orgId, id, token))
       .then(list => { setInboundItems(list); setInboundNotice(''); setInboundOk('已驳回') })
@@ -594,6 +607,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
 
   // 入库「自动分类」：千问按『中文产品』核心商品词在当前产品目录库内检索一/二/三级路径；建议只待采纳，采纳后才写入入库快照
   const runAutoClassify = (item: InboundProcessingItem) => {
+    if (!caps?.canEdit) return
     const warehouseProductId = item.warehouseProductId || ''
     if (!warehouseProductId) { setInboundNotice('该入库商品缺少货盘编号，无法自动分类'); return }
     const snapshot = item.snapshot
@@ -795,9 +809,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         {okNotice ? <div className="erp-banner erp-banner-ok"><span>{okNotice}</span></div> : null}
         {notice ? <div className="erp-banner erp-banner-error"><span>{notice}</span>{noticeRetry ? <button type="button" onClick={() => noticeRetry()}>重试</button> : null}</div> : null}
         {hubTab === '入库处理' ? (
-          caps !== null && !caps.canEdit ? (
-            <div className="empty-state"><span>◎</span><h2>无入库处理权限</h2><p>当前账号缺少 ERP 仓库编辑权限（erp.warehouse.edit），无法同步采集池与确认入库，请联系管理员开通。</p></div>
-          ) : inboundVisible.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无{INBOUND_FILTERS.find(filter => filter.key === inboundFilter)?.label}产品</h2><p>各货盘（1688、大健云仓等）选品审批通过或服务器采集池 COLLECTED 的原始产品会集中在这里待确认。</p></div> : (
+          inboundVisible.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无{INBOUND_FILTERS.find(filter => filter.key === inboundFilter)?.label}产品</h2><p>各货盘（1688、大健云仓等）选品审批通过或服务器采集池 COLLECTED 的原始产品会集中在这里待确认。</p></div> : (
           <>
           <div className="product-grid" ref={listGridRef}>
             {inboundSlice.items.map(item => {
@@ -856,18 +868,18 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
                       <>
                         <span className={`path ${manualReady ? 'recommend' : 'empty'}`}>手动选择：{manualPath ? (catalogPathText(manualPath) || '—') : '—'}</span>
                         <span className="hint">{manualHint}</span>
-                        <button type="button" className="primary" disabled={!manualReady} onClick={() => confirmManualPick(item)}>确定</button>
+                        <button type="button" className="primary" disabled={!caps?.canEdit || !manualReady} onClick={() => confirmManualPick(item)}>确定</button>
                         <button type="button" onClick={exitManualPick}>取消</button>
                       </>
                     ) : autoSuggestion ? (
                       <>
                         <span className="path recommend">自动分类：{catalogPathText(autoSuggestion)}</span>
-                        <button type="button" className={autoAdopted ? 'adopted' : ''} disabled={autoAdopted} onClick={() => assignCatalog(item, autoSuggestion, `已采纳自动分类建议：${catalogPathText(autoSuggestion)}`, false)}>{autoAdopted ? '已采纳' : '采纳建议'}</button>
+                        <button type="button" className={autoAdopted ? 'adopted' : ''} disabled={!caps?.canEdit || autoAdopted} onClick={() => assignCatalog(item, autoSuggestion, `已采纳自动分类建议：${catalogPathText(autoSuggestion)}`, false)}>{autoAdopted ? '已采纳' : '采纳建议'}</button>
                       </>
                     ) : !assignedInCatalog && rec ? (
                       <>
                         <span className="path recommend">推荐：{catalogPathText(rec)}</span>
-                        <button type="button" onClick={() => assignCatalog(item, rec, `已采纳推荐类目：${catalogPathText(rec)}`, false)}>采纳推荐</button>
+                        <button type="button" disabled={!caps?.canEdit} onClick={() => assignCatalog(item, rec, `已采纳推荐类目：${catalogPathText(rec)}`, false)}>采纳推荐</button>
                       </>
                     ) : !assignedInCatalog ? (
                       <span className="path empty">未匹配到推荐类目，请手动选择</span>
@@ -881,19 +893,19 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
                       <label>英文产品（按中文自动翻译）<input value={termsDraft?.en ?? ''} readOnly placeholder={termsDraft?.busy ? '翻译中…' : '填写中文产品后自动生成'}/></label>
                       {termsDraft?.busy ? <span className="edit-hint">正在根据中文产品翻译英文…</span> : null}
                       {!termsDraft?.busy && termsDraft?.reason ? <span className="edit-hint warn">{termsDraft.reason}</span> : null}
-                      <div className="product-actions candidate-next-actions"><button className="primary" onClick={() => saveInboundEdit(item)}>保存</button><button onClick={closeInboundEdit}>取消</button></div>
+                      <div className="product-actions candidate-next-actions"><button className="primary" disabled={!caps?.canEdit} onClick={() => saveInboundEdit(item)}>保存</button><button onClick={closeInboundEdit}>取消</button></div>
                     </div>
                   ) : null}
                   <div className="product-actions candidate-next-actions">
                     {item.status === 'PENDING' && <>
-                      <button onClick={() => { if (edit) closeInboundEdit(); else openInboundEdit(item) }}>{edit ? '收起编辑' : '重新编辑'}</button>
-                      <button className="primary" onClick={() => confirmInbound(item.id)}>确认入库</button>
-                      <button className="candidate-delete" onClick={() => rejectInbound(item.id)}>驳回</button>
+                      <button disabled={!caps?.canEdit} onClick={() => { if (edit) closeInboundEdit(); else openInboundEdit(item) }}>{edit ? '收起编辑' : '重新编辑'}</button>
+                      <button className="primary" disabled={!caps?.canEdit} onClick={() => confirmInbound(item.id)}>确认入库</button>
+                      <button className="candidate-delete" disabled={!caps?.canEdit} onClick={() => rejectInbound(item.id)}>驳回</button>
                     </>}
-                    {item.status === 'REJECTED' && <button onClick={() => { if (edit) closeInboundEdit(); else openInboundEdit(item) }}>{edit ? '收起编辑' : '重新编辑'}</button>}
+                    {item.status === 'REJECTED' && <button disabled={!caps?.canEdit} onClick={() => { if (edit) closeInboundEdit(); else openInboundEdit(item) }}>{edit ? '收起编辑' : '重新编辑'}</button>}
                     {downloadId ? <button onClick={() => openInboundDownload()}>查看页面</button> : null}
-                    <button onClick={() => runAutoClassify(item)} disabled={autoClassifyBusy === item.id}>{autoClassifyBusy === item.id ? '类目检索中…' : '自动分类'}</button>
-                    <button className={manualActive ? 'primary' : ''} onClick={() => { if (manualActive) exitManualPick(); else enterManualPick(item) }}>{manualActive ? '手动分类中' : '手动分类'}</button>
+                    <button onClick={() => runAutoClassify(item)} disabled={!caps?.canEdit || autoClassifyBusy === item.id}>{autoClassifyBusy === item.id ? '类目检索中…' : '自动分类'}</button>
+                    <button className={manualActive ? 'primary' : ''} disabled={!caps?.canEdit} onClick={() => { if (manualActive) exitManualPick(); else enterManualPick(item) }}>{manualActive ? '手动分类中' : '手动分类'}</button>
                   </div>
                 </div>
               </article>

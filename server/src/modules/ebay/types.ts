@@ -474,6 +474,7 @@ export interface EbayOptimizationDraft {
 export type EbayOptimizationDraftInput = Omit<EbayOptimizationDraft, 'id' | 'status' | 'createdAt' | 'updatedAt'>
 
 export interface EbayLocalProductRowMetaPatch {
+  ownerUserId?: string
   categoryId?: string
   categoryName?: string
   stageRemovedAt?: string

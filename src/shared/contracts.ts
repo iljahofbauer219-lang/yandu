@@ -282,6 +282,8 @@ export interface EbayLocalProduct {
   /** eBay 草稿栏「库存数量」读回真值；null/缺省=尚未读回，行内显示— */
   draftQuantity?:number|null
   draftQuantityAt?:string
+  /** 成员归属 userId：AI跨境本地产品按成员独享隔离；空串/缺省为待认领存量 */
+  ownerUserId?:string
   title:string
   status:'READY'|'INCOMPLETE'
   versionCount:number

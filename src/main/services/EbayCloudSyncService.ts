@@ -31,6 +31,7 @@ export interface EbayCloudDbPort {
   setEbayLocalProductPlatformCategory(id: string, categoryId: string, categoryName: string): EbayLocalProduct
   setEbayLocalProductCoreTerms(id: string, zh: string, en: string): EbayLocalProduct
   setEbayLocalProductMeta(id: string, meta: { titleZh?: string; titleZhAt?: string; draftQuantity?: number | null; draftQuantityAt?: string }): EbayLocalProduct
+  setEbayLocalProductOwner?(localId: string, ownerUserId: string): void
   setEbayLocalProductPublishRef(id: string, ref: EbayLocalProduct['publishRef']): unknown
   setEbayLocalProductDraftSaved(id: string, at: string | null): unknown
   removeEbayLocalProduct(id: string): unknown
@@ -112,7 +113,7 @@ export class EbayCloudSyncService {
   private readonly removeLocalCacheRow?: (id: string) => unknown
   private readonly stageRemoveLocalCacheRow?: (id: string) => unknown
 
-  private session = { accessToken: '', orgId: '', scopeKey: '', isOwner: false }
+  private session = { accessToken: '', orgId: '', scopeKey: '', isOwner: false, userId: '' }
   private readonly storeResolveCache = new Map<string, ResolvedStore>()
   private readonly versions = new Map<string, string>()
   private readonly cloudIdByLocalId = new Map<string, string>()
@@ -131,15 +132,17 @@ export class EbayCloudSyncService {
     this.knownSynced = this.loadKnownSyncedFromDisk()
   }
 
-  setSession(patch: { accessToken?: string; orgId?: string; scopeKey?: string; isOwner?: boolean }): void {
+  setSession(patch: { accessToken?: string; orgId?: string; scopeKey?: string; isOwner?: boolean; userId?: string }): void {
     const nextOrg = patch.orgId !== undefined ? String(patch.orgId || '') : this.session.orgId
     const nextScope = patch.scopeKey !== undefined ? String(patch.scopeKey || '') : this.session.scopeKey
-    const changedIdentity = nextOrg !== this.session.orgId || nextScope !== this.session.scopeKey
+    const nextUserId = patch.userId !== undefined ? String(patch.userId || '') : this.session.userId
+    const changedIdentity = nextOrg !== this.session.orgId || nextScope !== this.session.scopeKey || nextUserId !== this.session.userId
     this.session = {
       accessToken: patch.accessToken !== undefined ? String(patch.accessToken || '') : this.session.accessToken,
       orgId: nextOrg,
       scopeKey: nextScope,
-      isOwner: patch.isOwner !== undefined ? Boolean(patch.isOwner) : this.session.isOwner
+      isOwner: patch.isOwner !== undefined ? Boolean(patch.isOwner) : this.session.isOwner,
+      userId: nextUserId
     }
     if (patch.accessToken !== undefined) this.client.setAccessToken(this.session.accessToken || null)
     if (changedIdentity) {
@@ -374,6 +377,13 @@ export class EbayCloudSyncService {
         ...(row.draftQuantityAt !== undefined ? { draftQuantityAt: String(row.draftQuantityAt || '') } : {})
       })
     } catch { /* ignore */ }
+    try {
+      if (typeof row.ownerUserId === 'string' && row.ownerUserId) this.db.setEbayLocalProductOwner?.(localId, row.ownerUserId)
+    } catch { /* ignore */ }
+  }
+
+  private isVisibleToSession(row: { ownerUserId?: string | null }): boolean {
+    return !this.session.userId || !row.ownerUserId || row.ownerUserId === this.session.userId
   }
 
   private async writeCloudProductToLocalCache(
@@ -473,6 +483,7 @@ export class EbayCloudSyncService {
         } catch (error) {
           if (this.isNetworkError(error)) {
             for (const row of this.db.getEbayLocalProducts(s.id)) {
+              if (!this.isVisibleToSession(row)) continue
               const key = `${row.marketplaceId || 'EBAY_US'}:${row.listingId}`
               if (!seen.has(key)) { seen.add(key); all.push(row) }
             }
@@ -489,17 +500,19 @@ export class EbayCloudSyncService {
       const resolved = await this.resolveCloudStore(localStoreId)
       if (resolved.mode === 'local-only') {
         this.markOnline([resolved.message])
-        return this.db.getEbayLocalProducts(localStoreId)
+        return this.db.getEbayLocalProducts(localStoreId).filter(row => this.isVisibleToSession(row))
       }
       const initialLocalRows = this.db.getEbayLocalProducts(localStoreId)
       for (const localRow of initialLocalRows) {
+        if (this.session.userId && localRow.ownerUserId && localRow.ownerUserId !== this.session.userId) continue
+        const needsOwnerClaim = Boolean(this.session.userId && !localRow.ownerUserId)
         const pkey = this.productKey(this.session.orgId, resolved.cloudStoreId, localRow.marketplaceId, localRow.listingId)
-        if (this.knownSynced.has(pkey)) continue
+        if (this.knownSynced.has(pkey) && !needsOwnerClaim) continue
         const pushed = await this.pushLocalRowToCloud(localRow, resolved.cloudStoreId, {
           firstSync: true,
           preserveStageRemoved: true,
           capturedAt: localRow.updatedAt || new Date().toISOString(),
-          extras: pickEbayLocalProductExtras(localRow)
+          extras: { ...pickEbayLocalProductExtras(localRow), ...(needsOwnerClaim ? { ownerUserId: this.session.userId } : {}) }
         })
         if (pushed.outcome === 'stage-removed') {
           try {
@@ -507,6 +520,9 @@ export class EbayCloudSyncService {
             else this.db.removeEbayLocalProductFromStage(localRow.id)
           } catch { /* 已移出则忽略 */ }
           continue
+        }
+        if (needsOwnerClaim) {
+          try { this.db.setEbayLocalProductOwner?.(localRow.id, this.session.userId) } catch { /* ignore */ }
         }
         this.knownSynced.add(pkey)
       }
@@ -530,14 +546,15 @@ export class EbayCloudSyncService {
 
       const result: EbayLocalProduct[] = []
       for (const cloudRow of remote) {
-        result.push(await this.writeCloudProductToLocalCache(localStoreId, cloudRow, resolved.cloudStoreId, warnings))
+        const written = await this.writeCloudProductToLocalCache(localStoreId, cloudRow, resolved.cloudStoreId, warnings)
+        if (this.isVisibleToSession(written)) result.push(written)
       }
       this.markOnline(warnings)
       return result
     } catch (error) {
       if (this.isNetworkError(error)) {
         this.markOffline(warnings)
-        return this.db.getEbayLocalProducts(localStoreId)
+        return this.db.getEbayLocalProducts(localStoreId).filter(row => this.isVisibleToSession(row))
       }
       throw error
     }
@@ -712,6 +729,13 @@ export class EbayCloudSyncService {
   async syncLocalProductToCloud(localProductId: string, opts?: { preserveStageRemoved?: boolean }): Promise<EbayLocalProduct> {
     const localRow = this.db.getEbayLocalProducts().find(item => item.id === localProductId)
     if (!localRow) throw new Error('本地产品不存在或已移出')
+    if (this.session.userId) {
+      if (localRow.ownerUserId && localRow.ownerUserId !== this.session.userId) throw new Error('该产品属于其他成员账号，请切换回所属账号操作')
+      if (!localRow.ownerUserId) {
+        try { this.db.setEbayLocalProductOwner?.(localRow.id, this.session.userId) } catch { /* ignore */ }
+        localRow.ownerUserId = this.session.userId
+      }
+    }
     const resolved = await this.resolveCloudStore(localRow.storeId)
     if (resolved.mode === 'local-only') {
       this.markOnline([resolved.message])
@@ -722,7 +746,7 @@ export class EbayCloudSyncService {
     const pushed = await this.pushLocalRowToCloud(localRow, resolved.cloudStoreId, {
       ...(firstSync ? { firstSync: true } : { baseUpdatedAt: this.baseVersion(this.versionKeyFor(localRow, resolved.cloudStoreId)) }),
       ...(opts?.preserveStageRemoved !== undefined ? { preserveStageRemoved: opts.preserveStageRemoved } : {}),
-      extras: pickEbayLocalProductExtras(localRow)
+      extras: { ...pickEbayLocalProductExtras(localRow), ...(localRow.ownerUserId ? { ownerUserId: localRow.ownerUserId } : {}) }
     })
     if (pushed.outcome === 'stage-removed') {
       try {

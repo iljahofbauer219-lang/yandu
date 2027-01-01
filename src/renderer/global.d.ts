@@ -356,7 +356,6 @@ declare global {
         delist(orgId: string, id: string, reason: string, accessToken: string): Promise<SupplyWarehouseProduct>
         restore(orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct>
         setRegion(orgId: string, id: string, region: string, accessToken: string): Promise<SupplyWarehouseProduct>
-        copyPallet(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
         deleteProduct(id: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
         returnPreferred(orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct>
         download(orgId: string, warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload>
@@ -472,7 +471,7 @@ declare global {
         specificsLlmSuggestions(input:{title:string;descriptionText:string;slots:Array<{name:string;control:string;options:string[];maxLength:number}>}):Promise<Array<{name:string;value:string}>>
         removeLocalProduct(localProductId:string):Promise<boolean>
         removeLocalProductFromStage(localProductId:string):Promise<boolean>
-        pushEbayCloudSession(session:{accessToken?:string;orgId?:string;scopeKey?:string;isOwner?:boolean}):void
+        pushEbayCloudSession(session:{accessToken?:string;orgId?:string;scopeKey?:string;isOwner?:boolean;userId?:string}):void
         cloudSyncStatus():Promise<{online:boolean;lastSyncAt:string|null;message:string;offlineCacheMessage:string;warnings:string[]}>
         listingSyncStates(storeId:string):Promise<EbayListingSyncState[]>
         saveListingSyncState(input:{storeId:string;listingId:string;imageSimplified?:unknown;profitAssumptions?:unknown;baseUpdatedAt?:string}):Promise<EbayListingSyncState>

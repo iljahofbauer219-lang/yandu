@@ -125,7 +125,8 @@ const localProductExtrasSchema = z.object({
   titleZh: z.string().optional(),
   titleZhAt: z.string().optional(),
   draftQuantity: z.number().nullable().optional(),
-  draftQuantityAt: z.string().optional()
+  draftQuantityAt: z.string().optional(),
+  ownerUserId: z.string().optional()
 })
 
 const syncSnapshotSchema = z.object({

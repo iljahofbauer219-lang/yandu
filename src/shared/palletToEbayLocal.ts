@@ -8,7 +8,7 @@ export function parsePalletPrice(priceText: string): { price: string; currency: 
 
 /** 本地产品 listingId → 货盘 warehouseProductId；非货盘来源返回空串 */
 export function palletWarehouseIdFromListingId(listingId: string): string {
-  return listingId.startsWith('PALLET-') ? listingId.slice('PALLET-'.length) : ''
+  return listingId.startsWith('PALLET-') ? listingId.slice('PALLET-'.length).split('~')[0] : ''
 }
 
 /** 货盘「已抄送」判定的草稿事实源：只取决定环节归属的字段 */
@@ -57,9 +57,9 @@ export function isSupplyDownloadOpenable(record?: Pick<SupplyProductDownload, 's
 }
 
 /** 我的货盘商品 → eBay 本地产品合成 listing/详情（listingId 带 PALLET- 前缀标来源） */
-export function palletItemToEbayLocalInput(item: PalletWarehouseItem, storeId: string, marketplaceId: string, capturedAt: string): { listing: EbayListing; details: EbayProductDetails } {
+export function palletItemToEbayLocalInput(item: PalletWarehouseItem, storeId: string, marketplaceId: string, capturedAt: string, ownerUserId?: string): { listing: EbayListing; details: EbayProductDetails } {
   const { price, currency } = parsePalletPrice(item.priceText || '')
-  const listingId = `PALLET-${item.warehouseProductId}`
+  const listingId = ownerUserId ? `PALLET-${item.warehouseProductId}~${ownerUserId}` : `PALLET-${item.warehouseProductId}`
   const imageUrls = [item.imageUrl].filter(Boolean)
   const money = currency || 'USD'
   const listing: EbayListing = {

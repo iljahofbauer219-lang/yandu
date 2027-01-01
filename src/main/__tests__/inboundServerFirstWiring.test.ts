@@ -29,10 +29,21 @@ describe('入库队列服务端先写接线', () => {
     expect(ret).toContain('database.deletePalletByWarehouseProduct(warehouseProductId)')
   })
 
-  it('抄送货盘构建本地快照后服务端 intake 落真值', () => {
-    const copy = slice(main, "ipcMain.handle('warehouse:copy-pallet'", "ipcMain.handle('warehouse:delete-product'")
-    expect(copy).toContain('database.buildPalletInboundRow(product)')
-    expect(copy).toContain('workflowOf().intakeInbound(orgId, accessToken, [{ ...row, resetConfirmed: true }])')
+  it('去抄送回环：无抄送 IPC/桥接/UI，入库队列读共享写按权限码，删除已选走服务端退回', () => {
+    expect(main).not.toContain('warehouse:copy-pallet')
+    expect(preload).not.toContain("warehouse:copy-pallet")
+    expect(preload).not.toContain('copyPallet:')
+    expect(app).not.toContain('handleCopyPallet')
+    expect(app).not.toContain('onCopyPallet')
+    expect(app).not.toContain('NOT_COPIED')
+    expect(app).not.toContain('copiedPalletIds')
+    expect(page).not.toContain('无入库处理权限')
+    expect(page).toContain('window.desktop.inbound.list(orgId, token)')
+    const remove = slice(page, 'const removeItems = (ids: string[]) => {', 'const syncMyPallet')
+    expect(remove).toContain('warehouseProductId')
+    expect(remove).toContain('inbound.return(orgId, wpId, token)')
+    const reject = slice(main, "ipcMain.handle('inbound:return'", "ipcMain.handle('marketplace-selection:list'")
+    expect(reject).toContain('requireInboundEditPermission')
   })
 
   it('preload/渲染层签名带 orgId，登录迁移纳入队列存量', () => {

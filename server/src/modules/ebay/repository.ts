@@ -1550,7 +1550,7 @@ export class EbayRepository {
     const merged = { ...normalizeEbayLocalProductExtras(row.extras as unknown as EbayLocalProductRowExtras | null) } as Record<string, unknown>
     const extraKeys: Array<keyof EbayLocalProductRowMetaPatch> = [
       'platformCategoryId', 'platformCategoryName', 'coreTermZh', 'coreTermEn', 'publishRef',
-      'draftSavedAt', 'titleZh', 'titleZhAt', 'draftQuantity', 'draftQuantityAt'
+      'draftSavedAt', 'titleZh', 'titleZhAt', 'draftQuantity', 'draftQuantityAt', 'ownerUserId'
     ]
     for (const key of extraKeys) {
       if (patch[key] !== undefined) merged[key] = patch[key]

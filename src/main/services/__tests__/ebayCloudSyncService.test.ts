@@ -115,6 +115,7 @@ class FakeDb implements EbayCloudDbPort {
   setEbayLocalProductMeta(id: string, meta: { titleZh?: string; titleZhAt?: string; draftQuantity?: number | null; draftQuantityAt?: string }) {
     const row = this.products.find(p => p.id === id)!; Object.assign(row, meta); return this.touchProduct(id)
   }
+  setEbayLocalProductOwner(id: string, ownerUserId: string) { const row = this.products.find(p => p.id === id); if (row) row.ownerUserId = ownerUserId }
   setEbayLocalProductPublishRef(id: string, ref: EbayLocalProduct['publishRef']) { this.products.find(p => p.id === id)!.publishRef = ref }
   setEbayLocalProductDraftSaved(id: string, at: string | null) { this.products.find(p => p.id === id)!.draftSavedAt = at }
   removeEbayLocalProduct(id: string) {
@@ -912,5 +913,62 @@ describe('EbayCloudSyncService 服务端真源与跨机同步编排', () => {
 
     server.failMode = 'NETWORK'
     expect(await mac.svc.shouldSkipScheduledPublish(product)).toBe(true)
+  })
+})
+
+describe('EbayCloudSyncService 成员归属独享（ownerUserId 过滤与无主认领）', () => {
+  function buildOwnerMachine(server: FakeServer, userId: string, dir: string) {
+    const store = makeStore('mac-store', '美国主店')
+    const db = new FakeDb([store])
+    const client = new EbayCloudClient({ baseUrl: 'http://server.local:47823', fetchImpl: server.fetchImpl, getAccessToken: () => 'tok-1' })
+    const svc = new EbayCloudSyncService({ db, client, mediaRootDir: dir, stateFilePath: `${dir}/sync-state.json` })
+    svc.setSession({ accessToken: 'tok-1', orgId: 'org-1', scopeKey: 'all', userId })
+    return { db, client, svc }
+  }
+
+  it('传 userId 后只见本人行与无主认领行，远端全集对账不误墓碑他人行；换账号互不可见；空 userId 不过滤', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ebay-owner-a-'))
+    const server = createFakeServer()
+    const a = buildOwnerMachine(server, 'user-a', dir)
+    const own = seedLocalProduct(a.db, 'mac-store', 'PALLET-wp1~user-a', 'Mine A')
+    a.db.setEbayLocalProductOwner(own.id, 'user-a')
+    const legacy = seedLocalProduct(a.db, 'mac-store', 'LEGACY-UNOWNED', 'Legacy Shared')
+
+    // 云端预置一条属于 user-b 的行
+    server.products.set('cs-org1-main|EBAY_US|PALLET-wp2~user-b', {
+      id: 'clp-b', storeId: 'cs-org1-main', marketplaceId: 'EBAY_US', listingId: 'PALLET-wp2~user-b',
+      categoryId: '11450', categoryName: 'Chairs', title: 'Mine B', status: 'READY', versionCount: 1,
+      latestSnapshotId: 'snap-b', downloadedAt: server.tick(), updatedAt: server.tick(), stageRemovedAt: '',
+      extras: { ownerUserId: 'user-b' },
+      snapshot: {
+        id: 'snap-b', localProductId: 'clp-b', version: 1, sourceListing: makeListing('cs-org1-main', 'PALLET-wp2~user-b'),
+        details: { imageUrls: [] }, media: [], completeness: 90, missingFields: [], contentHash: 'ch-b', capturedAt: server.tick()
+      } as never
+    } as never)
+
+    const listA = await a.svc.listLocalProducts('mac-store')
+    const idsA = listA.map(p => p.listingId)
+    expect(idsA).toContain('PALLET-wp1~user-a')
+    expect(idsA).toContain('LEGACY-UNOWNED')
+    expect(idsA).not.toContain('PALLET-wp2~user-b')
+    expect(a.db.getEbayLocalProducts('mac-store').find(r => r.listingId === 'LEGACY-UNOWNED')?.ownerUserId).toBe('user-a')
+    expect(server.products.get('cs-org1-main|EBAY_US|LEGACY-UNOWNED')?.extras.ownerUserId).toBe('user-a')
+    // user-b 的云端行写进本机缓存但按归属打标，不被过滤逻辑当作「云端已删除」误移出
+    expect(a.db.getEbayLocalProducts('mac-store').find(r => r.listingId === 'PALLET-wp2~user-b')).toMatchObject({ ownerUserId: 'user-b' })
+
+    // 同账号换机：新机器同 userId 能看到 user-a 的云端行，看不到 user-b 的行
+    const dirA2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ebay-owner-a2-'))
+    const a2 = buildOwnerMachine(server, 'user-a', dirA2)
+    const listA2 = await a2.svc.listLocalProducts('mac-store')
+    expect(listA2.map(p => p.listingId)).toContain('PALLET-wp1~user-a')
+    expect(listA2.map(p => p.listingId)).not.toContain('PALLET-wp2~user-b')
+
+    // 同机切换账号为 user-b：只看到自己的行（setSession 的 userId 变更触发缓存清理）
+    a.svc.setSession({ userId: 'user-b', scopeKey: 'all:user-b' })
+    const listBOnAMachine = await a.svc.listLocalProducts('mac-store')
+    expect(listBOnAMachine.map(p => p.listingId)).toEqual(['PALLET-wp2~user-b'])
+
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dirA2, { recursive: true, force: true })
   })
 })

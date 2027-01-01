@@ -25,7 +25,9 @@ describe('送eBay 遇未打回优品草稿 · 主进程接线守卫', () => {
   })
   it('草稿标记先于「既有本地行直接返回」，既有行也能自愈为本地产品可见', () => {
     const markIndex = seg.indexOf('saveEbayOptimizationDraft({ ...draft, returnedAt: capturedAt })')
-    const returnIndex = seg.indexOf('if (existing) return existing')
+    const returnMatch = seg.match(/if \(existing\) \{[\s\S]*?return existing\s*\}/)
+    const returnIndex = returnMatch?.index ?? -1
+    expect(returnMatch?.[0]).toContain('setEbayLocalProductOwner(existing.id, ownerUserId)')
     expect(markIndex).toBeGreaterThan(-1)
     expect(returnIndex).toBeGreaterThan(markIndex)
   })

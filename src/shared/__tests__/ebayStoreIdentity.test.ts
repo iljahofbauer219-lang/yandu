@@ -117,4 +117,13 @@ describe('eBay 店铺稳定身份与云同步纯函数（shared 与 server 镜�
     expect(sharedExtras(pickedShared).coreTermEn).toBe('chair')
     expect(JSON.parse(JSON.stringify(serverExtras({ titleZh: '中文标题' }))).titleZh).toBe('中文标题')
   })
+
+  it('ownerUserId 归属字段双源 normalize 与 pick 一致且默认空串', () => {
+    expect(sharedExtras({}).ownerUserId).toBe('')
+    expect(serverExtras({})).toEqual(sharedExtras({}))
+    expect(sharedExtras({ ownerUserId: ' user-1 ' } as never).ownerUserId).toBe(' user-1 ')
+    expect(serverExtras({ ownerUserId: 'user-1' })).toEqual(sharedExtras({ ownerUserId: 'user-1' }))
+    expect(serverPick({ ownerUserId: 'user-1', other: 1 })).toEqual(sharedPick({ ownerUserId: 'user-1', other: 1 }))
+    expect(sharedPick({ ownerUserId: 'user-1', other: 1 })).toEqual({ ownerUserId: 'user-1' })
+  })
 })

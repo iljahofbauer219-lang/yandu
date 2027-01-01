@@ -1238,11 +1238,27 @@ export class CollectionRepository {
     })
     if (payload.sourceArea === 'SUPPLY' || payload.supplierUrl) {
       if (decision === 'APPROVED') {
-        await this.upsertSupplyWarehouseProduct(payload)
+        const { warehouseCode, product } = await this.buildWarehouseFactSnapshot(payload)
+        await this.intakeInboundQueue([{
+          origin: 'SELECTION', sourceId: payload.id, selectionId: payload.id, region: product.region || '',
+          snapshot: {
+            platformCode: warehouseCode, warehouseCode, itemCode: product.productId, productId: product.productId,
+            title: product.title, imageUrl: product.imageUrl, priceText: product.priceText,
+            category: product.category, subcategory: product.subcategory, tertiaryCategory: product.tertiaryCategory,
+            sourceUrl: product.sourceUrl, region: product.region || '', supplierName: product.supplierName,
+            shippingFeeText: product.shippingFeeText, gigaIndex: product.gigaIndex, gigaIndexText: product.gigaIndexText,
+            sellableInventory: product.sellableInventory, salesText: product.salesText, sourceFacts: product.sourceFacts,
+            collectedAt: product.collectedAt, collectedBy: product.collectedBy, tags: []
+          }
+        }])
       } else {
         await this.db.supplyWarehouseProduct.updateMany({
           where: { orgId: this.orgId, selectionId: payload.id },
           data: { status: 'ARCHIVED', updatedAt: payload.updatedAt }
+        })
+        await this.db.inboundQueueItem.updateMany({
+          where: { orgId: this.orgId, origin: 'SELECTION', sourceId: payload.id, status: 'PENDING' },
+          data: { status: 'REJECTED', updatedAt: payload.updatedAt }
         })
       }
     }
@@ -1270,6 +1286,26 @@ export class CollectionRepository {
   }
 
   private async upsertSupplyWarehouseProduct(item: SelectionCatalogItem) {
+    const { warehouseCode, product } = await this.buildWarehouseFactSnapshot(item)
+    await this.db.supplyWarehouseProduct.upsert({
+      where: { orgId_warehouseCode_sourceUrl: { orgId: this.orgId, warehouseCode, sourceUrl: product.sourceUrl } },
+      create: {
+        id: product.id, orgId: this.orgId, warehouseCode, selectionId: item.id, sourceUrl: product.sourceUrl,
+        productId: product.productId, title: product.title, imageUrl: product.imageUrl, priceText: product.priceText,
+        supplierName: product.supplierName, category: product.category, subcategory: product.subcategory,
+        tertiaryCategory: product.tertiaryCategory, status: 'ACTIVE', payload: product as unknown as Prisma.JsonObject, createdAt: product.updatedAt, updatedAt: product.updatedAt
+      },
+      update: {
+        selectionId: item.id, productId: product.productId, title: product.title, imageUrl: product.imageUrl,
+        priceText: product.priceText, supplierName: product.supplierName, category: product.category, subcategory: product.subcategory,
+        tertiaryCategory: product.tertiaryCategory, status: 'ACTIVE', payload: product as unknown as Prisma.JsonObject, updatedAt: product.updatedAt
+      }
+    })
+    await this.registerProductIntake(warehouseCode, product.productId, product.sourceUrl, product.title, 'WAREHOUSE', product.updatedAt)
+    return product
+  }
+
+  private async buildWarehouseFactSnapshot(item: SelectionCatalogItem): Promise<{ now: string; sourceUrl: string; warehouseCode: string; product: SupplyWarehouseProduct }> {
     const now = new Date().toISOString()
     const sourceUrl = item.sourceArea === 'MARKET' && item.supplierUrl ? item.supplierUrl : item.sourceUrl
     const sourceRows = await this.db.$queryRaw<Array<{ payload: unknown }>>`
@@ -1309,22 +1345,7 @@ export class CollectionRepository {
         sourceCategory: sourceProduct.sourceCategory || item.sourceFacts?.sourceCategory
       }
     }
-    await this.db.supplyWarehouseProduct.upsert({
-      where: { orgId_warehouseCode_sourceUrl: { orgId: this.orgId, warehouseCode, sourceUrl } },
-      create: {
-        id: product.id, orgId: this.orgId, warehouseCode, selectionId: item.id, sourceUrl,
-        productId: product.productId, title: product.title, imageUrl: product.imageUrl, priceText: product.priceText,
-        supplierName: product.supplierName, category: item.category, subcategory: item.subcategory,
-        tertiaryCategory: product.tertiaryCategory, status: 'ACTIVE', payload: product as unknown as Prisma.JsonObject, createdAt: now, updatedAt: now
-      },
-      update: {
-        selectionId: item.id, productId: product.productId, title: product.title, imageUrl: product.imageUrl,
-        priceText: product.priceText, supplierName: product.supplierName, category: item.category, subcategory: item.subcategory,
-        tertiaryCategory: product.tertiaryCategory, status: 'ACTIVE', payload: product as unknown as Prisma.JsonObject, updatedAt: now
-      }
-    })
-    await this.registerProductIntake(warehouseCode, product.productId, sourceUrl, product.title, 'WAREHOUSE', now)
-    return product
+    return { now, sourceUrl, warehouseCode, product }
   }
 
   async getSupplyWarehouseProducts(): Promise<SupplyWarehouseProduct[]> {
@@ -1492,7 +1513,7 @@ export class CollectionRepository {
     return rows.map(row => this.mapInboundQueueRow(row))
   }
 
-  /** 队列行 upsert：orgId+origin+sourceId 幂等；CONFIRMED 冻结除非 resetConfirmed（抄送/退回重置） */
+  /** 队列行 upsert：orgId+origin+sourceId 幂等；CONFIRMED 冻结除非 resetConfirmed（退回重置） */
   private async upsertInboundQueueRow(repo: CollectionRepository, input: InboundQueueMigrationRow): Promise<void> {
     const existing = await repo.db.inboundQueueItem.findUnique({
       where: { orgId_origin_sourceId: { orgId: repo.orgId, origin: input.origin, sourceId: input.sourceId } }
@@ -1508,7 +1529,7 @@ export class CollectionRepository {
     else await repo.db.inboundQueueItem.create({ data: { id: input.id || randomUUID(), orgId: repo.orgId, origin: input.origin, sourceId: input.sourceId, createdAt: input.createdAt || now, ...data } })
   }
 
-  /** 队列入库（ERP intake／抄送货盘／退回共用）：客户端构建快照后服务端落真值 */
+  /** 队列入库（ERP intake／优选通过／退回共用）：服务端幂等落真值 */
   async intakeInboundQueue(rows: InboundQueueIntakeRow[]): Promise<InboundQueueItemView[]> {
     return this.inTx(async repo => {
       for (const row of rows) await repo.upsertInboundQueueRow(repo, row)

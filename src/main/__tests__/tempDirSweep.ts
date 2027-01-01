@@ -16,6 +16,8 @@ export const testTempDirFamilies = [
   'article-crawler-test-',
   'banana-storage-',
   'ebay-media-',
+  'ebay-owner-a-',
+  'ebay-owner-a2-',
   'kb-guardian-',
   'mac-updater-cache-',
   'maxkb-',

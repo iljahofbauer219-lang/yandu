@@ -19,7 +19,8 @@ describe('货盘删除权限接线', () => {
 
     expect(preload).toContain("remove: (ids: string[], accessToken: string): Promise<PalletWarehouseItem[]> => ipcRenderer.invoke('pallet:remove', ids, accessToken)")
     expect(declarations).toContain('remove(ids: string[], accessToken: string): Promise<PalletWarehouseItem[]>')
-    expect(page).toMatch(/runWithSessionRetry\(token => window\.desktop\.pallet\.remove\(ids, token\)\)/)
+    expect(page).toMatch(/runWithSessionRetry\(token => window\.desktop\.inbound\.return\(orgId, wpId, token\)\)/)
+    expect(page).not.toContain('window.desktop.pallet.remove(')
   })
 
   it('无编辑权限时不渲染批量删除与退回入库处理入口', () => {

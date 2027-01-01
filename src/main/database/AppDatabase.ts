@@ -1492,6 +1492,7 @@ export class AppDatabase {
     ensureColumn('ebay_local_products', 'platform_category_id', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('ebay_local_products', 'platform_category_name', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('ebay_local_products', 'core_term_zh', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('ebay_local_products', 'owner_user_id', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('ebay_local_products', 'core_term_en', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('ebay_local_products', 'title_zh', "TEXT NOT NULL DEFAULT ''")
     ensureColumn('ebay_local_products', 'title_zh_at', "TEXT NOT NULL DEFAULT ''")
@@ -2748,6 +2749,7 @@ export class AppDatabase {
       platformCategoryName:String(row.platform_category_name ?? ''),
       coreTermZh:String(row.core_term_zh ?? ''),
       coreTermEn:String(row.core_term_en ?? ''),
+      ownerUserId:String(row.owner_user_id||''),
       publishRef:(()=>{try{const raw=String(row.publish_ref||'');if(!raw)return null;const v=JSON.parse(raw) as {kind?:string;id?:string;at?:string;url?:string};if(v.kind!=='draft'&&v.kind!=='listing')return null;const id=String(v.id||'');const url=String(v.url||'');if(!id&&!url)return null;return {kind:v.kind,id,at:String(v.at||''),...(url?{url}:{})}}catch{return null}})(),
       draftSavedAt:String(row.draft_saved_at||'')||null,
       titleZh:String(row.title_zh||'')||undefined,
@@ -2887,6 +2889,10 @@ export class AppDatabase {
     if (!exists) throw new Error('本地产品不存在')
     this.database.prepare(`UPDATE ebay_local_products SET core_term_zh=?, core_term_en=? WHERE id=?`).run(coreTermZh, coreTermEn, localProductId)
     return this.getEbayLocalProducts().find(item => item.id === localProductId)!
+  }
+
+  setEbayLocalProductOwner(localProductId: string, ownerUserId: string): void {
+    this.database.prepare(`UPDATE ebay_local_products SET owner_user_id=? WHERE id=?`).run(ownerUserId, localProductId)
   }
 
   saveEbayLocalProductSnapshot(input:EbayLocalProductSnapshotInput):EbayLocalProduct {
@@ -3867,15 +3873,16 @@ export class AppDatabase {
     return this.listPalletItems()
   }
 
-  /** 服务端组织共享正式仓（仅 ACTIVE 行由路由保证）→ 本机货盘存放缓存物化；跳过本机删除墓碑，不改 my_pallet_items 个人入选 */
+  /** 服务端组织共享正式仓（仅 ACTIVE 行由路由保证）→ 本机货盘存放缓存全量对齐（清本机软删漂移与非 ACTIVE 残留）；不改 my_pallet_items 个人入选 */
   syncWarehousePalletFromServer(products: SupplyWarehouseProduct[]): void {
     this.database.exec('BEGIN IMMEDIATE')
     try {
+      const activeIds: string[] = []
       for (const product of products) {
         if (!product || product.status !== 'ACTIVE' || !product.id) continue
+        activeIds.push(product.id)
         this.upsertWarehouseProductFromServer(product)
         const local = this.database.prepare(`SELECT local_removed, core_term_zh, core_term_en FROM pallet_warehouse_items WHERE warehouse_product_id = ?`).get(product.id) as { local_removed?: number; core_term_zh?: string; core_term_en?: string } | undefined
-        if (local && Number(local.local_removed || 0) === 1) continue
         const raw = product as unknown as Record<string, unknown>
         const shelf = [
           optString(raw.promotionText) ?? null, optString(raw.shippingFeeText) ?? null, optNumber(raw.sellableInventory),
@@ -3886,12 +3893,17 @@ export class AppDatabase {
         const region = product.region || ''
         const origin = product.selectionId ? 'SELECTION' : 'WAREHOUSE'
         if (local) {
-          this.database.prepare(`UPDATE pallet_warehouse_items SET warehouse_code=?, item_code=?, title=?, image_url=?, price_text=?, category=?, subcategory=?, tertiary_category=?, source_url=?, promotion_text=COALESCE(?,promotion_text), shipping_fee_text=COALESCE(?,shipping_fee_text), sellable_inventory=COALESCE(?,sellable_inventory), sales_text=COALESCE(?,sales_text), giga_index=COALESCE(?,giga_index), giga_index_text=COALESCE(?,giga_index_text), score=COALESCE(?,score), source_category=COALESCE(?,source_category), source_subcategory=COALESCE(?,source_subcategory), source_tertiary_category=COALESCE(?,source_tertiary_category), collected_at=COALESCE(?,collected_at), region=?, origin=COALESCE(?,origin) WHERE warehouse_product_id=?`)
+          this.database.prepare(`UPDATE pallet_warehouse_items SET local_removed=0, warehouse_code=?, item_code=?, title=?, image_url=?, price_text=?, category=?, subcategory=?, tertiary_category=?, source_url=?, promotion_text=COALESCE(?,promotion_text), shipping_fee_text=COALESCE(?,shipping_fee_text), sellable_inventory=COALESCE(?,sellable_inventory), sales_text=COALESCE(?,sales_text), giga_index=COALESCE(?,giga_index), giga_index_text=COALESCE(?,giga_index_text), score=COALESCE(?,score), source_category=COALESCE(?,source_category), source_subcategory=COALESCE(?,source_subcategory), source_tertiary_category=COALESCE(?,source_tertiary_category), collected_at=COALESCE(?,collected_at), region=?, origin=COALESCE(?,origin) WHERE warehouse_product_id=?`)
             .run(product.warehouseCode, product.productId, product.title, product.imageUrl, product.priceText, product.category, product.subcategory, product.tertiaryCategory, product.sourceUrl, ...shelf, collectedAt, region, origin, product.id)
         } else {
           this.database.prepare(`INSERT INTO pallet_warehouse_items (id, warehouse_product_id, warehouse_code, item_code, title, image_url, price_text, category, subcategory, tertiary_category, source_url, stored_at, promotion_text, shipping_fee_text, sellable_inventory, sales_text, giga_index, giga_index_text, score, source_category, source_subcategory, source_tertiary_category, collected_at, region, origin, core_term_zh, core_term_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
             .run(crypto.randomUUID(), product.id, product.warehouseCode, product.productId, product.title, product.imageUrl, product.priceText, product.category, product.subcategory, product.tertiaryCategory, product.sourceUrl, product.updatedAt || collectedAt, ...shelf, collectedAt, region, origin, '', '')
         }
+      }
+      if (activeIds.length) {
+        this.database.prepare(`UPDATE pallet_warehouse_items SET local_removed=1 WHERE warehouse_product_id NOT IN (${activeIds.map(() => '?').join(',')})`).run(...activeIds)
+      } else {
+        this.database.exec(`UPDATE pallet_warehouse_items SET local_removed=1`)
       }
       this.database.exec('COMMIT')
     } catch (error) {

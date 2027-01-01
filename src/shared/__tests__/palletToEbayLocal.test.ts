@@ -59,9 +59,19 @@ describe('palletItemToEbayLocalInput', () => {
 describe('下载图文页开页口径', () => {
   it('PALLET- 前缀反查 warehouseProductId，非货盘来源与空值返回空串', () => {
     expect(palletWarehouseIdFromListingId('PALLET-wp-1')).toBe('wp-1')
+    expect(palletWarehouseIdFromListingId('PALLET-wp-1~user-9')).toBe('wp-1')
     expect(palletWarehouseIdFromListingId('PALLET-')).toBe('')
     expect(palletWarehouseIdFromListingId('1005006789')).toBe('')
     expect(palletWarehouseIdFromListingId('')).toBe('')
+  })
+
+  it('传入 ownerUserId 时 listingId 带成员归属后缀，不同成员同品不撞号', () => {
+    const a = palletItemToEbayLocalInput(item, 'store-1', 'EBAY_US', 't', 'user-a')
+    const b = palletItemToEbayLocalInput(item, 'store-1', 'EBAY_US', 't', 'user-b')
+    expect(a.listing.listingId).toBe('PALLET-wp-1~user-a')
+    expect(b.listing.listingId).toBe('PALLET-wp-1~user-b')
+    expect(a.listing.id).toBe('store-1:EBAY_US:PALLET-wp-1~user-a')
+    expect(palletWarehouseIdFromListingId(a.listing.listingId)).toBe('wp-1')
   })
 
   it('仅 DOWNLOADED 且有服务器详情页地址才可点开，档案缺失/失败/无地址一律不可点', () => {

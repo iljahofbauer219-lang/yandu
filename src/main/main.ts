@@ -73,14 +73,14 @@ import { KbGuardianService } from './services/KbGuardianService'
 import { SampleLibraryKbIngestor } from './services/SampleLibraryKbIngestor'
 import { SampleLibraryKbGuardianLauncher, buildSampleLibraryCategoryResolver } from './services/SampleLibraryKbGuardianLauncher'
 import { ArticleCrawlerService } from './services/ArticleCrawlerService'
-import { MyPalletSyncService } from './services/MyPalletSyncService'
+import { MyPalletSyncService, myPalletAccountKeyFromToken } from './services/MyPalletSyncService'
 import type { GuardianSkillInput } from '../shared/kbGuardian'
 import type { AmazonDataSourceSearchResult } from '../shared/amazonScraper'
 import { describeOmkarCloudError } from '../shared/omkarCloud'
 import { isAlreadyConfirmedInboundError } from '../shared/inboundConfirmRecovery'
 import type { InboundConfirmResult } from '../shared/contracts'
 import { computeEbayNonAppListingCleanupDiff } from '../shared/ebayLibrarySyncScope'
-import { palletItemToEbayLocalInput } from '../shared/palletToEbayLocal'
+import { palletItemToEbayLocalInput, palletWarehouseIdFromListingId } from '../shared/palletToEbayLocal'
 import { buildEbayPremiumLocalSeed } from '../shared/ebayPremiumLocalSeed'
 import { applyServerAssetBatch, isStaleProductPageAsset } from '../shared/ebayProductPageAssets'
 import { applyEbayDownloadedMedia, ebayImageRuleRows, mergeEbaySavedMedia } from '../shared/ebayLocalMedia'
@@ -547,7 +547,7 @@ function completeEbayLocalSnapshot(input:Omit<EbayLocalProductSnapshotInput,'com
 // 本地/货盘产品没有 eBay 原图链路：原图图集改读服务器已下载产品页的 assets 图集并合并进本地快照
 async function enrichLocalSnapshotWithProductPageImages(store:EbayStore,product:EbayLocalProduct):Promise<EbayLocalProduct> {
   if(!database)return product
-  const warehouseProductId=product.listingId.startsWith('PALLET-')?product.listingId.slice('PALLET-'.length):''
+  const warehouseProductId=palletWarehouseIdFromListingId(product.listingId)
   const record=warehouseProductId?database.getSupplyDownload(warehouseProductId):null
   if(!record||record.status!=='DOWNLOADED'||!record.pageUrl)return product
   const pageId=(record.pageUrl.match(/\/product-pages\/([A-Za-z0-9_-]+)/)||[])[1]||''
@@ -1010,16 +1010,17 @@ async function classifyAgainstStoreTree(input: { title: string; sourceCategory: 
   return { engine: 'llm', categoryId: node.categoryId, categoryName: node.name, reason: llm.reason }
 }
 
-async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductId: string): Promise<EbayLocalProduct> {
+async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductId: string, ownerUserId = '', allowedPalletIds?: string[]): Promise<EbayLocalProduct> {
   if (!database) throw new Error('数据库尚未初始化')
   const stores = database.getEbayStores()
   const store = stores.find(item => item.id === storeId) || stores[0]
   if (!store) throw new Error('请先在 eBay 工作台添加店铺，再从我的货盘送入产品')
   const item = database.listMyPalletItems().find(row => row.warehouseProductId === warehouseProductId)
   if (!item) throw new Error('该产品已不在我的货盘，请重新选择后送入')
+  if (allowedPalletIds && !allowedPalletIds.includes(warehouseProductId)) throw new Error('该产品已不在我的货盘，请重新选择后送入')
   const marketplaceId = store.marketplaceId || 'EBAY_US'
   const capturedAt = new Date().toISOString()
-  const { listing, details } = palletItemToEbayLocalInput(item, store.id, marketplaceId, capturedAt)
+  const { listing, details } = palletItemToEbayLocalInput(item, store.id, marketplaceId, capturedAt, ownerUserId || undefined)
   const existing = database.getEbayLocalProducts(store.id).find(row => row.listingId === listing.listingId)
   // 本地行与未打回优品草稿并存会让产品在本地产品与优品仓库两处都不列（两条阶段互斥过滤同时生效）；
   // 草稿与既有行都没进过 eBay 后台时把草稿标记已打回，让产品落回本地产品；已进 eBay 后台的一律不拉回本地。
@@ -1032,7 +1033,10 @@ async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductI
   })
   if (draftAction === 'block') throw new Error('该产品已在优品仓库并已存入 eBay 草稿，未重复送入本地产品；如需重新送入，请先在优品仓库点击「打回本地」')
   if (draftAction === 'mark-returned' && draft) database.saveEbayOptimizationDraft({ ...draft, returnedAt: capturedAt })
-  if (existing) return existing
+  if (existing) {
+    if (ownerUserId && !existing.ownerUserId) database.setEbayLocalProductOwner(existing.id, ownerUserId)
+    return existing
+  }
   const description = database.candidateDescription(item.sourceUrl)
   if (description) details.descriptionText = description
   const download = database.getSupplyDownload(warehouseProductId)
@@ -1074,7 +1078,9 @@ async function sendMyPalletToEbay(storeId: string | undefined, warehouseProductI
     listing.categoryId = ''
     listing.categoryName = '未分类'
   }
-  return database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({ listing, details, media, capturedAt }))
+  const saved = database.saveEbayLocalProductSnapshot(completeEbayLocalSnapshot({ listing, details, media, capturedAt }))
+  if (ownerUserId && saved && saved.id) database.setEbayLocalProductOwner(saved.id, ownerUserId)
+  return saved
 }
 
 async function readEbayProductByUrl(storeId:string,rawUrl:string):Promise<EbayLocalProduct> {
@@ -1258,7 +1264,7 @@ function withServerProductPageAssets(products:EbayLocalProduct[]):EbayLocalProdu
   if(!store)return products
   const serverUrl=readServerUrl().replace(/\/+$/,'')
   return products.map(product=>{
-    const warehouseProductId=product.listingId.startsWith('PALLET-')?product.listingId.slice('PALLET-'.length):''
+    const warehouseProductId=palletWarehouseIdFromListingId(product.listingId)
     const record=warehouseProductId?store.getSupplyDownload(warehouseProductId):null
     if(!record||record.status!=='DOWNLOADED'||!record.pageId)return product
     const assets=record.imageAssets||[]
@@ -3540,15 +3546,6 @@ ipcMain.handle('warehouse:set-region', async (_event, orgId: string, id: string,
   await requireInboundEditPermission(accessToken)
   return workflowOf().setWarehouseRegion(orgId, accessToken, id, region)
 })
-ipcMain.handle('warehouse:copy-pallet', async (_event, orgId: string, id: string, accessToken: string) => {
-  if (!database) throw new Error('数据库尚未初始化')
-  await requireInboundEditPermission(accessToken)
-  const product = await workflowOf().getWarehouseProduct(orgId, accessToken, id)
-  const row = database.buildPalletInboundRow(product)
-  const items = await workflowOf().intakeInbound(orgId, accessToken, [{ ...row, resetConfirmed: true }])
-  database.syncInboundCache(items)
-  return items
-})
 ipcMain.handle('warehouse:delete-product', async (_event, id: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)
@@ -3699,7 +3696,7 @@ async function resolvePalletCoreContext(orgId: string, accessToken: string, ware
     await workflowOf().setWarehouseCoreTerms(orgId, accessToken, warehouseProductId, zh, en).catch(() => undefined)
   }
   if (!coreTermZh) {
-    const ebayLocal = database.getEbayLocalProducts().find(row => row.listingId === `PALLET-${warehouseProductId}` && (row.coreTermZh || row.coreTermEn))
+    const ebayLocal = database.getEbayLocalProducts().find(row => palletWarehouseIdFromListingId(row.listingId) === warehouseProductId && (row.coreTermZh || row.coreTermEn))
     if (ebayLocal) {
       coreTermZh = ebayLocal.coreTermZh; coreTermEn = ebayLocal.coreTermEn
       await persist(coreTermZh, coreTermEn)
@@ -3777,7 +3774,14 @@ ipcMain.handle('my-pallet:remove', (_event, warehouseProductIds: string[], acces
   if (!database) throw new Error('数据库尚未初始化')
   return myPalletSyncOf().remove(database, Array.isArray(warehouseProductIds) ? warehouseProductIds : [], accessToken)
 })
-ipcMain.handle('my-pallet:send-to-ebay', (_event, storeId: string | undefined, warehouseProductId: string) => sendMyPalletToEbay(storeId, warehouseProductId))
+ipcMain.handle('my-pallet:send-to-ebay', async (_event, storeId: string | undefined, warehouseProductId: string) => {
+  const accessToken = getEbayCloudSyncService()?.getAccessToken() || ''
+  const key = accessToken ? myPalletAccountKeyFromToken(accessToken) : ''
+  const sub = key.includes(':') ? key.split(':').slice(1).join(':') : ''
+  const ownerUserId = sub && sub !== 'unknown' ? sub : ''
+  const allowedPalletIds = accessToken && database ? await myPalletSyncOf().idsOrSync(database, accessToken).catch(() => undefined) : undefined
+  return sendMyPalletToEbay(storeId, warehouseProductId, ownerUserId, allowedPalletIds)
+})
 ipcMain.handle('inbound:list', async (_event, orgId: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   const items = await workflowOf().listInbound(orgId, accessToken)
@@ -3865,7 +3869,7 @@ ipcMain.handle('ebay:seller-hub:open', (_event, storeId:string) => openEbaySelle
 ipcMain.handle('ebay:browser-tab:new', (_event, storeId:string) => newEbayBrowserTab(storeId))
 ipcMain.handle('ebay:product:open', (_event, storeId:string, url:string, title:string) => openEbayProductTab(storeId,url,title))
 ipcMain.handle('ebay:login:ensure', (_event, storeId:string) => ensureEbayStoreLogin(storeId))
-ipcMain.on('ebay:cloud-session', (_event, payload?:{accessToken?:string;orgId?:string;scopeKey?:string;isOwner?:boolean}) => {
+ipcMain.on('ebay:cloud-session', (_event, payload?:{accessToken?:string;orgId?:string;scopeKey?:string;isOwner?:boolean;userId?:string}) => {
   getEbayCloudSyncService()?.setSession(payload||{})
 })
 ipcMain.handle('ebay:cloud-sync:status', () => getEbayCloudSyncService()?.getStatus() ?? {online:true,lastSyncAt:null,message:'',offlineCacheMessage:'',warnings:[]})
@@ -4677,7 +4681,7 @@ type ResolvedEbayTitleFacts={description:string;specifics:Array<{name:string;val
 async function resolveEbayTitleFactsDetailed(listingId:string,accessToken:string,fallback:{description:string;specifics:Array<{name:string;value:string}>}):Promise<ResolvedEbayTitleFacts>{
   const hasLocal=Boolean(fallback.description.trim())||fallback.specifics.some(item=>item.name.trim()&&item.value.trim())
   const originalInfo=pickProductPageOriginalInfo({specs:fallback.specifics.map(item=>({key:item.name,value:item.value})),features:[]})
-  const palletProductId=listingId.startsWith('PALLET-')?listingId.slice('PALLET-'.length):''
+  const palletProductId=palletWarehouseIdFromListingId(listingId)
   const record=palletProductId&&database?database.getSupplyDownload(palletProductId):undefined
   if(!record||record.status!=='DOWNLOADED'||!record.pageUrl){
     return {...fallback,originalInfo,source:hasLocal?'LOCAL_SNAPSHOT':'NONE',failure:palletProductId?'NO_DOWNLOAD_RECORD':(hasLocal?undefined:'LOCAL_EMPTY')}
@@ -4779,7 +4783,7 @@ async function fetchProductPageFacts(pageUrl:string,warehouseProductId:string,ac
 // 本地产品（货盘送入）没有 eBay 详情：事实源回落到中央服务器已下载产品页（我的货盘『查看页面』同源）
 async function enrichContentRequestWithProductPageFacts(request:EbayContentOptimizationRequest,accessToken:string):Promise<{request:EbayContentOptimizationRequest;palletFactsMissing:boolean}> {
   const hasFacts=request.itemSpecifics.some(item=>item.name.trim()&&item.value.trim())||(request.sourceDescription||'').trim().length>0
-  const palletProductId=request.listingId.startsWith('PALLET-')?request.listingId.slice('PALLET-'.length):''
+  const palletProductId=palletWarehouseIdFromListingId(request.listingId)
   if(!database||!palletProductId)return {request,palletFactsMissing:false}
   const record=database.getSupplyDownload(palletProductId)
   if(!record||record.status!=='DOWNLOADED'||!record.pageUrl)return {request,palletFactsMissing:!hasFacts}
@@ -5124,7 +5128,7 @@ ipcMain.handle('image:stage-grounding', (_event, request: EbayStageGroundingRequ
 ipcMain.handle('image:marketing-facts', async (_event, request: { title: string; description: string; itemSpecifics: Array<{ name: string; value: string }>; listingId?: string }) => {
   // 事实卡第一事实源＝产品下载图文页真实内容（与『我的货盘 · 查看页面』同源）；规格只取产品尺寸/颜色/材质原文，特点取模型提炼、未返回时回落页面原文清洗
   const listingId = typeof request.listingId === 'string' ? request.listingId : ''
-  const warehouseProductId = listingId.startsWith('PALLET-') ? listingId.slice('PALLET-'.length) : ''
+  const warehouseProductId = palletWarehouseIdFromListingId(listingId)
   const record = warehouseProductId && database ? database.getSupplyDownload(warehouseProductId) : null
   const bundle = record && record.status === 'DOWNLOADED' && record.pageUrl ? await fetchProductPageFacts(record.pageUrl, warehouseProductId, '') : null
   const specLines = pickMarketingSpecifications(bundle?.specs)
