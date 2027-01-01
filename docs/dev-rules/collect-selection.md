@@ -53,3 +53,11 @@ flowchart LR
 4. **全集与切片边界**：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
 5. **无商品勾选列表**：不新增勾选列或批量勾选框，仅做卡片/表格行分页切片。存储键：`collect-selection`。未接数据占位页、栏目首页平台入口卡与未挂载组件不接入分页。
 6. **决策链路不变**：分页只切优选卡片渲染切片，`selection:decide` 单条/批量优选决策与 `onDecision` 计数/仓库刷新链路不变。
+
+## 6. 优选产品右侧面板滚动与分页呈现口径
+
+1. **适用场景**：优选产品工作区（`page='comparison'`，`SelectionWorkspace`）右侧商品主面板的滚动容器、滚动条形态与分页栏呈现位置。
+2. **整面板滚动**：`.selection-main` 为唯一纵向滚动容器（`overflow-y:auto; overflow-x:hidden`），使用贴面板右缘的原生滚动条；工具栏（标题/搜索/补齐按钮）、商品网格、分页栏同处一个滚动流，工具栏随内容一起滚出视野；`.selection-grid` 设 `flex:none; overflow:visible` 按内容撑高；翻页/跳页回顶沿用 `ListPaginationBar` 的 `scrollIntoView({block:'start'})` 自动滚外层容器。
+3. **分页呈现**：分页栏排在商品网格之后的文档流末尾（`margin-top:12px`），滚到商品底部才可见，不得首屏常驻。
+4. **不得事项**：不得让 `.selection-grid` 单独内滚（`flex:1 1 0` + `overflow:auto`）或为其定制细滚动条/隐藏上下箭头；不得把分页栏固定吸底；不得把工具栏做吸顶固定。
+5. **禁止事项**：不得改动 `image-studio.css` 基础 `.list-pagination` 行与 `.selection-heading-compact` 三列 grid 字面串；布局改动须同步更新 `selectionCardActions.test.ts` 的整面板滚动守卫断言。
