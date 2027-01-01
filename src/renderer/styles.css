@@ -227,6 +227,12 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .supply-warehouse-page .warehouse-card-actions button.candidate-delete:hover:not(:disabled) { background:var(--yd-danger-soft); border-color:var(--yd-danger); }
 .supply-warehouse-page .warehouse-card-actions button:focus-visible { outline:2px solid var(--yd-brand); outline-offset:2px; box-shadow:var(--yd-focus-ring); }
 .supply-warehouse-page .warehouse-card-actions button:disabled { opacity:.5; cursor:not-allowed; }
+.supply-warehouse-page .pending-inbound-badge { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+.supply-warehouse-page .pending-inbound-badge span { padding:4px 8px; border-radius:6px; background:var(--yd-warning-soft, #fef3c7); color:var(--yd-warning, #92400e); font-size:11px; font-weight:600; }
+.supply-warehouse-page .pending-inbound-actions { display:grid; grid-template-columns:1fr 1fr; gap:var(--yd-space-2); margin-top:auto; padding-top:var(--yd-space-2); }
+.supply-warehouse-page .pending-inbound-actions button { min-width:0; height:38px; margin:0; padding:0 var(--yd-space-2); border:1px solid var(--yd-border); border-radius:var(--yd-radius-control); color:var(--yd-text-secondary); background:var(--yd-surface-muted); font-size:11px; font-weight:600; white-space:nowrap; }
+.supply-warehouse-page .pending-inbound-actions button.search-1688 { color:var(--yd-on-brand); background:var(--yd-brand); border-color:var(--yd-brand); }
+.supply-warehouse-page .pending-inbound-actions button:focus-visible { outline:2px solid var(--yd-brand); outline-offset:2px; box-shadow:var(--yd-focus-ring); }
 .supply-warehouse-page .warehouse-heading-compact { display:grid; grid-template-columns:auto clamp(140px,calc(100vw - 1000px),260px) minmax(0,1fr); align-items:center; gap:var(--yd-space-2); padding:var(--yd-space-3); margin-bottom:var(--yd-space-3); }
 .supply-warehouse-page .warehouse-heading-compact h2 { margin:0; font-size:15px; white-space:nowrap; }
 .supply-warehouse-page .warehouse-heading-compact>input { min-width:0; width:100%; height:38px; margin:0; padding:0 var(--yd-space-2); border:1px solid var(--yd-border); border-radius:var(--yd-radius-control); }

@@ -126,7 +126,7 @@ function json(body) {
     await page.locator('.candidate-filterbar select').nth(1).selectOption('DELETED')
     await page.waitForTimeout(500)
     assert('已删除视图无候选卡片', await candidateCards.count() === 0)
-    assert('空态提示已优选/已入库移入对应仓库', (await mainText()).includes('已优选或已正式入库商品已移入对应仓库，不再重复显示在采集候选'))
+    assert('空态提示已优选/已入正式仓/待入库确认纳入共享商品池', (await mainText()).includes('已优选、已入正式仓或待入库确认商品已纳入共享商品池，不再重复显示在采集候选'))
     await page.locator('.candidate-filterbar select').nth(1).selectOption('ALL')
     await page.waitForTimeout(500)
     assert('切回全部状态后候选恢复 2 个', await candidateCards.count() === 2)

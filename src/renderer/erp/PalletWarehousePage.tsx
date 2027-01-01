@@ -93,7 +93,7 @@ export function recommendCatalogPath(source: { title?: string; category?: string
 
 const DAY_MS = 86400000
 
-export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'warehouse', onSendToEbay, ebaySentIds, onDevRuleTabChange = () => undefined }: {
+export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'warehouse', onSendToEbay, ebaySentIds, onDevRuleTabChange = () => undefined, hubTabRequest = null }: {
   canEdit?: boolean
   onReturn?: (item: PalletWarehouseItem) => Promise<void> | void
   /** warehouse = 总货盘；mine = 我的货盘（个人入选视图，界面与总货盘一致） */
@@ -103,6 +103,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   /** 已送入 eBay 工作台的货盘编号集合（本地产品/优品草稿同源），仅用于按钮已送态展示 */
   ebaySentIds?: ReadonlySet<string>
   onDevRuleTabChange?: (tab: string) => void
+  hubTabRequest?: { tab: string; nonce: number } | null
 }) {
   const { profile } = useSession()
   const orgId = profile?.org?.id ?? ''
@@ -242,6 +243,20 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }, [hubTab, capsLoaded])
 
   const reloadInbound = () => runWithSessionRetry(token => window.desktop.inbound.list(orgId, token)).then(setInboundItems).catch(reason => failInbound(reason, '入库队列加载'))
+
+  useEffect(() => {
+    if (!hubTabRequest) return
+    const target = hubTabRequest.tab as HubTab
+    if (!hubTabsForScope(scope).includes(target)) return
+    setHubTab(target)
+    setBatchMode(false)
+    setCheckedKeys(new Set())
+    setActiveInboundId('')
+    setManualPick(null)
+    setSelected('ALL')
+    setSelectedSubcategory('')
+    if (target === '入库处理') setInboundFilter('PENDING')
+  }, [hubTabRequest, scope])
 
   // 进入 tab 即加载组织共享队列；具备 canEdit 时先同步服务器采集池（COLLECTED）快照，无权限只读共享队列
   useEffect(() => {

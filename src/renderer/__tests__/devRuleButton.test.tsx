@@ -220,7 +220,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     }
   })
 
-  it('货盘平台独立规则 collect-platform-gigacloud（已确认追加第 5、6 节）/ collect-platform-saleyee（4 个标准 ## 卡）已落盘且 AGENTS.md 写明平台隔离阅读与修改边界', () => {
+  it('货盘平台独立规则 collect-platform-gigacloud（已确认追加第 5、6、7 节）/ collect-platform-saleyee（4 个标准 ## 卡）已落盘且 AGENTS.md 写明平台隔离阅读与修改边界', () => {
     const agents = readFileSync(agentsPath, 'utf8')
     const expectedHeadings = [
       '## 1. 页面定位与代码锚点',
@@ -230,7 +230,8 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     ]
     const gigaExtraHeadings = [
       '## 5. 重读报错、三卡事实合并、历史淘汰补迁与小批风控即停',
-      '## 6. 重读匿名登录墙判定与大健云仓专属会话登录引导（修正 §5 中 IE浏览 引导口径）'
+      '## 6. 重读匿名登录墙判定与大健云仓专属会话登录引导（修正 §5 中 IE浏览 引导口径）',
+      '## 7. 共建共享商品池与正式入库合并展示（对 collect-review 正式仓单一 ACTIVE 口径的平台细化）'
     ]
     const specs = [
       { key: 'collect-platform-gigacloud', label: '货盘采集 → 平台独立规则 → 大健云仓', scope: "supplyGroup='GIGACLOUD'", needles: ['gigab2b.com', 'persist:supply:GIGACLOUD:default', 'startCollector', 'confirmCollector', 'collectGigaList', 'menu.collect.gigacloud', 'GIGA_INDEX'] },
