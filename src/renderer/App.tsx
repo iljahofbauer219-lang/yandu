@@ -113,6 +113,7 @@ import { startSharedCandidatePolling } from './sharedCandidatePolling'
 import SharedCandidateSyncBar from './SharedCandidateSyncBar'
 import { CollectWorkbench } from './erp/CollectWorkbench'
 import { PanelCollapseButton, PanelExpandRail, TitlebarPanelToggle, usePanelCollapse } from './panel-collapse'
+import { isCollectContentFullscreenPage } from './collectContentFullscreen'
 import type { PanelCollapseControl } from './panel-collapse'
 import { useEbayPlatformCategory } from './useEbayPlatformCategory'
 import { readThemePreference, resolveTheme, THEME_STORAGE_KEY, type ThemePreference } from './ui/theme'
@@ -1739,6 +1740,9 @@ export function App() {
   // 顶栏「全屏」只有一个开关，作用在当前可见的内嵌浏览器界面上；界面注销后自动退出全屏
   const [browserSurface, setBrowserSurface] = useState<BrowserSurface | null>(null)
   const [browserFullscreen, setBrowserFullscreen] = useState(false)
+  const [collectContentFullscreen, setCollectContentFullscreen] = useState(false)
+  const collectContentFullscreenActive = collectContentFullscreen && isCollectContentFullscreenPage(page)
+  useEffect(() => { setCollectContentFullscreen(false) }, [page])
   useEffect(() => { if (!browserSurface) setBrowserFullscreen(false) }, [browserSurface])
   useBrowserSurfaceRegistration(page === 'tasks' ? 'collector' : null, setBrowserSurface)
   useBrowserFullscreenBounds(browserSlot, page === 'tasks', browserFullscreen)
@@ -2841,7 +2845,7 @@ export function App() {
   const recentDashboardRuns=[...candidateRuns].sort((a,b)=>b.startedAt.localeCompare(a.startedAt)).slice(0,6)
   const mergeWarehouseSelections=(next:SelectionCatalogItem[])=>setSelectionItems(current=>[...current.filter(item=>item.platformCode!==activeWarehouse),...next])
 
-  return <div className="app-shell">
+  return <div className={`app-shell${collectContentFullscreenActive?' collect-content-fullscreen':''}`}>
     <UpdateStatusPill />
     <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>{setDevRuleScopeChoice(null);setPinnedDevRuleKey(null);setDevRuleModalOpen(false)}} ruleOptions={devRuleScopeOptions} onPageKeyChange={devRuleScopeOptions?handleDevRuleScopeChange:undefined} />
     {updateHint && <div className="update-pill update-pill--info" role="status" aria-live="polite">
@@ -2860,6 +2864,7 @@ export function App() {
       </div>
       <div className="app-titlebar-actions">
         {browserSurface&&<BrowserFullscreenToggle fullscreen={browserFullscreen} onToggle={()=>setBrowserFullscreen(value=>!value)} />}
+        {isCollectContentFullscreenPage(page)&&<BrowserFullscreenToggle fullscreen={collectContentFullscreenActive} onToggle={()=>setCollectContentFullscreen(value=>!value)} title={collectContentFullscreenActive?'恢复原来界面':'内容区铺满顶栏以下区域（隐藏主导航与左目录）'} />}
         <TitlebarPanelToggle />
         <button type="button" title="刷新当前界面（先检查新版本：有新版本走更新流并保留当前页）" disabled={refreshBusy} onClick={() => void runTitlebarRefresh()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4a8 8 0 1 0 8 8h-2a6 6 0 1 1-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>{refreshBusy ? '检查中…' : '刷新'}

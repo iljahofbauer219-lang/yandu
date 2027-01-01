@@ -29,8 +29,8 @@ export function useBrowserFullscreenBounds(slot: RefObject<HTMLElement | null>, 
   }, [slot, visible, fullscreen])
 }
 
-export function BrowserFullscreenToggle({ fullscreen, onToggle }: { fullscreen: boolean; onToggle: () => void }) {
-  return <button type="button" aria-pressed={fullscreen} title={fullscreen ? '恢复原来界面' : '浏览器铺满顶栏以下的整个窗口'} onClick={onToggle}>
+export function BrowserFullscreenToggle({ fullscreen, onToggle, title }: { fullscreen: boolean; onToggle: () => void; title?: string }) {
+  return <button type="button" aria-pressed={fullscreen} title={title ?? (fullscreen ? '恢复原来界面' : '浏览器铺满顶栏以下的整个窗口')} onClick={onToggle}>
     <svg viewBox="0 0 24 24" aria-hidden="true">{fullscreen
       ? <><path d="M9 4v5H4" /><path d="M15 4v5h5" /><path d="M9 20v-5H4" /><path d="M15 20v-5h5" /></>
       : <><path d="M4 9V4h5" /><path d="M20 9V4h-5" /><path d="M4 15v5h5" /><path d="M20 15v5h-5" /></>}</svg>

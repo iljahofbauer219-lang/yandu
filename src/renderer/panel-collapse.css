@@ -58,3 +58,16 @@
   .listing-workbench, .sample-library-grid, .linduo-mall-layout, .bailian-mall-layout, .support-workspace { transition: none; }
   .collapsible-aside, .collapsible-aside-right { animation: none; }
 }
+
+/* 采集三页（候选/优选/正式入库）内容区全屏：隐藏主导航与左目录/展开轨，顶栏保留可用，不改 panel.collapsed 存档 */
+.app-shell.collect-content-fullscreen { grid-template-columns:minmax(0,1fr); grid-template-areas:"titlebar" "main"; }
+.app-shell.collect-content-fullscreen > .sidebar { display:none; }
+.app-shell.collect-content-fullscreen .candidate-page,
+.app-shell.collect-content-fullscreen .selection-workbench,
+.app-shell.collect-content-fullscreen .warehouse-catalog-layout { grid-template-columns:minmax(0,1fr); gap:0; padding:0; margin:0; }
+.app-shell.collect-content-fullscreen .candidate-page > .catalog-panel,
+.app-shell.collect-content-fullscreen .candidate-page > .panel-expand-rail,
+.app-shell.collect-content-fullscreen .selection-workbench > .catalog-panel,
+.app-shell.collect-content-fullscreen .selection-workbench > .panel-expand-rail,
+.app-shell.collect-content-fullscreen .warehouse-catalog-layout > .catalog-panel,
+.app-shell.collect-content-fullscreen .warehouse-catalog-layout > .panel-expand-rail { display:none; }
