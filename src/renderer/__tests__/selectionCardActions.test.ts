@@ -60,16 +60,18 @@ describe('优选卡片精简与操作按钮', () => {
     expect(css).toMatch(/\.selection-workbench \.selection-heading-compact \{[^}]*grid-template-columns:auto auto minmax\(0,1fr\)/)
   })
 
-  it('补齐按钮并入头部右侧操作组，网格伸缩内滚且分页吸底不收缩', () => {
+  it('补齐按钮并入头部右侧操作组，右侧面板整体原生滚动且分页排在商品末尾', () => {
     const heading = workspace.slice(workspace.indexOf('<div className="selection-main">'), workspace.indexOf('{visible.length===0?'))
     expect(heading).toContain('selection-heading-actions')
     expect(heading).toContain('selection-reread-btn')
     expect(heading).toContain('onClick={()=>onBatchRereadMissing()}')
     expect(heading).not.toContain('marginBottom')
     expect(workspace).not.toContain('selection-batch-reread-bar')
-    expect(css).toMatch(/\.selection-workbench \.selection-grid\s*\{[^}]*flex:1 1 0;[^}]*min-height:0;/)
-    expect(css).toMatch(/\.selection-workbench \.list-pagination\s*\{[^}]*flex:none;/)
-    expect(css).toMatch(/\.selection-workbench \.selection-grid::-webkit-scrollbar\s*\{[^}]*width:8px;/)
+    expect(css).toMatch(/\.selection-workbench \.selection-main\s*\{[^}]*overflow-y:auto;[^}]*overflow-x:hidden;/)
+    expect(css).toMatch(/\.selection-workbench \.selection-grid\s*\{[^}]*flex:none;[^}]*overflow:visible;/)
+    expect(css).not.toMatch(/\.selection-workbench \.selection-grid\s*\{[^}]*flex:1 1 0/)
+    expect(css).toMatch(/\.selection-workbench \.list-pagination\s*\{[^}]*margin-top:12px;/)
+    expect(css).not.toMatch(/\.selection-workbench \.selection-grid::-webkit-scrollbar/)
   })
 
   it('删除黄框说明和标签，保留参数、来源及三级类目选择器', () => {
