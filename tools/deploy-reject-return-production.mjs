@@ -1,8 +1,9 @@
 /**
- * 入库队列「重新送入确认」（POST /api/collection/inbound/:id/reopen）生产服务端发布。
+ * 入库队列「驳回＝真打回采集候选」（POST /api/collection/inbound/:id/reject 改造 +
+ * POST /api/collection/inbound/rejected/return-to-candidates 存量批量打回）生产服务端发布。
  * 纯服务端代码发布，零新增 Prisma 迁移：预检生产 22 条迁移 sha256 与本地全一致，
  * 压平回滚镜像 + pg_dump/媒体卷/配置备份 + 远端镜像构建 + 健康门失败自动回切。
- * 仅当 server 源码干净且本地 HEAD == origin/main（已推送）时执行。
+ * 健康门同时断言 reopen 全链路已从编译产物撤除。仅当 server 源码干净且本地 HEAD == origin/main（已推送）时执行。
  */
 import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -19,13 +20,13 @@ const PINNED_HOST_KEY_SHA256 = 'SHA256:e700/cix/G5mFoZN4DXC2z6bxmCCQf6OomPlAy1FH
 const HOST = '114.55.149.192'
 
 if (!process.argv.includes('--execute')) {
-  console.error('用法：node tools/deploy-inbound-reopen-production.mjs --execute')
+  console.error('用法：node tools/deploy-reject-return-production.mjs --execute')
   process.exit(1)
 }
 
-const releaseId = process.env.DEPLOY_RELEASE_ID || ('inbound-reopen-' + new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z'))
+const releaseId = process.env.DEPLOY_RELEASE_ID || ('reject-return-' + new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z'))
 const dest = '/opt/yandu/releases/' + releaseId
-const outputDir = path.join(ROOT, 'artifacts', 'inbound-reopen-production', releaseId)
+const outputDir = path.join(ROOT, 'artifacts', 'reject-return-production', releaseId)
 fs.mkdirSync(outputDir, { recursive: true })
 
 const keyscan = spawnSync('ssh-keyscan', ['-t', 'ed25519', HOST], { encoding: 'utf8' })
@@ -278,12 +279,12 @@ async function check() {
     try {
       const routesJs = fs.readFileSync("dist/src/modules/collection/routes.js", "utf8");
       const repoJs = fs.readFileSync("dist/src/modules/collection/repository.js", "utf8");
-      const hasFix = routesJs.includes("/inbound/:id/reopen") && routesJs.includes("collection.inbound.reopen") && repoJs.includes("reopenInboundQueue") && repoJs.includes("INBOUND_REOPEN_GATE");
+      const hasFix = routesJs.includes("/inbound/rejected/return-to-candidates") && routesJs.includes("collection.inbound.returnRejected") && repoJs.includes("returnRejectedInboundToCandidates") && repoJs.includes("returnInboundRowToCandidates") && !routesJs.includes("/inbound/:id/reopen") && !repoJs.includes("reopenInboundQueue");
       const a = await fetch("http://127.0.0.1:8787/health")
       const b = await fetch("http://127.0.0.1:8787/api/auth/me")
-      const c = await fetch("http://127.0.0.1:8787/api/collection/inbound/__probe__/reopen", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+      const c = await fetch("http://127.0.0.1:8787/api/collection/inbound/rejected/return-to-candidates", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
       if (hasFix && a.status === 200 && b.status === 401 && c.status === 401) {
-        console.log("code-has-reopen=true health=200 auth/me=401 reopen-unauth=401")
+        console.log("code-has-reject-return=true reopen-removed=true health=200 auth/me=401 return-unauth=401")
         process.exit(0)
       }
     } catch {}
@@ -306,7 +307,7 @@ check()
 
   record.status = 'deployed'
   record.finishedAt = new Date().toISOString()
-  save('生产服务端已切换上线：0 迁移应用、容器内编译代码含 reopen 路由与仓储方法、健康与鉴权门禁全通过')
+  save('生产服务端已切换上线：0 迁移应用、容器内编译代码含 reject 真打回与批量打回路由且 reopen 已撤除、健康与鉴权门禁全通过')
   console.log('DEPLOY_RESULT_JSON:' + JSON.stringify({ releaseId, status: record.status, releaseTag, previousImage: record.previousImage, postMigrationCount: record.postMigrationCount, readiness: record.readiness }))
 } catch (error) {
   if (record.status !== 'rolled_back') record.status = rollbackPrepared ? 'stopped' : 'aborted_pre_backup'
