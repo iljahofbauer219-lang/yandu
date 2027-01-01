@@ -31,13 +31,15 @@ const baseProps: DevRuleModalProps = {
 }
 
 describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗', () => {
-  it('开发规则按钮位于设置与退出之间，且被 profile?.isOwner 条件包裹', () => {
+  it('开发规则按钮位于设置与退出之间、带前置内联图标且被 profile?.isOwner 条件包裹', () => {
     expect(settingsIndex).toBeGreaterThan(-1)
     expect(ruleButtonIndex).toBeGreaterThan(settingsIndex)
     expect(quitIndex).toBeGreaterThan(ruleButtonIndex)
     const beforeButton = appSource.slice(appSource.lastIndexOf('{profile?.isOwner', ruleButtonIndex), ruleButtonIndex)
     expect(beforeButton).toContain('{profile?.isOwner&&')
-    expect(beforeButton.length).toBeLessThan(120)
+    expect(beforeButton).toContain('<button type="button" title="开发规则" onClick={()=>setDevRuleModalOpen(true)}><svg viewBox="0 0 24 24" aria-hidden="true">')
+    expect(beforeButton.endsWith('</svg>')).toBe(true)
+    expect(beforeButton.length).toBeLessThan(420)
   })
 
   it('App 维护子页签上下文并挂载 DevRuleModal，调用 saveSection / append / optimize 桥接', () => {
