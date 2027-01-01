@@ -225,7 +225,6 @@
 }
 
 @media (max-width: 768px) {
-  .yd-btn--ai { display: none; }
   .yd-top-inner { padding: 0 12px; gap: 8px; }
   .yd-brand { gap: 6px; }
   .yd-brand-mark { font-size: 20px; }
@@ -234,6 +233,9 @@
   .yd-actions { margin-left: auto; gap: 4px; }
   .yd-actions .yd-btn { height: 34px; padding: 0 8px; font-size: 13px; gap: 4px; }
   .yd-actions .yd-btn svg { width: 14px; height: 14px; }
+  /* AI应用已是真实入口：窄屏收成纯图标按钮，保持可达 */
+  .yd-actions .yd-btn--ai { font-size: 0; gap: 0; padding: 0 9px; }
+  .yd-actions .yd-btn--ai svg { width: 16px; height: 16px; }
   .yd-subnav-inner { padding: 0 16px; gap: 18px; }
   .yd-user-box { gap: 2px; padding: 0; flex-shrink: 0; }
   .yd-user-name { display: none; }
@@ -244,6 +246,12 @@
   .yd-article-detail { padding: 20px 16px; }
   .yd-lesson-edit-row { grid-template-columns: 1fr; }
   .yd-review-row { flex-wrap: wrap; }
+}
+
+/* ≤420px 全局约定隐藏按钮图标：AI应用为纯图标入口需例外保留；首页文字链与品牌标重复，收起腾位 */
+@media (max-width: 420px) {
+  .yd-top-inner .yd-home { display: none; }
+  .yd-actions .yd-btn--ai svg { display: block; }
 }
 
 .yd-audit-preview { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

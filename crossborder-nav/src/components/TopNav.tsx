@@ -7,7 +7,7 @@ interface Props {
   /** 部署基路径（如 /nav/）：品牌回首页、工具专页链接都以它为根 */
   base: string
   /** 当前所在专页，按钮加浅橙光环 */
-  active?: 'tools'
+  active?: 'tools' | 'ai-apps'
   /** 当前高亮的子导航 key */
   activeKey?: string
   onOpenTools: () => void
@@ -48,6 +48,7 @@ function SparkleIcon() {
 
 export function TopNav({ items, base, active, activeKey, onOpenTools, onHome, onNavigate }: Props) {
   const onTools = active === 'tools' || activeKey === 'tools'
+  const onAiApps = active === 'ai-apps' || activeKey === 'ai-apps'
   const { user, logout, changePassword, canAccessAdmin } = useAuth()
   const [cpOpen, setCpOpen] = useState(false)
   const [oldPassword, setOldPassword] = useState('')
@@ -143,10 +144,16 @@ export function TopNav({ items, base, active, activeKey, onOpenTools, onHome, on
               <ToolboxIcon />
               跨境工具
             </a>
-            <button type="button" className="yd-btn yd-btn--soft yd-btn--ai" title="AI应用">
+            <a
+              className={`yd-btn yd-btn--soft yd-btn--ai${onAiApps ? ' is-current' : ''}`}
+              href={`${base}ai-apps/`}
+              aria-current={onAiApps ? 'page' : undefined}
+              title="AI应用"
+              onClick={(e) => go(e, 'ai-apps')}
+            >
               <SparkleIcon />
               AI应用
-            </button>
+            </a>
             {user ? (
               <span className="yd-user-box">
                 <a

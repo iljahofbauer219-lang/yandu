@@ -14,6 +14,7 @@ import { SiteFooter } from './components/SiteFooter'
 import { PlatformDetailPage } from './components/PlatformDetailPage'
 import { RouteArcs } from './components/RouteArcs'
 import { ToolsPage } from './components/ToolsPage'
+import { AiAppsPage } from './components/AiAppsPage'
 import { AuthProvider } from './auth/AuthContext'
 import { usePublicNav } from './api/usePublicNav'
 import { AuthPage } from './pages/AuthPage'
@@ -30,6 +31,7 @@ type Route =
   | { page: 'home' }
   | { page: 'platform'; slug: string; home: string }
   | { page: 'tools'; home: string }
+  | { page: 'ai-apps'; home: string }
   | { page: 'article'; id: string; home: string }
   | { page: FeaturePage; home: string }
 
@@ -48,6 +50,10 @@ function parseRoute(): Route {
   const t = path.match(/^(.*)\/tools\/?$/)
   if (t) {
     return { page: 'tools', home: withSlash(t[1]) }
+  }
+  const ai = path.match(/^(.*)\/ai-apps\/?$/)
+  if (ai) {
+    return { page: 'ai-apps', home: withSlash(ai[1]) }
   }
   const a = path.match(/^(.*)\/article\/([\w-]+)\/?$/)
   if (a) {
@@ -148,6 +154,10 @@ function AppInner() {
 
   if (route.page === 'tools') {
     return <ToolsPage base={route.home} onBack={onHome} onOpenTools={onOpenTools} onNavigate={onNavigate} />
+  }
+
+  if (route.page === 'ai-apps') {
+    return <AiAppsPage base={route.home} onBack={onHome} onOpenTools={onOpenTools} onNavigate={onNavigate} />
   }
 
   if (route.page === 'login') {
