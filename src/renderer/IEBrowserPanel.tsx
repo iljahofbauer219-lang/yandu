@@ -12,6 +12,7 @@ import type { BrowserState, BrowserTab, BrowserTranslationMode, EbayCollectedPro
 import { useBrowserFullscreenBounds, useBrowserSurfaceRegistration, type BrowserSurface } from './BrowserFullscreen'
 import { activeTabIdOf } from './pageKeepAlive'
 import { addressAfterPush } from './addressDraft'
+import { usePageRefresh } from './pageRefresh'
 import { describeTranslateError } from './translateError'
 
 const initialAddress = ''
@@ -87,6 +88,22 @@ export function IEBrowserPanel({active,browserFullscreen,onBrowserSurface,onDevR
       if (typeof unsubscribe === 'function') unsubscribe()
     }
   }, [active])
+
+  // 顶栏「刷新」：重读本页浏览状态与页签快照（ensureDefaultNav 幂等补推 onTabs），
+  // 不 reload 内嵌网页、不覆盖地址栏草稿（addressAfterPush）、失败静默。
+  const refreshPageData = async () => {
+    try {
+      const next = await window.desktop.browser.getState('ie')
+      if (next && next.platform === 'ie') {
+        setBrowserState(next)
+        const basis = addressPushedUrlRef.current
+        addressPushedUrlRef.current = next.url
+        setAddress(prev => addressAfterPush(prev, basis, next.url))
+      }
+    } catch { /* 尚无 ie 页签时静默 */ }
+    await window.desktop.browser.ensureDefaultNav().catch(() => undefined)
+  }
+  usePageRefresh(refreshPageData)
 
   useEffect(() => {
     if (!active || !pluginActive) return

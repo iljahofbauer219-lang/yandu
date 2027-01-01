@@ -95,7 +95,7 @@ describe('大健云仓共建共享商品池 · 源码接线与规则守卫', () 
     expect(candidatesDoc).not.toContain('已退回')
   })
 
-  it('规则落盘：单卡替换冲突旧句后 collect-review/app-global 6 节、collect-candidates 5 节、warehouse-inbound 8 节且 gigacloud 第 7 节标题逐字不变', () => {
+  it('规则落盘：单卡替换冲突旧句后 collect-review 6 节、app-global 7 节、collect-candidates 5 节、warehouse-inbound 8 节且 gigacloud 第 7 节标题逐字不变', () => {
     const reviewDoc = read('docs/dev-rules/collect-review.md')
     expect(reviewDoc.match(/^## /gm)).toHaveLength(6)
     expect(reviewDoc).toContain('pendingInboundItem')
@@ -128,7 +128,7 @@ describe('大健云仓共建共享商品池 · 源码接线与规则守卫', () 
     expect(gigaSections.at(-1)?.body).not.toMatch(/固定为\s*46|恒为\s*46/)
 
     const globalDoc = read('docs/dev-rules/app-global.md')
-    expect(globalDoc.match(/^## /gm)).toHaveLength(6)
+    expect(globalDoc.match(/^## /gm)).toHaveLength(7)
     expect(globalDoc).toContain('共建共享')
     expect(globalDoc).toContain('同一平台')
     expect(globalDoc).toContain('真打回采集候选')

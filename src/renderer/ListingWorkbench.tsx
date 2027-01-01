@@ -9,6 +9,7 @@ import type { MarketplacePlatformCode, MarketplacePublishDraft } from '../shared
 import './listing-workbench.css'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
 import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from './ListPaginationBar'
+import { usePageRefresh } from './pageRefresh'
 
 /** 示例素材（含品牌/型号/术语命中词，便于完整走六阶段流程） */
 const SAMPLE_MATERIAL = '商品名称：一键退毛自洁梳；品牌：PetPal；型号：PP-201；材质：ABS手柄+不锈钢针+TPU软垫；重量180g；包装尺寸22×10×5 cm；功能：双弹簧一键退毛按钮、一体成型不锈钢针头、圆头针尖、TPE防滑握柄；场景：家庭猫犬美容；认证：无。'
@@ -122,6 +123,14 @@ export default function ListingWorkbench() {
       return merged
     })
   }, [batch])
+
+  // 顶栏「刷新」：重读批次归档列表（与 mount 同源 loadArchive）；不动当前批次/素材/站点语言选择，
+  // 生成运行中跳过（归档正随 batch 实时写盘，避免覆盖在途合并）。loadBatch 是选中态加载，不用于整页刷新。
+  const refreshPageData = () => {
+    if (running) return
+    setArchive(loadArchive())
+  }
+  usePageRefresh(refreshPageData)
 
   const patchTask = (taskId: string, patch: Partial<ListingTaskRecord>) => {
     setBatch(prev => prev ? { ...prev, tasks: prev.tasks.map(task => task.id === taskId ? { ...task, ...patch } : task) } : prev)

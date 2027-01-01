@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getServerBaseUrl } from '../shared/serverHttp'
 import type { KbAgentKey, KbCategoryNode, KbDocsView, KbListView, KbView } from '../shared/knowledge'
 import type { GuardianFrequency, GuardianRunLog, GuardianRunStatus, GuardianSkill, GuardianSkillInput, GuardianState } from '../shared/kbGuardian'
+import { usePageRefresh } from './pageRefresh'
 import './knowledge-hub.css'
 
 type Tab = 'all' | 'agent' | 'custom'
@@ -80,6 +81,9 @@ export default function KnowledgeHub({ onOpenEmployee }: { onOpenEmployee?: () =
     void loadGuardian()
     if (event.type === 'finished') void load()
   }), [loadGuardian, load])
+
+  // 顶栏「刷新」：原地重拉知识库列表与守卫状态（不动 view/tab/query 等页内状态）
+  usePageRefresh(() => { void load(); void loadGuardian() })
 
   if (view.kind === 'kb') {
     return <KbFilesView kb={view.kb} onBack={() => { setView({ kind: 'home' }); void load() }} />

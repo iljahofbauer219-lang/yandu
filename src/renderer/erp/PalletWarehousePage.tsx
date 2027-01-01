@@ -12,6 +12,7 @@ import { fetchErpCapabilities, fetchErpProducts, type ErpCapabilities } from './
 import { describeDesktopError } from '../../shared/desktopErrorText'
 import { runWithSessionRetry } from '../serverApi'
 import { useSession } from '../SessionGate'
+import { usePageRefresh } from '../pageRefresh'
 import { MOCK_CATEGORIES, MOCK_TERTIARY_CATALOG, PENDING_CATEGORY, buildCatalogTree, canonicalCatalogCategory, countCatalogCategory, countCatalogSubcategory, isCatalogBaselineCategory, matchCatalogFilter, resolveCatalogCategory } from './warehouseCatalogData'
 import type { InboundCategorySuggestion } from '../../shared/inboundCategorySuggestion'
 import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from '../ListPaginationBar'
@@ -243,6 +244,23 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   }, [hubTab, capsLoaded])
 
   const reloadInbound = () => runWithSessionRetry(token => window.desktop.inbound.list(orgId, token)).then(setInboundItems).catch(reason => failInbound(reason, '入库队列加载'))
+
+  // 顶栏「刷新」：原地重拉总货盘/我的货盘列表、入选关系与当前子页签数据（入库队列/下架列表/图文档案）；
+  // 不动 hubTab/目录筛选/搜索/勾选，也不重跑 erpIntake 同步（只读共享队列）。
+  const refreshPageData = () => {
+    void reloadItems().catch(reason => failNotice(reason, scope === 'mine' ? '我的货盘加载' : '货盘仓库加载', retryLoad))
+    void runWithSessionRetry(token => window.desktop.myPallet.ids(token))
+      .then(ids => setMyPalletIds(new Set(ids)))
+      .catch(() => undefined)
+    if (hubTab === '入库处理') void reloadInbound()
+    if (hubTab === '下架产品') void reloadDelisted()
+    if (['入库处理', '全部产品', '新品速递', '地区货盘', '下架产品'].includes(hubTab)) {
+      void runWithSessionRetry(token => window.desktop.warehouses.downloads(token))
+        .then(list => setWarehouseDownloads(Object.fromEntries(list.map(item => [item.warehouseProductId, item]))))
+        .catch(() => undefined)
+    }
+  }
+  usePageRefresh(refreshPageData)
 
   useEffect(() => {
     if (!hubTabRequest) return

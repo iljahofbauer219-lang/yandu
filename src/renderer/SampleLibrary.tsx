@@ -30,6 +30,7 @@ import {
 } from '../shared/sampleLibraryCore'
 import './sample-library.css'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
+import { usePageRefresh } from './pageRefresh'
 
 type RenderTab = 'markdown' | 'docx'
 type SampleLibraryListItem = SampleMeta & { content?: string; markdownError?: string }
@@ -235,6 +236,10 @@ export default function SampleLibrary({ onBackToHub }: { onBackToHub?: () => voi
   useEffect(() => {
     void refreshGuardian()
   }, [refreshGuardian])
+
+  // 顶栏「刷新」：走本页原生重载通道 reloadToken 重跑样例列表 mount 取数（cancelled 竞态守卫原样保留），
+  // 并组合守卫状态重拉；不动 activeLetter/activeTab 等页内状态。
+  usePageRefresh(() => { setReloadToken(t => t + 1); void refreshGuardian() })
 
   const handleIngest = async () => {
     const api = window.desktop?.aiEmployee?.sampleLibraryKb

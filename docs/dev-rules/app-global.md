@@ -71,3 +71,10 @@ flowchart TB
 3. **预览与编辑切换约定**：规则卡默认渲染排版预览，点「编辑本卡」才显示原文输入框与「输入优化 / 保存本卡」，保存成功自动回到预览；切换预览/编辑不清除未保存草稿。
 4. **弹窗入口分工**：侧栏底部入口仅 `profile?.isOwner` 渲染，只设 `pinnedDevRuleKey='app-global'` 并开弹窗，不调 `setPage`、不占 `nav-active`，pinned 期间 `devRuleScopeOptions` 为 `undefined`；顶栏「开发规则」仍开当前页规则，`onClose` 必须同时清空 `devRuleScopeChoice` 与 `pinnedDevRuleKey`。
 5. **守卫与交付口令边界**：仓库守卫大量断言源码字面串与文档标题数组，改动前先检索同步期望、禁删断言蒙混；至少跑定向 vitest、全量 vitest 与双 `tsc`。git commit、push、`hot:sync` 与重启只在 `/et` 或明确口令后执行，只暂存本轮文件，绝不裹入并行会话 WIP。
+
+## 7. 顶栏刷新只刷新本页内容
+
+1. **原地重拉，禁止整窗 reload**：任何页面点顶栏右上角「刷新」，先走查新版本流，随后仅派发 `yd:page-refresh` 事件（`src/renderer/pageRefresh.ts` `dispatchPageRefresh`）原地重拉当前页数据；禁止 `window.location.reload()` 等整窗重载或跳页，禁止靠 `yd:last-page` 会话恢复链还原页面。
+2. **页内状态原样保留**：刷新不得重置当前 page、子页签、平台/店铺 scope、筛选、搜索词、分页、滚动位置与详情选中；各页刷新函数只重拉数据（data-only），mount 取数语义与竞态守卫逐字保留。
+3. **订阅门禁与数据归属**：组件经 `usePageRefresh` 订阅，隐藏保活实例（`PageVisibilityContext=false`）不订阅；App 持有 state 的采集族页由中央 `refreshAppOwnedData` 按当前 page 重拉服务端真源，组件自取数页各自订阅；纯静态/纯本地处理/AI 生成成果类页可不接（须有理由，不得消耗配额或覆盖成果）。
+4. **守卫同步**：新增自取数页必须同批接入 `usePageRefresh` 并更新 `pageRefresh.test.ts` 覆盖清单；禁止以整窗 reload 兜底刷新。

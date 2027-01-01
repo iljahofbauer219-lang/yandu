@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
+import { usePageRefresh } from './pageRefresh'
 
 /**
  * 阿里百炼（通义千问）模型广场：浏览 24 个百炼大模型。
@@ -100,6 +101,7 @@ export function BailianModelMallPage({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     refreshKeyStatus()
   }, [refreshKeyStatus])
+  usePageRefresh(refreshKeyStatus)
 
   const toggleCapability = (cap: BailianCapability) => {
     setCapabilityFilter(prev => {

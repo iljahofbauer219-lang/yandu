@@ -53,7 +53,7 @@ describe('APP 总开发规则（侧栏底部固定入口 + app-global 注册）'
     expect(row).toMatch(/^\| `app-global` \| .+ \| `docs\/dev-rules\/app-global\.md` \|$/)
   })
 
-  it('app-global.md 已落盘 6 个编号实质规则卡，可被 parseDevRuleSections 解析并按卡替换保存', () => {
+  it('app-global.md 已落盘 7 个编号实质规则卡，可被 parseDevRuleSections 解析并按卡替换保存', () => {
     const doc = readFileSync(path.resolve(__dirname, '../../../docs/dev-rules/app-global.md'), 'utf8')
     expect(doc.startsWith('# 开发规则：APP 总开发规则\n')).toBe(true)
     expect(doc).toContain('pageKey：`app-global`　对应文件：`docs/dev-rules/app-global.md`')
@@ -65,17 +65,18 @@ describe('APP 总开发规则（侧栏底部固定入口 + app-global 注册）'
       '## 3. 跨机同步与服务端数据真值源',
       '## 4. 组织身份、权限与模型密钥关联',
       '## 5. 内嵌浏览器、会话隔离与运行边界',
-      '## 6. 开发规则体系维护与变更边界'
+      '## 6. 开发规则体系维护与变更边界',
+      '## 7. 顶栏刷新只刷新本页内容'
     ])
     const { sections } = parseDevRuleSections(doc)
-    expect(sections).toHaveLength(6)
+    expect(sections).toHaveLength(7)
     for (const sec of sections) expect(sec.body.length).toBeGreaterThan(150)
     for (const ref of ['ebay-cloud-sync.md', 'collect-tasks.md', 'collect-platform-gigacloud.md', 'ebay-title.md']) {
       expect(doc).toContain(`docs/dev-rules/${ref}`)
     }
     const edited = replaceDevRuleSection(doc, 0, sections[0].heading, '用户后续补充条款测试')
     const next = parseDevRuleSections(edited)
-    expect(next.sections).toHaveLength(6)
+    expect(next.sections).toHaveLength(7)
     expect(next.sections[0].body).toBe('用户后续补充条款测试')
     expect(next.sections[1].body).toBe(sections[1].body)
   })

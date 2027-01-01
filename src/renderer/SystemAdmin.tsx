@@ -10,6 +10,7 @@ import type { LinduoChatModelView, LinduoModelTierView } from '../shared/contrac
 import { LinduoExceptionModal } from './LinduoExceptionModal'
 import { fetchAllLinduoChatModels, fetchLinduoMemberTier } from './serverApi'
 import { useSession } from './SessionGate'
+import { usePageRefresh } from './pageRefresh'
 import { Button, EmptyState, LoadingState, Notice, StatusBadge } from './ui/primitives'
 import { ALL_LEVEL1_MENU_CODES, MENU_PERM_GROUPS, MENU_PERMISSION_TREE, checkedLevel1Codes, expandMenuSelection, level1Permissions } from '../shared/menuPermissionTree'
 import type { MenuPermNode } from '../shared/menuPermissionTree'
@@ -765,6 +766,9 @@ function AdminConsole({ onDevRuleTabChange = () => undefined }: { onDevRuleTabCh
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  // 顶栏「刷新」：静默重拉成员/角色/待审/Linduo 数据（silent 不闪整页 loading，不动当前 tab 与表单草稿）
+  usePageRefresh(() => load({ silent: true }))
 
   const submitCreate = async (e: FormEvent) => {
     e.preventDefault()

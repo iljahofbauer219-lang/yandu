@@ -1,5 +1,6 @@
 // 搜索采集「入选榜单」页内工作台：按关键词分组展示已入选热销产品。
 import { useEffect, useMemo, useState } from 'react'
+import { usePageRefresh } from './pageRefresh'
 import type { EbayShortlistItem, ResearchCollectedItem } from '../shared/ebayResearch'
 import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from './ListPaginationBar'
 
@@ -11,6 +12,7 @@ export function ShortlistPanel() {
   const [loading, setLoading] = useState(true)
   const load = async () => { setLoading(true); try { setItems(await window.desktop.ebay.shortlist.list()) } finally { setLoading(false) } }
   useEffect(() => { void load() }, [])
+  usePageRefresh(load)
   const groups = useMemo(() => {
     const m = new Map<string, EbayShortlistItem[]>()
     for (const it of items) { const arr = m.get(it.keyword) || []; arr.push(it); m.set(it.keyword, arr) }
@@ -58,11 +60,11 @@ export function KeywordHotPanel() {
   const [items, setItems] = useState<ResearchCollectedItem[]>([])
   const [loading, setLoading] = useState(true)
   const [activeKw, setActiveKw] = useState('')
-  useEffect(() => {
-    void window.desktop.ebay.research.collectedList()
+  const refreshCollected=()=>{void window.desktop.ebay.research.collectedList()
       .then(list => { setItems(list); setActiveKw(prev => prev || (list[0]?.keyword ?? '')) })
-      .finally(() => setLoading(false))
-  }, [])
+      .finally(() => setLoading(false))}
+  useEffect(() => { refreshCollected() }, [])
+  usePageRefresh(refreshCollected)
   const groups = useMemo(() => {
     const m = new Map<string, ResearchCollectedItem[]>()
     for (const it of items) { const arr = m.get(it.keyword) || []; arr.push(it); m.set(it.keyword, arr) }

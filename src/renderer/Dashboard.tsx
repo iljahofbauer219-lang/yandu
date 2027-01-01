@@ -22,6 +22,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { fetchDashboardSummary } from './serverApi'
+import { usePageRefresh } from './pageRefresh'
 import type { DashboardKpi, DashboardSummary, MyTodo, TeamActivity } from '../shared/dashboard'
 import './dashboard.css'
 
@@ -149,6 +150,9 @@ export default function Dashboard() {
   useEffect(() => {
     void load(false)
   }, [load])
+
+  // 顶栏「刷新」：重拉团队工作台摘要（background 缺省 false，与 mount 同一取数函数）
+  usePageRefresh(() => load())
 
   // 每 30s 自动刷新相对时间显示
   useEffect(() => {

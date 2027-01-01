@@ -20,6 +20,7 @@
 
 import { useMemo, useState } from 'react'
 import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from './ListPaginationBar'
+import { usePageRefresh } from './pageRefresh'
 import {
   loadProductLibrary,
   removeProductItem,
@@ -49,6 +50,9 @@ export default function ProductLibrary({ onSelect, onPickFiles, onExtract1688, o
     void reloadTick
     return loadProductLibrary()
   }, [reloadTick])
+
+  // 顶栏「刷新」：走本页原生 reloadTick 通道重读商品库（与删除后重载同路），不动筛选/关键词/分页
+  usePageRefresh(() => { setReloadTick(t => t + 1) })
 
   const counts = useMemo(() => {
     const c: Record<SourceFilter, number> = { all: items.length, '1688': 0, local: 0, draft: 0 }

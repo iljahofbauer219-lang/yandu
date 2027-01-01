@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { usePageRefresh } from './pageRefresh'
 import type { ReactNode } from 'react'
 import { fetchOrgAiSettings, getTokens, hasPermission, runWithSessionRetry, SESSION_EXPIRED_EVENT, updateOrgAiSettings } from './serverApi'
 import { refreshSession } from '../shared/serverHttp'
@@ -331,6 +332,7 @@ export function LlmApiKeysPage({ onBack, onOpenAmazonDataSource }: { onBack: () 
   }, [])
 
   useEffect(() => { load() }, [load])
+  usePageRefresh(load)
 
   const startEdit = (id: string) => {
     setEditingId(id)

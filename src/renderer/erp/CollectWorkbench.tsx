@@ -5,6 +5,7 @@
  * 批量采集在注入侧只写 outbox、主进程轮询回收，不阻塞内嵌浏览器交互。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { usePageRefresh } from '../pageRefresh'
 import {
   collectErp,
   fetchErpSuppliers,
@@ -57,6 +58,7 @@ export function CollectWorkbench({ onBack, onOpenPool }: { onBack: () => void; o
       .catch(reason => { if (alive) setError(reason instanceof Error ? reason.message : '加载货盘失败') })
     return () => { alive = false }
   }, [])
+  usePageRefresh(() => { void fetchErpSuppliers().then(setSuppliers).catch(reason => setError(reason instanceof Error ? reason.message : '加载货盘失败')) })
 
   // 卸载时停止注入并关闭内嵌浏览器
   useEffect(() => () => {

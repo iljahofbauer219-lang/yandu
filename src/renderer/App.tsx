@@ -12,6 +12,7 @@ import { RENDERABLE_EXTRA_PAGES, resolveProfileLandingTarget } from './pageLandi
 import { addressAfterPush } from './addressDraft'
 import { PageFrame, PagePortal } from './PageFrame'
 import { EMPLOYEE_HUB_PREFILL_EVENT, publishEmployeeHubPrefill } from './employeePrefill'
+import { dispatchPageRefresh, PAGE_REFRESH_EVENT, usePageRefresh } from './pageRefresh'
 import { Button, EmptyState as PrimitiveEmptyState, LoadingState, Notice } from './ui/primitives'
 import { getTokens, getCachedProfile, hasPermission, getServerBaseUrl, apiFetch } from './serverApi'
 import { collectorDisplayText, firstNonEmptyText, mergeSupplyDisplayFacts } from '../shared/supplyCardFacts'
@@ -1323,7 +1324,7 @@ function SupplyFactsDl({ joined, fallbackCatalog, collectedAt, collectedBy }: { 
   const collectedTime = firstNonEmptyText(collectedAt, joined?.collectedAt, joined?.addedAt)
   return <dl className="candidate-source-facts"><div><dt>物流费</dt><dd>{joined?.shippingFeeText || '待补采'}</dd></div><div><dt>可售库存</dt><dd>{inventoryText}</dd></div><div><dt>原始类目</dt><dd title={`${catalog.category} / ${catalog.subcategory} / ${catalog.tertiaryCategory}`}>{catalog.category} / {catalog.subcategory} / {catalog.tertiaryCategory}</dd></div><div><dt>GIGA Index</dt><dd>{joined?.gigaIndexText || (joined?.gigaIndex ?? '待补采')}</dd></div><div><dt>采集时间</dt><dd>{formatCollectedAt(collectedTime || undefined)}</dd></div><div><dt>采集人</dt><dd>{collectorDisplayText(collectedBy, joined?.collectedBy)}</dd></div></dl>
 }
-// 顶栏「刷新」整窗 reload 后的界面恢复键（会话级：关窗即清，不跨启动残留）
+// 整窗 reload（如错误边界重载）后的界面恢复键（会话级：关窗即清，不跨启动残留）；顶栏刷新已改原地重拉，不经过此键
 const LAST_PAGE_KEY = 'yd:last-page'
 
 function WatchSkillPage({ onBack }: { onBack: () => void }) {
@@ -1337,6 +1338,7 @@ function WatchSkillPage({ onBack }: { onBack: () => void }) {
   const [activeTask,setActiveTask]=useState<Task|null>(null)
   const refresh=async()=>{setBusy(true);try{const [result,history]=await Promise.all([window.desktop.system.watchSkillStatus(),window.desktop.system.watchSkillTasks()]);setChecks(result.checks);setTasks(history);setActiveTask(current=>current||history[0]||null);setMessage(result.checks.engine?`Watch Skill ${result.version} 已安装`:'Watch Skill 引擎未安装')}catch(reason){setMessage(reason instanceof Error?reason.message:String(reason))}finally{setBusy(false)}}
   useEffect(()=>{void refresh()},[])
+  usePageRefresh(refresh)
   const pick=async()=>{const selected=await window.desktop.system.watchSkillPickVideo();if(selected)setVideoPath(selected)}
   const analyze=async()=>{if(!videoPath)return;setBusy(true);setMessage('正在提取语音、媒体信息和关键帧…');try{const result=await window.desktop.system.watchSkillAnalyze(videoPath);setTasks(current=>[result,...current.filter(item=>item.id!==result.id)]);setActiveTask(result);setMessage('解析完成，报告和关键帧已保存')}catch(reason){setMessage(reason instanceof Error?reason.message:String(reason))}finally{setBusy(false)}}
   const downloadAndAnalyze=async()=>{if(!youtubeUrl.trim())return;setBusy(true);setMessage('正在使用 Chrome Cookie 下载 YouTube 视频…');try{const downloaded=await window.desktop.system.watchSkillDownloadYoutube(youtubeUrl);setVideoPath(downloaded);setMessage('下载完成，正在解析语音和关键帧…');const result=await window.desktop.system.watchSkillAnalyze(downloaded);setTasks(current=>[result,...current.filter(item=>item.id!==result.id)]);setActiveTask(result);setMessage('YouTube 下载与 Watch 解析完成')}catch(reason){setMessage(reason instanceof Error?reason.message:String(reason))}finally{setBusy(false)}}
@@ -1377,7 +1379,9 @@ function Resource2SkillPage({onBack}:{onBack:()=>void}){
   const [domains,setDomains]=useState<string[]>([]),[domain,setDomain]=useState('general')
   const [geminiKey,setGeminiKey]=useState(''),[modelConfigured,setModelConfigured]=useState(false),[baseUrl,setBaseUrl]=useState('https://api000.com'),[youtubeUrl,setYoutubeUrl]=useState('')
   const [name,setName]=useState(''),[content,setContent]=useState(''),[message,setMessage]=useState('正在检查 Resource2Skill…'),[busy,setBusy]=useState(false)
-  useEffect(()=>{void(async()=>{try{const [status,history,items,model]=await Promise.all([window.desktop.system.resource2SkillStatus(),window.desktop.system.watchSkillTasks(),window.desktop.system.resource2SkillDrafts(),window.desktop.system.resource2SkillModelSettings()]);setTasks(history.filter(item=>item.status==='COMPLETED'));setTaskId(history.find(item=>item.status==='COMPLETED')?.id||'');setDomains(status.domains);setDomain(status.domains.includes('general')?'general':status.domains[0]||'');setModelConfigured(model.configured);setBaseUrl(model.baseUrl);setDrafts(items);if(items[0]){setActive(items[0]);setName(items[0].name);setContent(items[0].content)}setMessage(status.note)}catch(reason){setMessage(reason instanceof Error?reason.message:String(reason))}})()},[])
+  const refreshPageData=async()=>{try{const [status,history,items,model]=await Promise.all([window.desktop.system.resource2SkillStatus(),window.desktop.system.watchSkillTasks(),window.desktop.system.resource2SkillDrafts(),window.desktop.system.resource2SkillModelSettings()]);setTasks(history.filter(item=>item.status==='COMPLETED'));setDomains(status.domains);setDomain(current=>status.domains.includes(current)?current:(status.domains.includes('general')?'general':status.domains[0]||''));setModelConfigured(model.configured);setBaseUrl(model.baseUrl);setDrafts(items);setMessage(status.note);return {history,items}}catch(reason){setMessage(reason instanceof Error?reason.message:String(reason));return null}}
+  useEffect(()=>{void(async()=>{const loaded=await refreshPageData();if(!loaded)return;setTaskId(loaded.history.find(item=>item.status==='COMPLETED')?.id||'');if(loaded.items[0]){setActive(loaded.items[0]);setName(loaded.items[0].name);setContent(loaded.items[0].content)}})()},[])
+  usePageRefresh(() => { void refreshPageData() })
   const selectDraft=(item:Draft)=>{setActive(item);setName(item.name);setContent(item.content);setMessage('已载入 Skill 草稿')}
   const generate=async()=>{if(!taskId||!domain)return;setBusy(true);try{const item=await window.desktop.system.resource2SkillGenerate(taskId,domain);setDrafts(current=>[item,...current]);selectDraft(item);setMessage(`已按 ${domain} 官方领域约束生成适配草稿`)}catch(reason){setMessage(reason instanceof Error?reason.message:String(reason))}finally{setBusy(false)}}
   const distillWatch=async()=>{if(!taskId||!domain)return;setBusy(true);setMessage('正在通过 api000 蒸馏 Watch Skill 报告…');try{const item=await window.desktop.system.resource2SkillDistillWatch({taskId,domain});setDrafts(current=>[item,...current.filter(value=>value.id!==item.id)]);selectDraft(item);setMessage('Gemini 蒸馏完成，已加入内部 Skill 库')}catch(reason){setMessage(reason instanceof Error?reason.message:String(reason))}finally{setBusy(false)}}
@@ -1537,8 +1541,8 @@ export function App() {
   useEffect(()=>{if(!regionMenuOpen)return;const close=()=>setRegionMenuOpen('');document.addEventListener('mousedown',close);return()=>document.removeEventListener('mousedown',close)},[regionMenuOpen])
   // 默认落地 IE浏览；无 menu.ie-browser 权限时回退到第一个可访问的一级菜单，
   // 全无权限时退回 dashboard，避免首屏越权或空白（profile 加载前不动，防止误跳）。
-  // 顶栏「刷新」整窗 reload 后回到本页：优先恢复会话存储里的上次界面（仍过权限门禁），
-  // 不再一律回退 IE浏览首页（2026-10-04 根治项）。
+  // 整窗 reload（如错误边界重载）后回到本页：优先恢复会话存储里的上次界面（仍过权限门禁），
+  // 不再一律回退 IE浏览首页（2026-10-04 根治项）；顶栏刷新为原地重拉，不触发整窗 reload。
   // <main> 内真实渲染门禁：在 pageReachable 之上补齐各分支 JSX 内层二次条件与挂载白名单，
   // 防止恢复到 IIFE 或内层条件 return null 的页面导致空白主内容区。
   const canRenderPageContent = (p: AppPage): boolean => {
@@ -1571,8 +1575,8 @@ export function App() {
     try { sessionStorage.setItem(LAST_PAGE_KEY, page) } catch { /* ignore quota */ }
   }, [page])
   // 顶栏「刷新」：先查新版本（复用登录页 checkUpdateNow，打包态同时驱动 autoUpdater 自动下载）；
-  // 发现新版本走更新流并保留当前页（UpdateStatusPill 展示下载进度与重启安装入口），否则原地 reload，
-  // reload 后由上方恢复 effect 回到刷新前界面（2026-10-04 根治项）
+  // 发现新版本走更新流并保留当前页（UpdateStatusPill 展示下载进度与重启安装入口），否则原地派发刷新事件，
+  // 由当前可见页重拉本页数据（不整窗 reload、不跳页、页内状态原样保留）
   const [refreshBusy, setRefreshBusy] = useState(false)
   const [updateHint, setUpdateHint] = useState('')
   const runTitlebarRefresh = useCallback(async () => {
@@ -1585,13 +1589,45 @@ export function App() {
         setUpdateHint(`发现新版本 v${result.latest}：后台自动下载中（右下角可见进度），完成后提示重启安装；本次刷新保留当前页面。`)
         return
       }
-      window.location.reload()
+      dispatchPageRefresh()
     } catch {
-      window.location.reload()
+      dispatchPageRefresh()
     } finally {
       setRefreshBusy(false)
     }
   }, [refreshBusy])
+  // App 持有数据的采集族页面：按当前 page 重拉服务端真源；组件自取数的页面各自经 usePageRefresh 订阅
+  const refreshAppOwnedData = () => {
+    void window.desktop.workflow.counts().then(setWorkflowCounts)
+    if (page === 'tasks' || page === 'ozon') {
+      void readSharedCandidates().then(next => { setProducts(next.products); setSupplyProducts(next.supplyProducts); setCandidateRuns(next.runs); setCandidateRecords(next.records) }).catch(() => undefined)
+      return
+    }
+    if (page === 'comparison') { void loadSharedSelections().then(setSelectionItems).catch(() => undefined); return }
+    if (page === 'sourcing') { void loadSharedComparisons().then(setComparisons).catch(() => undefined); return }
+    if (page === 'review') {
+      void loadSharedWarehouse().then(setWarehouseProducts).catch(() => undefined)
+      void loadSharedInboundQueue().then(setInboundQueueItems).catch(() => undefined)
+      return
+    }
+    if (page === 'ai-hub-warehouse' || page === 'ai-hub-my-pallet' || page === 'ebay') {
+      void (async () => {
+        try {
+          const stores = await window.desktop.ebay.stores()
+          const localLists = await Promise.all(stores.map(store => window.desktop.ebay.localProducts(store.id)))
+          const draftLists = await Promise.all(stores.map(store => window.desktop.ebay.optimizationDrafts(store.id)))
+          setEbaySentPalletIds(collectSentPalletIds(localLists, draftLists))
+        } catch { /* 保留上次标记 */ }
+      })()
+    }
+  }
+  const refreshAppOwnedDataRef = useRef(refreshAppOwnedData)
+  refreshAppOwnedDataRef.current = refreshAppOwnedData
+  useEffect(() => {
+    const run = () => refreshAppOwnedDataRef.current()
+    window.addEventListener(PAGE_REFRESH_EVENT, run)
+    return () => window.removeEventListener(PAGE_REFRESH_EVENT, run)
+  }, [])
   // AI员工独立工作台：角色 chips 行跨工作台导航（占位员工在组件层灰态，不会触达）
   // 支持可选的预填 query：非空暂存、空值清旧键并派发事件；AIEmployee 仅在可见态消费并立即 removeItem
   const navigateEmployeePosition = (name: string, prefillQuery?: string) => {
@@ -3124,6 +3160,7 @@ function PublishingWorkspace({ products, onInventory, onCreateImage }: { product
   const addStore = ()=>{const name=window.prompt('请输入Ozon店铺名称')?.trim();if(!name)return;const sellerId=window.prompt('请输入Seller ID（可稍后补充）')?.trim()||'';saveStores([...stores,{id:crypto.randomUUID(),name,sellerId,enabled:true}])}
   const reloadPublishData = async(code:MarketplacePlatformCode)=>{const [drafts,nextAudits]=await Promise.all([window.desktop.marketplacePublish.list(code),window.desktop.marketplacePublish.audits(code)]);setItems(drafts);setAudits(nextAudits)}
   useEffect(()=>{void Promise.all([window.desktop.marketplaceSelections.list(platform).then(setPlatformSelections),reloadPublishData(platform)])},[platform])
+  usePageRefresh(()=>{void window.desktop.marketplaceSelections.list(platform).then(setPlatformSelections);void reloadPublishData(platform)})
   const addPlatformSelection = async(product:SupplyWarehouseProduct)=>{const item=await window.desktop.marketplaceSelections.import(platform,product.id);setPlatformSelections(current=>[item,...current.filter(entry=>entry.id!==item.id)])}
   const importProducts = async()=>{if(!platformSelections.length){setSection('SELECTION');return}const storeId=stores[0]?.id||'';await Promise.all(platformSelections.map(product=>window.desktop.marketplacePublish.create(product.id,storeId)));await reloadPublishData(platform)}
   const updateItem = async(id:string,patch:Parameters<typeof window.desktop.marketplacePublish.update>[0],action:string)=>{const next=await window.desktop.marketplacePublish.update({...patch,id},action);setItems(current=>current.map(item=>item.id===id?next:item));setAudits(await window.desktop.marketplacePublish.audits(platform))}
@@ -3217,6 +3254,7 @@ function CatalogManager({usagePaths,onChanged}:{usagePaths:CatalogPath[];onChang
   const level2Key=tertiaryKey(group?.name||'',level2)
   const third=tertiaryOptions(catalog,level2,group?.name)
   const commit=(groups=productCatalog,tertiary=tertiaryCatalog)=>{catalogStore.commit(groups,tertiary);setRevision(value=>value+1);onChanged()}
+  usePageRefresh(()=>{try{const raw=localStorage.getItem(catalogDefinitionKey);if(!raw)return;const parsed=JSON.parse(raw) as {version:string;groups:CatalogGroup[];tertiary:Record<string,TertiaryItem[]>};if(parsed.version===catalogVersion)catalogStore.commit(parsed.groups,parsed.tertiary)}catch{/* 本地存储不可用时保留当前快照 */}})
   const promptName=(label:string,initial='')=>window.prompt(label,initial)?.trim()||''
   const addLevel1=()=>{const name=promptName('请输入一级目录名称');if(!name||productCatalog.some(item=>item.name===name))return;commit([...productCatalog,{name,children:[]}]);setLevel1(name);setLevel2('')}
   const addLevel2=()=>{if(!group)return;const name=promptName(`在“${group.name}”下新增二级目录`);if(!name||group.children.includes(name))return;commit(productCatalog.map(item=>item.name===group.name?{...item,children:[...item.children,name]}:item),{...tertiaryCatalog,[tertiaryKey(group.name,name)]:[]});setLevel2(name)}
@@ -3578,13 +3616,13 @@ function ImageStudio({ product:inventoryProduct, marketplaceSelection, onOpenInv
   useEffect(()=>{localStorage.setItem(`image-count-${targetPlatform}-main`,String(mainImageCount))},[targetPlatform,mainImageCount])
   useEffect(()=>{localStorage.setItem(`image-count-${targetPlatform}-detail`,String(detailImageCount))},[targetPlatform,detailImageCount])
 
-  useEffect(() => {
-    void window.desktop.image.models().then(connection => {
+  const refreshImageModels=()=>{void window.desktop.image.models().then(connection => {
       setModels(connection.models)
       setModelStatus(connection.message)
       if (connection.models.length && !connection.models.some(item => item.id === model)) setModel(connection.models[0].id)
-    }).catch(reason => setModelStatus(reason instanceof Error ? reason.message : '百炼连接失败'))
-  }, [])
+    }).catch(reason => setModelStatus(reason instanceof Error ? reason.message : '百炼连接失败'))}
+  useEffect(() => { refreshImageModels() }, [])
+  usePageRefresh(()=>{refreshImageModels();if(marketplaceSelection)void window.desktop.marketplaceMedia.list(marketplaceSelection.id).then(setMarketplaceAssets)})
 
   useEffect(()=>{if(!marketplaceSelection){setMarketplaceAssets([]);return}setTargetPlatform(marketplaceSelection.marketplaceCode==='OZON'?'Ozon':marketplaceSelection.marketplaceCode);void window.desktop.marketplaceMedia.list(marketplaceSelection.id).then(setMarketplaceAssets)},[marketplaceSelection?.id])
 
@@ -3978,7 +4016,7 @@ const ebayWorkspaceTabKey=(workspace:string)=>`ebay-workspace-tab:v1:${workspace
 function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initialTab,lockTitleMode,browserOnly,workspace='ebay',onOpenMyPallet,onOpenAmazonDataSource,onOpenLlmKeys,onDevRuleContextChange}:{active:boolean;browserFullscreen:boolean;onBrowserSurface:(next:BrowserSurface|null)=>void;initialTab?:EbayWorkspaceTab;lockTitleMode?:boolean;browserOnly?:boolean;workspace?:string;onOpenMyPallet?:()=>void;onOpenAmazonDataSource?:()=>void;onOpenLlmKeys?:()=>void;onDevRuleContextChange?:(ctx:{activeTab:string;optimizeMode:string})=>void}) {
   const { profile: sessionProfile } = useSession()
   const sessionOrgId = sessionProfile?.org?.id ?? ''
-  // 顶栏刷新走整窗 reload：子页签读会话存储恢复，停在原页签重拉内容，不回落店铺采集；显式 initialTab（入口跳转）优先
+  // 子页签读会话存储恢复（整窗 reload 场景），停在原页签重拉内容，不回落店铺采集；显式 initialTab（入口跳转）优先；顶栏刷新不重置页签
   const [activeTabState,setActiveTab]=useState<EbayWorkspaceTab>(()=>{
     if(initialTab)return initialTab
     try{const saved=sessionStorage.getItem(ebayWorkspaceTabKey(workspace));if(saved&&EBAY_WORKSPACE_TABS.some(tab=>tab.id===saved))return saved as EbayWorkspaceTab}catch{/* ignore */}
@@ -4333,13 +4371,16 @@ function EbayPlatformWorkspace({active,browserFullscreen,onBrowserSurface,initia
   const ensureEbayLogin=async(store=activeStore,silent=false)=>{if(!store)return null;if(!silent)setEbayLogin({status:'AUTO_LOGIN_RUNNING',message:'正在检查会话并安全登录eBay…',url:ebayAddress,autoLoginAttempted:false});try{const result=await window.desktop.ebay.ensureLogin(store.id);setEbayLogin(result);return result}catch(reason){const result:EbayLoginResult={status:'ERROR',message:friendlyEbayError(readableError(reason,'eBay自动登录失败')).text,url:ebayAddress,autoLoginAttempted:false};setEbayLogin(result);return result}}
   const refreshStores=async()=>{const next=await window.desktop.ebay.stores(workspace);setStores(next);setStoreScope(current=>next.some(store=>store.id===current)?current:(next[0]?.id||''));return next}
   useEffect(()=>{void Promise.all([window.desktop.ebay.status().then(setConfiguration),refreshStores()]).catch(reason=>setEbayError(readableError(reason,'eBay工作区加载失败')))},[])
+  // 顶栏刷新：只重拉店铺与当前店铺五类产品数据，不重置页签/类目/搜索/选中行
+  usePageRefresh(()=>{void window.desktop.ebay.status().then(setConfiguration).catch(()=>undefined);void refreshStores().then(()=>refreshEbayStoreData()).catch(()=>undefined)})
   useEffect(()=>{
     if(downloadToast?.kind!=='success')return
     const timeout=window.setTimeout(()=>setDownloadToast(current=>current===downloadToast?null:current),10_000)
     return()=>window.clearTimeout(timeout)
   },[downloadToast])
   useEffect(()=>{const refresh=(event:Event)=>{const accountId=(event as CustomEvent<{accountId:string}>).detail?.accountId;if(accountId?.startsWith('ebay:'))void refreshStores()};window.addEventListener('credential-status-change',refresh);return()=>window.removeEventListener('credential-status-change',refresh)},[])
-  useEffect(()=>{setSelectedCategoryId('ALL');setPremiumCategoryId('ALL');setPremiumSearch('');setPremiumStatus('ALL');setSelectedLocalProductId('');if(!storeScope){setListings([]);setLocalProducts([]);setLocalProductsReady(false);setOptimizationDrafts([]);setPublishTasks([]);setCategoryWorkspace({categories:[]});return}setLocalProductsReady(false);void Promise.all([window.desktop.ebay.listings(storeScope).then(setListings),window.desktop.ebay.localProducts(storeScope).then(list=>{setLocalProducts(list);setLocalProductsReady(true)}),window.desktop.ebay.categoryWorkspace(storeScope).then(setCategoryWorkspace),window.desktop.ebay.optimizationDrafts(storeScope).then(setOptimizationDrafts),window.desktop.ebay.publishTasks(storeScope).then(setPublishTasks)]).catch(reason=>setEbayError(readableError(reason,'eBay产品库读取失败')))},[storeScope])
+  const refreshEbayStoreData=()=>{if(!storeScope)return;void Promise.all([window.desktop.ebay.listings(storeScope).then(setListings),window.desktop.ebay.localProducts(storeScope).then(list=>{setLocalProducts(list);setLocalProductsReady(true)}),window.desktop.ebay.categoryWorkspace(storeScope).then(setCategoryWorkspace),window.desktop.ebay.optimizationDrafts(storeScope).then(setOptimizationDrafts),window.desktop.ebay.publishTasks(storeScope).then(setPublishTasks)]).catch(reason=>setEbayError(readableError(reason,'eBay产品库读取失败')))}
+  useEffect(()=>{setSelectedCategoryId('ALL');setPremiumCategoryId('ALL');setPremiumSearch('');setPremiumStatus('ALL');setSelectedLocalProductId('');if(!storeScope){setListings([]);setLocalProducts([]);setLocalProductsReady(false);setOptimizationDrafts([]);setPublishTasks([]);setCategoryWorkspace({categories:[]});return}setLocalProductsReady(false);refreshEbayStoreData()},[storeScope])
   // 保活后本界面切走不卸载：浏览器事件订阅必须随可见性停歇，否则隐藏界面会被别的界面的地址变化改写页签与地址栏。
   useEffect(()=>{if(!active)return;return window.desktop.browser.onState(next=>{if(next.platform==='web'){setEbayBrowserState(next);const basis=ebayAddressPushedUrl.current;ebayAddressPushedUrl.current=next.url;setEbayAddress(prev=>addressAfterPush(prev,basis,next.url));void syncEbayDeliveryLanguageRef.current();const prevRef=ebayPublishRefFromUrl(ebayPrevWebUrlRef.current);ebayPrevWebUrlRef.current=next.url;const landing=readEbayPublishedLanding(next.url);if(prevRef?.kind==='draft'&&landing.published&&/^\d{6,}$/.test(landing.itemId)){const row=localProductsRef.current.find(item=>item.publishRef?.kind==='draft'&&item.publishRef.id===prevRef.id);if(row)void migratePublishedRowRef.current(row,landing.itemId)}}})},[active])
   useEffect(()=>{if(!active)return;return window.desktop.browser.onTabs(next=>{const mine=next.filter(tab=>tab.scopeId===`ebay:${activeStore?.id||''}`);setEbayBrowserTabs(mine);const tabId=activeTabIdOf(mine);if(tabId)ebayOwnTabId.current=tabId;void syncEbayDeliveryLanguageRef.current()})},[active,activeStore?.id])
@@ -6810,6 +6851,7 @@ function ComplianceKnowledgePage(){
   const [draft,setDraft]=useState<ComplianceRuleDraft>(blankRule)
   const load=async()=>{try{setWorkspace(await window.desktop.compliance.workspace());setFailure('')}catch(reason){setFailure(readableError(reason,'合规知识库加载失败'))}}
   useEffect(()=>{void load()},[])
+  usePageRefresh(load)
   const selectedRule=workspace?.rules.find(item=>item.id===selectedRuleId)||workspace?.rules[0]
   useEffect(()=>{if(!selectedRuleId&&workspace?.rules[0])setSelectedRuleId(workspace.rules[0].id)},[workspace?.rules.length])
   const editRule=(rule?:ComplianceRule)=>{setDraft(rule?{id:rule.id,code:rule.code,platform:rule.platform,marketplaceSite:rule.marketplaceSite,country:rule.country,category:rule.category,ruleType:rule.ruleType,riskLevel:rule.riskLevel,reviewStatus:rule.reviewStatus,title:rule.version.title,summary:rule.version.summary,keywords:rule.version.condition.keywords||[],requiredFields:rule.version.condition.requiredFields||[],remediation:rule.version.remediation,sourceUrl:rule.version.sourceUrl,effectiveFrom:rule.version.effectiveFrom}:blankRule());setEditing(true);setFailure('')}
@@ -6943,7 +6985,9 @@ function AmazonDataSourcePage({ onBack }: { onBack: () => void }) {
   const [apiKey, setApiKey] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => { void window.desktop.aiEmployee.amazonDataSource.get().then(setSettings).catch(error => setStatus(error instanceof Error ? error.message : '读取配置失败')) }, [])
+  const refreshAmazonSettings=()=>{void window.desktop.aiEmployee.amazonDataSource.get().then(setSettings).catch(error => setStatus(error instanceof Error ? error.message : '读取配置失败'))}
+  useEffect(() => { refreshAmazonSettings() }, [])
+  usePageRefresh(refreshAmazonSettings)
   const save = async () => {
     setBusy(true); setStatus('')
     const key = apiKey.trim()

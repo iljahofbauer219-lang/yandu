@@ -14,6 +14,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import type { KbListView } from '../shared/knowledge'
 import { useBrowserFullscreenBounds, useBrowserSurfaceRegistration, type BrowserSurface } from './BrowserFullscreen'
+import { usePageRefresh } from './pageRefresh'
 
 type CrawlerServiceState = 'STOPPED' | 'STARTING' | 'RUNNING' | 'START_FAILED'
 
@@ -141,6 +142,9 @@ export function ArticleCrawlerPanel(props: { active: boolean; onBack: () => void
     const timer = window.setInterval(() => { void refreshStatus() }, 5000)
     return () => window.clearInterval(timer)
   }, [active, refreshStatus, refreshArticles, refreshKbs])
+
+  // 顶栏「刷新」：组合重拉服务状态 / 文章列表 / 知识库列表（不动抽屉、筛选与表单状态）
+  usePageRefresh(() => { void refreshStatus(); void refreshArticles(); void refreshKbs() })
 
   // BrowserView 复用：show('web') + 跟随 slot bounds；栏目保活后切走不卸载，隐藏期间不再持有视图
   useEffect(() => {

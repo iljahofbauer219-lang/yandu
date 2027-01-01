@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { usePageRefresh } from './pageRefresh'
 import type {
   EbayVideoCapabilityStatus,
   EbayVideoStudioConfiguration,
@@ -107,19 +108,21 @@ export default function EbayVideoStudio({listingId,title,description,chineseDesc
     setUndecodableVideoUrls([])
   },[listingId])
 
-  useEffect(()=>{
-    let cancelled=false
-    void Promise.all([
+  const loadVideoStudio=(isCancelled:()=>boolean)=>{void Promise.all([
       window.desktop.ebay.videoStudioConfiguration(),
       window.desktop.ebay.videoStudioProjects(listingId)
     ]).then(([nextConfiguration,nextProjects])=>{
-      if(cancelled)return
+      if(isCancelled())return
       setConfiguration(nextConfiguration)
       setProjects(nextProjects)
       setSelectedProjectId(current=>current||nextProjects.find(item=>item.status==='READY')?.id||'')
-    }).catch(reason=>{if(!cancelled)setError(readableError(reason,'视频工作台读取失败'))})
+    }).catch(reason=>{if(!isCancelled())setError(readableError(reason,'视频工作台读取失败'))})}
+  useEffect(()=>{
+    let cancelled=false
+    loadVideoStudio(()=>cancelled)
     return()=>{cancelled=true}
   },[listingId])
+  usePageRefresh(()=>loadVideoStudio(()=>false))
 
   useEffect(()=>window.desktop.ebay.onVideoStudioProgress(next=>{
     if(next.listingId!==listingId)return

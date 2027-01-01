@@ -6,6 +6,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { EliminatedProductRecord } from '../shared/contracts'
 import { PageVisibilityContext } from './PageFrame'
+import { usePageRefresh } from './pageRefresh'
 import ListPaginationBar, { listPageSizeStorageKey, useListPagination } from './ListPaginationBar'
 import { runWithSessionRetry } from './serverApi'
 import { useSession } from './SessionGate'
@@ -39,6 +40,8 @@ export default function EliminatedProductsPage({ onBack, onDataChange }: { onBac
     }
   }
   useEffect(() => { void reload() }, [])
+  // 顶栏「刷新」：原地重拉淘汰记录与预检查开关（不动搜索/筛选/勾选状态）
+  usePageRefresh(reload)
   const pageVisible = useContext(PageVisibilityContext)
   const prevVisibleRef = useRef(pageVisible)
   useEffect(() => {

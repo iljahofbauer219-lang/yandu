@@ -17,6 +17,8 @@ describe('优品仓库首帧阶段分区守卫', () => {
   it('本地行加载链须在 storeScope 切换时重置就绪标志', () => {
     const effect = appSource.slice(appSource.indexOf('setSelectedCategoryId(\'ALL\');setPremiumCategoryId(\'ALL\')'), appSource.indexOf('setSelectedCategoryId(\'ALL\');setPremiumCategoryId(\'ALL\')') + 1600)
     expect(effect).toContain('setLocalProductsReady(false)')
-    expect(effect).toContain('setLocalProductsReady(true)')
+    expect(effect).toContain('refreshEbayStoreData()')
+    const loader = appSource.slice(appSource.indexOf('const refreshEbayStoreData=()=>{'), appSource.indexOf('useEffect(()=>{setSelectedCategoryId(\'ALL\')'))
+    expect(loader).toContain('setLocalProductsReady(true)')
   })
 })

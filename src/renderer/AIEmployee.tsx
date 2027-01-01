@@ -7,6 +7,7 @@ import WorkbenchSkillConfig from './WorkbenchSkillConfig'
 import ProductLibraryDrawer from './ProductLibraryDrawer'
 import ExecutionPanel from './ExecutionPanel'
 import { useEmployeeHubPrefill } from './employeePrefill'
+import { usePageRefresh } from './pageRefresh'
 import { addProductItem, type ProductLibraryItem } from '../shared/productLibrary'
 import type { AiEmployeeAttachment, AiEmployeeChatModelProfile } from '../shared/aiEmployee'
 import { SELECTION_ANALYSIS_REQUEST, applyAmazonFinancialPreset, applyCnyPurchasePriceUsd, applyPlatformToRequest, assessExtractionEvidence, buildAmazonFinancialPreset, buildProductBasicsBlock, buildProductIdentityLock, buildSelectionInfoText, extractSupplyFacts, normalizeSelectionReport, reportPlatform, sanitizeSelectionReportEvidence, selectionGenerationGate, userEditedProfitFieldMeta, validateSelectionReportEvidence, validateSelectionReportIdentity, validateSelectionReportPlatform, type ExtractedProductInfo, type ProfitFieldKey } from '../shared/selectionExtract'
@@ -507,6 +508,14 @@ export default function AIEmployee({ initialTab, position = '选品调研员', o
       })
     }
   }, [history])
+
+  // 顶栏「刷新」：重读工作档案历史列表（loadHistory 与 mount 同源）；
+  // 不动 draft/activeTab/当前会话选中与消息区；发送中跳过，避免与 persistConversation 落盘竞态。
+  const refreshPageData = () => {
+    if (sending) return
+    setHistory(loadHistory())
+  }
+  usePageRefresh(refreshPageData)
 
   // 兼容阶段 4 前保存的旧提取卡：仅当采购价仍为空时再请求汇率并补填，绝不覆盖用户值。
   useEffect(() => {

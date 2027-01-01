@@ -24,6 +24,7 @@ import type {
   AdvisorTaskStatus as TaskStatus,
   AdvisorVisionAnalysis as VisionAnalysis
 } from "../shared/advisor";
+import { usePageRefresh } from "./pageRefresh";
 import AIMessageContent from "./AIMessageContent";
 import { LinduoPreferenceModal } from "./LinduoPreferenceModal";
 import {
@@ -495,6 +496,11 @@ export default function OnlineAdvisorExperience() {
     lastMessageCountRef.current = messages.length;
   }, [messages, autoFollow]);
 
+  usePageRefresh(() => {
+    void window.desktop.advisor.getConnectionStatus().then(setConnection);
+    void window.desktop.advisor.getPersonalization().then(setPersonalization);
+    void refreshHistory(true);
+  })
   useEffect(() => {
     void window.desktop.advisor.getConnectionStatus().then(setConnection);
     void window.desktop.advisor.getPersonalization().then(setPersonalization);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getTokens, hasPermission } from './serverApi'
+import { usePageRefresh } from './pageRefresh'
 import { useSession } from './SessionGate'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from './panel-collapse'
 import type { LinduoLoginStatus, LinduoModelPricing } from '../shared/contracts'
@@ -118,6 +119,7 @@ export function LinduoModelMallPage({ onBack, onOpenLlmKeys, onOpenLinduo }: { o
     loadPricing()
     loadLoginStatus()
   }, [loadPricing, loadLoginStatus])
+  usePageRefresh(() => { refreshKeyStatus(); loadPricing(); loadLoginStatus() })
 
   const triggerPricingRefresh = async () => {
     if (refreshingRef.current || refreshing) return
