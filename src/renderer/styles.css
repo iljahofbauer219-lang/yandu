@@ -229,6 +229,7 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .supply-warehouse-page .warehouse-card-actions button:disabled { opacity:.5; cursor:not-allowed; }
 .supply-warehouse-page .pending-inbound-badge { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
 .supply-warehouse-page .pending-inbound-badge span { padding:4px 8px; border-radius:6px; background:var(--yd-warning-soft, #fef3c7); color:var(--yd-warning, #92400e); font-size:11px; font-weight:600; }
+.supply-warehouse-page .pending-inbound-badge.rejected span { background:var(--yd-surface-muted, #f1f5f9); color:var(--yd-text-secondary, #475569); border:1px solid var(--yd-border, #cbd5e1); }
 .supply-warehouse-page .pending-inbound-actions { display:grid; grid-template-columns:1fr 1fr; gap:var(--yd-space-2); margin-top:auto; padding-top:var(--yd-space-2); }
 .supply-warehouse-page .pending-inbound-actions button { min-width:0; height:38px; margin:0; padding:0 var(--yd-space-2); border:1px solid var(--yd-border); border-radius:var(--yd-radius-control); color:var(--yd-text-secondary); background:var(--yd-surface-muted); font-size:11px; font-weight:600; white-space:nowrap; }
 .supply-warehouse-page .pending-inbound-actions button.search-1688 { color:var(--yd-on-brand); background:var(--yd-brand); border-color:var(--yd-brand); }

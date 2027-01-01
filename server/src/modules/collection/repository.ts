@@ -1613,6 +1613,20 @@ export class CollectionRepository {
     })
   }
 
+  /** 重新送入确认：仅 REJECTED 按原行 id UPDATE 回 PENDING（PENDING 幂等直返，CONFIRMED 拒绝），保留 origin/sourceId/selectionId */
+  async reopenInboundQueue(id: string): Promise<InboundQueueItemView[]> {
+    return this.inTx(async repo => {
+      const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId }, select: { id: true, status: true } })
+      if (!row) throw httpError(404, 'INBOUND_NOT_FOUND', '待确认产品不存在')
+      if (row.status === 'REJECTED') {
+        await repo.db.inboundQueueItem.update({ where: { id }, data: { status: 'PENDING', updatedAt: new Date().toISOString() } })
+      } else if (row.status !== 'PENDING') {
+        throw httpError(409, 'INBOUND_REOPEN_GATE', '仅已驳回的入库队列项可重新送入确认')
+      }
+      return repo.listInboundQueue()
+    })
+  }
+
   /** 单件退回服务端先写：正式仓 ARCHIVED＋队列回 PENDING（含 CONFIRMED 重置），闸门与本地同口径 */
   async returnInboundQueue(warehouseProductId: string): Promise<{ items: InboundQueueItemView[]; warehouseProduct: SupplyWarehouseProduct }> {
     return this.inTx(async repo => {

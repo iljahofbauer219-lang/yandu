@@ -212,6 +212,10 @@ export class SharedWorkflowCoordinator {
     return await this.api.request(`/api/collection/inbound/${encodeURIComponent(id)}/reject`, accessToken, 'POST', {}) as InboundProcessingItem[]
   }
 
+  async reopenInbound(orgId: string, accessToken: string, id: string): Promise<InboundProcessingItem[]> {
+    return await this.api.request(`/api/collection/inbound/${encodeURIComponent(id)}/reopen`, accessToken, 'POST', {}) as InboundProcessingItem[]
+  }
+
   async returnInbound(orgId: string, accessToken: string, warehouseProductId: string): Promise<InboundConfirmResult> {
     const result = await this.api.request('/api/collection/inbound/return', accessToken, 'POST', { warehouseProductId }) as InboundConfirmResult
     await this.refresh(orgId, accessToken, 'warehouse')

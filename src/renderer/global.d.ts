@@ -387,6 +387,7 @@ declare global {
         reedit(orgId: string, id: string, snapshot: InboundSnapshot, accessToken: string): Promise<InboundProcessingItem[]>
         confirm(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
         reject(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
+        reopen(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
         return(orgId: string, warehouseProductId: string, accessToken: string): Promise<InboundProcessingItem[]>
       }
       marketplaceSelections: {

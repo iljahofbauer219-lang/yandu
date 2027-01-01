@@ -653,6 +653,13 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
     return items
   })
 
+  app.post('/inbound/:id/reopen', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const { id } = request.params as { id: string }
+    const items = await repoOf(request.currentUser.orgId).reopenInboundQueue(id)
+    await audit(request, 'collection.inbound.reopen', 'INBOUND', id, {})
+    return items
+  })
+
   app.post('/inbound/return', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
     const body = z.object({ warehouseProductId: z.string().min(1) }).parse(request.body)
     const result = await repoOf(request.currentUser.orgId).returnInboundQueue(body.warehouseProductId)

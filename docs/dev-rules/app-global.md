@@ -34,7 +34,7 @@ flowchart LR
 ## 3. 跨机同步与服务端数据真值源
 
 1. **服务端先写确认**：共享候选、优选决策、入库队列、正式仓状态、组织级 AI 配置、核心词与自动分类一律以服务端为唯一真值源，采用「服务端写成功 → 回写本地缓存」顺序；本机 SQLite/内存只是镜像，服务端失败时不得伪装成全局已生效，入库队列禁止回退本机主写。
-2. **共享范围（人人看得一样）与共建共享原则**：「货盘采集」的共享候选/优选/正式仓记录与「货盘仓库」的入库队列、正式仓 ACTIVE 列表均为组织内共享，不按成员过滤列表；**同一平台下所有账号采集的产品由全员共建共享同一商品池，必须避免重复采集相同产品、重复送优选与重复入库**。主进程 `syncWarehousePalletFromServer` 以服务端 ACTIVE 全集对齐本机 `pallet_warehouse_items`（复位本机软删漂移、隐藏非 ACTIVE 残留），不得因某台电脑本机软删墓碑造成不同成员看到的正式仓不一致。共建共享落地细则按平台独立规则执行（当前大健云仓已落地「正式仓 `ACTIVE` ∪ 共享队列 `PENDING` 按 `sourceUrl` 去重合并展示 + 采集候选按共享池 `sourceUrl` 去重」，视图合并仍保留「入库处理」人工确认门禁，详见 `docs/dev-rules/collect-platform-gigacloud.md` 第 7 节）。
+2. **共享范围（人人看得一样）与共建共享原则**：「货盘采集」的共享候选/优选/正式仓记录与「货盘仓库」的入库队列、正式仓 ACTIVE 列表均为组织内共享，不按成员过滤列表；**同一平台下所有账号采集的产品由全员共建共享同一商品池，必须避免重复采集相同产品、重复送优选与重复入库**。主进程 `syncWarehousePalletFromServer` 以服务端 ACTIVE 全集对齐本机 `pallet_warehouse_items`（复位本机软删漂移、隐藏非 ACTIVE 残留），不得因某台电脑本机软删墓碑造成不同成员看到的正式仓不一致。共建共享落地细则按平台独立规则执行（当前大健云仓已落地「正式仓 `ACTIVE` ∪ 共享队列 `PENDING` ∪ 队列 `REJECTED` 按 `sourceUrl` 去重合并展示（已驳回项标「已退回」，可经 `inbound.reopen` 重新送入确认回 `PENDING`）+ 采集候选按共享池（含 `REJECTED`）`sourceUrl` 去重」，视图合并与重新送入确认仍保留「入库处理」人工确认门禁，详见 `docs/dev-rules/collect-platform-gigacloud.md` 第 7 节）。
 3. **独享范围（成员互相独立）**：「我的货盘」个人入选按 `orgId + userId` 独享（本机 `my_pallet_items` 关联服务端 `member_pallet_items`，仅同账号跨机同步、异账号严格隔离）；「AI跨境」eBay 本地产品按归属成员 `ownerUserId` 在成员间独享（云端存储仍按 `orgId + storeScope`，本地返回层过滤归属，同账号跨机可见），AI优化与优品仓库围绕各自本地行衔接。
 4. **eBay 云同步四底线**：修改 eBay 9 页同步逻辑必须同读 `docs/dev-rules/ebay-cloud-sync.md`：①店铺跨机身份归并（不裸用本机自增 storeId）；②服务端真源 + 乐观锁版本校验；③媒体同步回填 `localPath`；④定时调度开关只留本机不上云。
 5. **本机存储与热更边界**：`localStorage` 只放本机 UI 偏好与可回灌临时草稿，不作跨机/跨重启门禁真源。跨机拉取代码与热更必须 `git merge --ff-only` 成功后串联 `npm run hot:sync`（失败立即中止、不丢弃他人未提交改动）；热更后先在产物目录 grep 关键代码字面串，重启后核对加载路径与 `builtAt`。
