@@ -9,18 +9,18 @@ describe('正式入库卡片操作', () => {
     expect(supply).not.toContain('product-tags')
     for (const marker of ['SupplyFactsDl', 'sourceTextFor(item.sourceUrl)', 'warehouse-region-row', 'onRereadSource(item)', 'warehouse-download-note']) expect(supply).toContain(marker)
   })
-  it('去抄送后五个操作保持原顺序、回调及禁用条件，合为三列网格', () => {
+  it('六个操作保持原顺序、回调及禁用条件，合为三列网格', () => {
     expect(supply).toContain('className="warehouse-card-actions"')
     const actions = supply.slice(supply.indexOf('className="warehouse-card-actions"'))
-    const handlers = ['openDelist([item])', 'onReturnPreferred(item)', 'onDownload(item)', 'onOpenDownload(item.id)', 'onOpenSource(item)']
+    const handlers = ['onCopyPallet(item)', 'openDelist([item])', 'onReturnPreferred(item)', 'onDownload(item)', 'onOpenDownload(item.id)', 'onOpenSource(item)']
     let previous = -1
     for (const handler of handlers) { const index = actions.indexOf(handler); expect(index).toBeGreaterThan(previous); previous = index }
-    expect(actions).not.toContain('onCopyPallet')
-    expect(actions).not.toContain('copiedIds')
+    expect(actions).toContain("disabled={!canEdit||!item.region||downloads[item.id]?.status!=='DOWNLOADED'}")
     expect(actions).toContain('{canEdit&&<button disabled={downloadingIds.has(item.id)} onClick={()=>onDownload(item)}>{downloadLabel(item)}</button>}')
+    expect(actions).toContain("copiedIds.includes(item.id)?'已抄送':'抄送货盘'")
     expect(actions).toContain('downloadLabel(item)')
     expect(css).toMatch(/\.supply-warehouse-page \.warehouse-card-actions \{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)[^}]*gap:var\(--yd-space-2\)/)
-    for (const state of [':focus-visible', ':disabled', ':hover:not(:disabled)']) expect(css).toContain(`.warehouse-card-actions button${state}`)
+    for (const state of [':focus-visible', ':disabled', ':hover:not(:disabled)', '.copied']) expect(css).toContain(`.warehouse-card-actions button${state}`)
   })
 })
 

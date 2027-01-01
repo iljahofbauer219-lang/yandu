@@ -45,16 +45,15 @@ describe('目录库与候选页标题区', () => {
     expect(header).not.toContain('warehouse-toolbar')
     expect(header).toContain('onClick={onOpenCatalog}')
     expect(header).toContain('onChange={event=>setQuery(event.target.value)}')
-    for (const state of ['FORMAL', 'NOT_DOWNLOADED', 'DELISTED', 'ALL']) {
+    for (const state of ['FORMAL', 'NOT_COPIED', 'NOT_DOWNLOADED', 'DELISTED', 'ALL']) {
       expect(header).toContain(`setView('${state}')`)
     }
-    expect(header).not.toContain('NOT_COPIED')
     expect(styles).toContain('.supply-warehouse-page .warehouse-heading-compact')
   })
 
-  it('正式入库搜索限宽，四个状态等分并具备清晰交互样式', () => {
+  it('正式入库搜索限宽，五个状态等分并具备清晰交互样式', () => {
     expect(styles).toContain('grid-template-columns:auto clamp(140px,calc(100vw - 1000px),260px) minmax(0,1fr)')
-    expect(styles).toMatch(/\.warehouse-heading-compact \.candidate-view-switch \{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/)
+    expect(styles).toMatch(/\.warehouse-heading-compact \.candidate-view-switch \{[^}]*grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/)
     expect(styles).toMatch(/\.warehouse-heading-compact \.candidate-view-switch button \{[^}]*font-size:11px/)
     expect(styles).toContain('.warehouse-heading-compact .candidate-view-switch button.active')
     expect(styles).toContain('.warehouse-heading-compact .candidate-view-switch button:hover:not(.active)')

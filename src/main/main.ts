@@ -3546,6 +3546,15 @@ ipcMain.handle('warehouse:set-region', async (_event, orgId: string, id: string,
   await requireInboundEditPermission(accessToken)
   return workflowOf().setWarehouseRegion(orgId, accessToken, id, region)
 })
+ipcMain.handle('warehouse:copy-pallet', async (_event, orgId: string, id: string, accessToken: string) => {
+  if (!database) throw new Error('数据库尚未初始化')
+  await requireInboundEditPermission(accessToken)
+  const product = await workflowOf().getWarehouseProduct(orgId, accessToken, id)
+  const row = database.buildPalletInboundRow(product)
+  const items = await workflowOf().intakeInbound(orgId, accessToken, [{ ...row, resetConfirmed: true }])
+  database.syncInboundCache(items)
+  return items
+})
 ipcMain.handle('warehouse:delete-product', async (_event, id: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)

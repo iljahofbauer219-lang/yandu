@@ -29,14 +29,17 @@ describe('入库队列服务端先写接线', () => {
     expect(ret).toContain('database.deletePalletByWarehouseProduct(warehouseProductId)')
   })
 
-  it('去抄送回环：无抄送 IPC/桥接/UI，入库队列读共享写按权限码，删除已选走服务端退回', () => {
-    expect(main).not.toContain('warehouse:copy-pallet')
-    expect(preload).not.toContain("warehouse:copy-pallet")
-    expect(preload).not.toContain('copyPallet:')
-    expect(app).not.toContain('handleCopyPallet')
-    expect(app).not.toContain('onCopyPallet')
-    expect(app).not.toContain('NOT_COPIED')
-    expect(app).not.toContain('copiedPalletIds')
+  it('抄送货盘服务端先写：权限闸→取服务端产品→构建快照→intake 落真值→同步缓存', () => {
+    const copy = slice(main, "ipcMain.handle('warehouse:copy-pallet'", "ipcMain.handle('warehouse:delete-product'")
+    expect(copy).toContain('requireInboundEditPermission(accessToken)')
+    expect(copy).toContain('workflowOf().getWarehouseProduct(orgId, accessToken, id)')
+    expect(copy).toContain('database.buildPalletInboundRow(product)')
+    expect(copy).toContain('workflowOf().intakeInbound(orgId, accessToken, [{ ...row, resetConfirmed: true }])')
+    expect(copy).toContain('database.syncInboundCache(items)')
+    expect(preload).toContain("copyPallet: (orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('warehouse:copy-pallet', orgId, id, accessToken)")
+  })
+
+  it('入库队列读共享写按权限码，删除已选走服务端退回', () => {
     expect(page).not.toContain('无入库处理权限')
     expect(page).toContain('window.desktop.inbound.list(orgId, token)')
     const remove = slice(page, 'const removeItems = (ids: string[]) => {', 'const syncMyPallet')

@@ -415,6 +415,7 @@ contextBridge.exposeInMainWorld('desktop', {
     delist: (orgId: string, id: string, reason: string, accessToken: string): Promise<SupplyWarehouseProduct> => ipcRenderer.invoke('warehouse:delist', orgId, id, reason, accessToken),
     restore: (orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct> => ipcRenderer.invoke('warehouse:restore', orgId, id, accessToken),
     setRegion: (orgId: string, id: string, region: string, accessToken: string): Promise<SupplyWarehouseProduct> => ipcRenderer.invoke('warehouse:set-region', orgId, id, region, accessToken),
+    copyPallet: (orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('warehouse:copy-pallet', orgId, id, accessToken),
     deleteProduct: (id: string, accessToken: string): Promise<SupplyWarehouseProduct[]> => ipcRenderer.invoke('warehouse:delete-product', id, accessToken),
     returnPreferred: (orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct> => ipcRenderer.invoke('warehouse:return-preferred', orgId, id, accessToken),
     download: (orgId: string, warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload> => ipcRenderer.invoke('warehouse:download', orgId, warehouseProductId, accessToken),

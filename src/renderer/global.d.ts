@@ -356,6 +356,7 @@ declare global {
         delist(orgId: string, id: string, reason: string, accessToken: string): Promise<SupplyWarehouseProduct>
         restore(orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct>
         setRegion(orgId: string, id: string, region: string, accessToken: string): Promise<SupplyWarehouseProduct>
+        copyPallet(orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]>
         deleteProduct(id: string, accessToken: string): Promise<SupplyWarehouseProduct[]>
         returnPreferred(orgId: string, id: string, accessToken: string): Promise<SupplyWarehouseProduct>
         download(orgId: string, warehouseProductId: string, accessToken: string): Promise<SupplyProductDownload>
