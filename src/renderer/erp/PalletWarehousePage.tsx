@@ -457,7 +457,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     if (!caps?.canEdit) return
     if (!window.confirm('确认驳回该产品？驳回后不写入正式入库与货盘仓库。')) return
     void runWithSessionRetry(token => window.desktop.inbound.reject(orgId, id, token))
-      .then(list => { setInboundItems(list); setInboundNotice(''); setInboundOk('已驳回') })
+      .then(list => { setInboundItems(list); setInboundNotice(''); setInboundOk('已驳回，商品已打回采集候选') })
       .catch(reason => failInbound(reason, '驳回'))
   }
 

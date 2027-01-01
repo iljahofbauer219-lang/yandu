@@ -12,11 +12,6 @@ export function isPendingInboundForWarehouse(item: InboundProcessingItem, wareho
   return item.status === 'PENDING' && targetWarehouseOf(item) === warehouseCode
 }
 
-/** 队列行是否属于指定目标仓的已退回共享池：只看 status==='REJECTED' 与目标仓码，不限 origin */
-export function isRejectedInboundForWarehouse(item: InboundProcessingItem, warehouseCode: string): boolean {
-  return item.status === 'REJECTED' && targetWarehouseOf(item) === warehouseCode
-}
-
 function mapInboundToReviewRow(item: InboundProcessingItem, warehouseCode: SupplyWarehouseProduct['warehouseCode']): SupplyReviewProduct {
   const snap = item.snapshot
   return {
@@ -49,9 +44,9 @@ function mapInboundToReviewRow(item: InboundProcessingItem, warehouseCode: Suppl
 }
 
 /**
- * 合并指定仓正式仓 ACTIVE、共享入库队列 PENDING 与队列 REJECTED 为去重并集（当前数量随数据实时变化，禁止写死常数）。
- * 排列顺序：正式仓 ACTIVE → 队列 PENDING → 队列 REJECTED；
- * 去重优先级：①非空 sourceUrl（trim 后相等视为同一商品，ACTIVE 优先于 PENDING、PENDING 优先于 REJECTED）；②非空 selectionId 辅助去重。
+ * 合并指定仓正式仓 ACTIVE 与共享入库队列 PENDING 为去重并集（当前数量随数据实时变化，禁止写死常数）。
+ * 驳回即真打回采集候选（队列行删除），故并集不含 REJECTED；排列顺序：正式仓 ACTIVE → 队列 PENDING；
+ * 去重优先级：①非空 sourceUrl（trim 后相等视为同一商品，ACTIVE 优先于 PENDING）；②非空 selectionId 辅助去重。
  */
 export function mergeSharedPoolReviewRows(
   warehouseCode: SupplyWarehouseProduct['warehouseCode'] | string,
@@ -70,23 +65,21 @@ export function mergeSharedPoolReviewRows(
     if (item.selectionId) seenSelectionIds.add(item.selectionId)
   }
 
-  for (const status of ['PENDING', 'REJECTED'] as const) {
-    for (const item of inboundItems) {
-      if (item.status !== status || targetWarehouseOf(item) !== warehouseCode) continue
-      const url = normalizeUrl(item.snapshot?.sourceUrl)
-      const selectionId = item.selectionId || ''
-      if (url && seenUrls.has(url)) continue
-      if (selectionId && seenSelectionIds.has(selectionId)) continue
-      merged.push(mapInboundToReviewRow(item, warehouseCode as SupplyWarehouseProduct['warehouseCode']))
-      if (url) seenUrls.add(url)
-      if (selectionId) seenSelectionIds.add(selectionId)
-    }
+  for (const item of inboundItems) {
+    if (item.status !== 'PENDING' || targetWarehouseOf(item) !== warehouseCode) continue
+    const url = normalizeUrl(item.snapshot?.sourceUrl)
+    const selectionId = item.selectionId || ''
+    if (url && seenUrls.has(url)) continue
+    if (selectionId && seenSelectionIds.has(selectionId)) continue
+    merged.push(mapInboundToReviewRow(item, warehouseCode as SupplyWarehouseProduct['warehouseCode']))
+    if (url) seenUrls.add(url)
+    if (selectionId) seenSelectionIds.add(selectionId)
   }
 
   return merged
 }
 
-/** 指定平台共享池已占用的 sourceUrl 全集（正式仓 ACTIVE ∪ 共享队列 PENDING ∪ 队列 REJECTED），供采集候选按 sourceUrl 去重 */
+/** 指定平台共享池已占用的 sourceUrl 全集（正式仓 ACTIVE ∪ 共享队列 PENDING），供采集候选按 sourceUrl 去重；驳回已打回候选故不含 REJECTED */
 export function collectSharedPoolSourceUrls(
   warehouseCode: string,
   warehouseProducts: SupplyWarehouseProduct[],
@@ -99,7 +92,7 @@ export function collectSharedPoolSourceUrls(
     if (url) urls.add(url)
   }
   for (const item of inboundItems) {
-    if (item.status !== 'PENDING' && item.status !== 'REJECTED') continue
+    if (item.status !== 'PENDING') continue
     if (targetWarehouseOf(item) !== warehouseCode) continue
     const url = normalizeUrl(item.snapshot?.sourceUrl)
     if (url) urls.add(url)

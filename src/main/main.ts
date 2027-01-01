@@ -3839,13 +3839,6 @@ ipcMain.handle('inbound:reject', async (_event, orgId: string, id: string, acces
   database.syncInboundCache(items)
   return items
 })
-ipcMain.handle('inbound:reopen', async (_event, orgId: string, id: string, accessToken: string) => {
-  if (!database) throw new Error('数据库尚未初始化')
-  await requireInboundEditPermission(accessToken)
-  const items = await workflowOf().reopenInbound(orgId, accessToken, id)
-  database.syncInboundCache(items)
-  return items
-})
 ipcMain.handle('inbound:return', async (_event, orgId: string, warehouseProductId: string, accessToken: string) => {
   if (!database) throw new Error('数据库尚未初始化')
   await requireInboundEditPermission(accessToken)

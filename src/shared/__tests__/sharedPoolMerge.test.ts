@@ -89,20 +89,20 @@ describe('mergeSharedPoolReviewRows 大健云仓共享池合并', () => {
     expect(mergeSharedPoolReviewRows('GIGACLOUD', active, queue)).toHaveLength(1)
   })
 
-  it('纳入目标仓码匹配的 PENDING 与 REJECTED 队列项（顺序 ACTIVE→PENDING→REJECTED），排除 CONFIRMED 与其它仓队列行', () => {
+  it('纳入目标仓码匹配的 PENDING 队列项（顺序 ACTIVE→PENDING），REJECTED 已打回候选不入并集，排除 CONFIRMED 与其它仓队列行', () => {
     const queue = [
       makeQueue('r1', 'https://www.gigab2b.com/p/r1', { status: 'REJECTED' }),
       makeQueue('c1', 'https://www.gigab2b.com/p/c1', { status: 'CONFIRMED' }),
       makeQueue('p1', 'https://www.gigab2b.com/p/p1'),
-      makeQueue('w1', 'https://1688.example/p/w1', { status: 'REJECTED', snapshot: { ...makeQueue('w1', '').snapshot, warehouseCode: '1688', platformCode: '1688' } })
+      makeQueue('w1', 'https://1688.example/p/w1', { snapshot: { ...makeQueue('w1', '').snapshot, warehouseCode: '1688', platformCode: '1688' } })
     ]
     const active = [makeActive('a1', 'https://www.gigab2b.com/p/a1')]
     const merged = mergeSharedPoolReviewRows('GIGACLOUD', active, queue)
-    expect(merged.map(item => item.id)).toEqual(['a1', 'p1', 'r1'])
-    expect(merged[2]?.pendingInboundItem?.status).toBe('REJECTED')
+    expect(merged.map(item => item.id)).toEqual(['a1', 'p1'])
+    expect(merged.every(item => item.pendingInboundItem?.status !== 'REJECTED')).toBe(true)
   })
 
-  it('同 sourceUrl 或 selectionId 冲突时去重优先级 ACTIVE > PENDING > REJECTED', () => {
+  it('同 sourceUrl 或 selectionId 冲突时去重优先级 ACTIVE > PENDING，REJECTED 行始终不入并集', () => {
     const url = 'https://www.gigab2b.com/p/dup-priority'
     const merged1 = mergeSharedPoolReviewRows('GIGACLOUD', [], [
       makeQueue('r1', url, { status: 'REJECTED' }),
@@ -118,6 +118,9 @@ describe('mergeSharedPoolReviewRows 大健云仓共享池合并', () => {
     expect(merged2).toHaveLength(1)
     expect(merged2[0]?.id).toBe('a1')
     expect(merged2[0]?.pendingInboundItem).toBeUndefined()
+
+    const merged3 = mergeSharedPoolReviewRows('GIGACLOUD', [], [makeQueue('r3', url, { status: 'REJECTED' })])
+    expect(merged3).toHaveLength(0)
   })
 
   it('队列快照字段映射到卡片视图模型并保留 pendingInboundItem 标记与原引用', () => {
@@ -146,7 +149,7 @@ describe('mergeSharedPoolReviewRows 大健云仓共享池合并', () => {
 })
 
 describe('collectSharedPoolSourceUrls 候选共享池去重集合', () => {
-  it('收录目标仓 ACTIVE、PENDING 与 REJECTED 队列 sourceUrl（trim 归一），不含 CONFIRMED 或其它仓', () => {
+  it('收录目标仓 ACTIVE 与 PENDING 队列 sourceUrl（trim 归一），REJECTED 已打回候选不再占用，不含 CONFIRMED 或其它仓', () => {
     const active = [
       makeActive('a1', 'https://www.gigab2b.com/p/a1'),
       makeActive('l1', 'https://detail.1688.com/l1', { warehouseCode: '1688' })
@@ -159,9 +162,9 @@ describe('collectSharedPoolSourceUrls 候选共享池去重集合', () => {
     const urls = collectSharedPoolSourceUrls('GIGACLOUD', active, queue)
     expect(urls.has('https://www.gigab2b.com/p/a1')).toBe(true)
     expect(urls.has('https://www.gigab2b.com/p/q1')).toBe(true)
-    expect(urls.has('https://www.gigab2b.com/p/rejected')).toBe(true)
+    expect(urls.has('https://www.gigab2b.com/p/rejected')).toBe(false)
     expect(urls.has('https://www.gigab2b.com/p/confirmed')).toBe(false)
     expect(urls.has('https://detail.1688.com/l1')).toBe(false)
-    expect(urls.size).toBe(3)
+    expect(urls.size).toBe(2)
   })
 })

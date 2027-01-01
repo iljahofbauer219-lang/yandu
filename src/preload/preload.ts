@@ -447,7 +447,6 @@ contextBridge.exposeInMainWorld('desktop', {
     reedit: (orgId: string, id: string, snapshot: InboundSnapshot, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:reedit', orgId, id, snapshot, accessToken),
     confirm: (orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:confirm', orgId, id, accessToken),
     reject: (orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:reject', orgId, id, accessToken),
-    reopen: (orgId: string, id: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:reopen', orgId, id, accessToken),
     return: (orgId: string, warehouseProductId: string, accessToken: string): Promise<InboundProcessingItem[]> => ipcRenderer.invoke('inbound:return', orgId, warehouseProductId, accessToken)
   },
   marketplaceSelections: {

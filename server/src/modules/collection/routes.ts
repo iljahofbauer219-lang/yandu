@@ -649,15 +649,15 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
   app.post('/inbound/:id/reject', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
     const { id } = request.params as { id: string }
     const items = await repoOf(request.currentUser.orgId).rejectInboundQueue(id)
-    await audit(request, 'collection.inbound.reject', 'INBOUND', id, {})
+    await audit(request, 'collection.inbound.reject', 'INBOUND', id, { returnedToCandidates: true })
     return items
   })
 
-  app.post('/inbound/:id/reopen', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
-    const { id } = request.params as { id: string }
-    const items = await repoOf(request.currentUser.orgId).reopenInboundQueue(id)
-    await audit(request, 'collection.inbound.reopen', 'INBOUND', id, {})
-    return items
+  // 存量已驳回队列一次性打回采集候选（主帐号运维口径）：逐行真打回，失败行跳过并返回原因
+  app.post('/inbound/rejected/return-to-candidates', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
+    const result = await repoOf(request.currentUser.orgId).returnRejectedInboundToCandidates()
+    await audit(request, 'collection.inbound.returnRejected', 'INBOUND', request.currentUser.orgId, { returned: result.returned.length, skipped: result.skipped.length })
+    return result
   })
 
   app.post('/inbound/return', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {

@@ -1604,27 +1604,112 @@ export class CollectionRepository {
     })
   }
 
+  /** 驳回＝真打回采集候选：删除优选回联＋恢复/重建共享候选行＋intake 降回 CANDIDATE＋删除队列行，不再滞留 REJECTED */
   async rejectInboundQueue(id: string): Promise<InboundQueueItemView[]> {
     return this.inTx(async repo => {
-      const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId }, select: { id: true } })
+      const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId } })
       if (!row) throw httpError(404, 'INBOUND_NOT_FOUND', '待确认产品不存在')
-      await repo.db.inboundQueueItem.update({ where: { id }, data: { status: 'REJECTED', updatedAt: new Date().toISOString() } })
+      if (row.status === 'CONFIRMED') throw httpError(409, 'INBOUND_REJECT_GATE', '已确认入库的商品请从正式入库退回后再驳回')
+      await repo.returnInboundRowToCandidates(repo, row)
       return repo.listInboundQueue()
     })
   }
 
-  /** 重新送入确认：仅 REJECTED 按原行 id UPDATE 回 PENDING（PENDING 幂等直返，CONFIRMED 拒绝），保留 origin/sourceId/selectionId */
-  async reopenInboundQueue(id: string): Promise<InboundQueueItemView[]> {
+  /** 存量已驳回队列一次性打回采集候选：逐行复用打回原语，单行失败跳过并返回原因，不阻断其余行 */
+  async returnRejectedInboundToCandidates(): Promise<{ items: InboundQueueItemView[]; returned: string[]; skipped: Array<{ id: string; reason: string }> }> {
     return this.inTx(async repo => {
-      const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId }, select: { id: true, status: true } })
-      if (!row) throw httpError(404, 'INBOUND_NOT_FOUND', '待确认产品不存在')
-      if (row.status === 'REJECTED') {
-        await repo.db.inboundQueueItem.update({ where: { id }, data: { status: 'PENDING', updatedAt: new Date().toISOString() } })
-      } else if (row.status !== 'PENDING') {
-        throw httpError(409, 'INBOUND_REOPEN_GATE', '仅已驳回的入库队列项可重新送入确认')
+      const rows = await repo.db.inboundQueueItem.findMany({ where: { orgId: repo.orgId, status: 'REJECTED' } })
+      const returned: string[] = []
+      const skipped: Array<{ id: string; reason: string }> = []
+      for (const row of rows) {
+        try {
+          await repo.returnInboundRowToCandidates(repo, row)
+          returned.push(row.id)
+        } catch (error) {
+          skipped.push({ id: row.id, reason: error instanceof Error ? error.message : '打回失败' })
+        }
       }
-      return repo.listInboundQueue()
+      return { items: await repo.listInboundQueue(), returned, skipped }
     })
+  }
+
+  /** 打回候选共用原语（事务内调用）：回退优选回联、确保共享候选行可见、intake 降回 CANDIDATE、删除队列行释放唯一组合 */
+  private async returnInboundRowToCandidates(repo: CollectionRepository, row: { id: string; selectionId: string; warehouseProductId: string | null; snapshotJson: string }): Promise<void> {
+    const snapshot = parsePayload<Record<string, unknown>>(row.snapshotJson)
+    const sourceUrl = String(snapshot.sourceUrl || '').trim()
+    if (!sourceUrl) throw httpError(400, 'INBOUND_REJECT_GATE', '队列快照缺少来源链接，无法打回采集候选')
+    const warehouseCode = String(snapshot.warehouseCode || snapshot.platformCode || '')
+    const linked = row.warehouseProductId
+      ? await repo.db.supplyWarehouseProduct.findFirst({ where: { id: row.warehouseProductId, orgId: repo.orgId }, select: { status: true } })
+      : await repo.db.supplyWarehouseProduct.findFirst({ where: { orgId: repo.orgId, warehouseCode, sourceUrl }, select: { status: true } })
+    if (linked?.status === 'ACTIVE') throw httpError(409, 'INBOUND_REJECT_GATE', '已入正式仓的商品请先退回入库处理后再驳回')
+    const now = new Date().toISOString()
+    const selection = row.selectionId
+      ? await repo.db.selectionRecord.findFirst({ where: { id: row.selectionId, orgId: repo.orgId }, select: { id: true, taskId: true } })
+      : null
+    // 删除优选回联：正式仓行 selectionId 经 onDelete SetNull 自动解联，商品不再占用优选/共享池排除键
+    if (selection) await repo.db.selectionRecord.deleteMany({ where: { id: selection.id, orgId: repo.orgId } })
+    const candidateRows = await repo.db.supplyCandidate.findMany({ where: { orgId: repo.orgId, url: sourceUrl }, select: { taskId: true } })
+    if (candidateRows.length) {
+      await repo.db.supplyCandidate.updateMany({ where: { orgId: repo.orgId, url: sourceUrl }, data: { deletedAt: null, selected: 0 } })
+    } else {
+      const taskId = selection?.taskId
+        || (await repo.db.selectionTask.findFirst({ where: { orgId: repo.orgId }, orderBy: { createdAt: 'desc' }, select: { id: true } }))?.id
+      if (!taskId) throw httpError(400, 'INBOUND_REJECT_GATE', '组织尚无采集任务归属，无法重建共享候选行')
+      await repo.db.supplyCandidate.create({
+        data: {
+          taskId, orgId: repo.orgId, url: sourceUrl, score: 0, selected: 0, sortOrder: 0,
+          payload: repo.candidatePayloadFromInboundSnapshot(snapshot, sourceUrl, warehouseCode, now) as unknown as Prisma.JsonObject
+        }
+      })
+    }
+    const productId = String(snapshot.itemCode || snapshot.productId || '')
+    const platformCode = warehouseCode || 'GIGACLOUD'
+    const identityKey = repo.intakeIdentity(platformCode, productId, sourceUrl)
+    const intake = await repo.db.productIntakeRegistry.findUnique({ where: { orgId_identityKey: { orgId: repo.orgId, identityKey } }, select: { identityKey: true } })
+    if (intake) {
+      await repo.db.productIntakeRegistry.update({ where: { orgId_identityKey: { orgId: repo.orgId, identityKey } }, data: { lastStage: 'CANDIDATE', candidateDeletedAt: null, lastSeenAt: now } })
+    } else {
+      await repo.registerProductIntake(platformCode, productId, sourceUrl, String(snapshot.title || ''), 'CANDIDATE', now)
+    }
+    await repo.db.inboundQueueItem.delete({ where: { id: row.id } })
+  }
+
+  /** 无候选行时按队列快照重建共享候选 payload（ERP/WAREHOUSE 来源历史行兜底），事实字段尽量保留 */
+  private candidatePayloadFromInboundSnapshot(snapshot: Record<string, unknown>, sourceUrl: string, warehouseCode: string, now: string): CollectedSupplyProduct {
+    const facts = (snapshot.sourceFacts || {}) as Record<string, unknown>
+    const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+    const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+    return {
+      platformCode: warehouseCode || 'GIGACLOUD',
+      productId: text(snapshot.itemCode) || text(snapshot.productId),
+      url: sourceUrl,
+      title: text(snapshot.title),
+      imageUrl: text(snapshot.imageUrl),
+      priceText: text(snapshot.priceText),
+      salesText: text(snapshot.salesText) || text(facts.salesText),
+      shippingFeeText: text(snapshot.shippingFeeText) || text(facts.shippingFeeText) || undefined,
+      sellableInventory: num(snapshot.sellableInventory) ?? num(facts.sellableInventory),
+      gigaIndex: num(snapshot.gigaIndex) ?? num(facts.gigaIndex),
+      gigaIndexText: text(snapshot.gigaIndexText) || text(facts.gigaIndexText) || undefined,
+      collectedAt: text(snapshot.collectedAt) || now,
+      collectedBy: text(snapshot.collectedBy),
+      supplierName: text(snapshot.supplierName),
+      supplierBadges: [],
+      categoryTopRank: null,
+      returnRate: null,
+      networkSalesCount: null,
+      serviceRating: null,
+      serviceDetails: {},
+      dataCompleteness: 0,
+      score: 0,
+      grade: 'C',
+      dimensionScores: {},
+      recommendation: '入库驳回打回候选，待重新优选',
+      riskFlags: [],
+      selected: false,
+      sourceCategory: (facts.sourceCategory as CollectedSupplyProduct['sourceCategory']) || undefined
+    }
   }
 
   /** 单件退回服务端先写：正式仓 ARCHIVED＋队列回 PENDING（含 CONFIRMED 重置），闸门与本地同口径 */
