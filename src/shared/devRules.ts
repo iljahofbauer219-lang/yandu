@@ -8,6 +8,12 @@ export interface DevRuleRegistryEntry {
 }
 
 export const DEV_RULE_REGISTRY: Record<string, DevRuleRegistryEntry> = {
+  'app-global': {
+    pageKey: 'app-global',
+    fileName: 'app-global.md',
+    relativePath: 'docs/dev-rules/app-global.md',
+    label: 'APP 总开发规则'
+  },
   'ebay-title': {
     pageKey: 'ebay-title',
     fileName: 'ebay-title.md',

@@ -1478,10 +1478,11 @@ export function App() {
   const collectRuleScopeOptions=isCollectPublicRuleKey(pagePublicDevRuleKey)?[{pageKey:pagePublicDevRuleKey!,label:'当前页公共规则'},...COLLECT_PLATFORM_RULE_OPTIONS.map(o=>({pageKey:o.pageKey,label:o.label}))]:undefined
   const systemAdminRuleScopeOptions=page==='system-admin'&&pagePublicDevRuleKey?SYSTEM_ADMIN_RULE_OPTIONS:undefined
   const ebayCloudRuleScopeOptions=pagePublicDevRuleKey&&EBAY_CLOUD_SYNC_PAGE_KEYS.has(pagePublicDevRuleKey)?[{pageKey:pagePublicDevRuleKey,label:'当前页规则'},...EBAY_CLOUD_SYNC_RULE_OPTIONS]:undefined
-  const devRuleScopeOptions=collectRuleScopeOptions??systemAdminRuleScopeOptions??ebayCloudRuleScopeOptions
+  const [pinnedDevRuleKey,setPinnedDevRuleKey]=useState<string|null>(null)
+  const devRuleScopeOptions=pinnedDevRuleKey?undefined:(collectRuleScopeOptions??systemAdminRuleScopeOptions??ebayCloudRuleScopeOptions)
   const defaultDevRuleKey=collectRuleScopeOptions?resolveCollectPlatformRuleKey(supplyGroup)??pagePublicDevRuleKey:pagePublicDevRuleKey
   const [devRuleScopeChoice,setDevRuleScopeChoice]=useState<{baseKey:string|null;pageKey:string}|null>(null)
-  const activeDevRuleKey=devRuleScopeChoice&&devRuleScopeChoice.baseKey===pagePublicDevRuleKey?devRuleScopeChoice.pageKey:defaultDevRuleKey
+  const activeDevRuleKey=pinnedDevRuleKey??(devRuleScopeChoice&&devRuleScopeChoice.baseKey===pagePublicDevRuleKey?devRuleScopeChoice.pageKey:defaultDevRuleKey)
   const handleDevRuleScopeChange=useCallback((pageKey:string)=>{setDevRuleScopeChoice({baseKey:pagePublicDevRuleKey,pageKey})},[pagePublicDevRuleKey])
   const devRuleLoadSeqRef=useRef(0)
   const loadDevRule=useCallback(async(pageKey:string)=>{
@@ -2787,7 +2788,7 @@ export function App() {
 
   return <div className="app-shell">
     <UpdateStatusPill />
-    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>{setDevRuleScopeChoice(null);setDevRuleModalOpen(false)}} ruleOptions={devRuleScopeOptions} onPageKeyChange={devRuleScopeOptions?handleDevRuleScopeChange:undefined} />
+    <DevRuleModal open={devRuleModalOpen} pageKey={activeDevRuleKey} pageLabel={activeDevRuleKey?DEV_RULE_REGISTRY[activeDevRuleKey]?.label??'':''} markdown={devRuleContent} loading={devRuleLoading} error={devRuleError} onSaveSection={saveDevRuleSection} onAppend={appendDevRule} onOptimize={optimizeDevRule} onReload={()=>{if(activeDevRuleKey)void loadDevRule(activeDevRuleKey)}} onClose={()=>{setDevRuleScopeChoice(null);setPinnedDevRuleKey(null);setDevRuleModalOpen(false)}} ruleOptions={devRuleScopeOptions} onPageKeyChange={devRuleScopeOptions?handleDevRuleScopeChange:undefined} />
     {updateHint && <div className="update-pill update-pill--info" role="status" aria-live="polite">
       <span>{updateHint}</span>
       <button type="button" className="update-pill-close" aria-label="关闭提示" onClick={() => setUpdateHint('')}>×</button>
@@ -2835,6 +2836,7 @@ export function App() {
           setPage(resolveSectionTarget(item.page,sectionMemoryRef.current,candidate=>pageAllowed(candidate as AppPage)) as AppPage)
         }} />)}
       </nav>
+      {profile?.isOwner&&<button type="button" className="sidebar-dev-rule-entry" title="APP 总开发规则" onClick={()=>{setDevRuleScopeChoice(null);setPinnedDevRuleKey('app-global');setDevRuleModalOpen(true)}}><span className="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span><span className="nav-label">开发规则</span></button>}
     </aside>
 
     <main>

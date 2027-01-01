@@ -86,6 +86,7 @@
 | `catalog` | 货盘采集 → 目录管理（`page='catalog'`，组件 `CatalogManager`，从 1688/大健云仓货盘工作台「目录管理」进入） | `docs/dev-rules/catalog.md` |
 | `publishing` | AI发布工作台（`page='publishing'`，组件 `PublishingWorkspace`，从入库/采购页「查看AI发布」等入口进入） | `docs/dev-rules/publishing.md` |
 | `ebay-cloud-sync` | AI跨境（eBay平台）（`page='ebay'`）→ 跨机云同步总纲（9 个 eBay 业务页同读公共约束，弹窗内下拉切换或 `subTab='cloud-sync'` 映射） | `docs/dev-rules/ebay-cloud-sync.md` |
+| `app-global` | APP 全局总规则（左侧栏底部固定「开发规则」入口，仅 `profile?.isOwner` 可见，弹窗 pinned 打开 `app-global`，含跨栏目主链路、云同步、组织权限与密钥、会话浏览器与规则维护关联约束；不绑定具体栏目 `page`） | `docs/dev-rules/app-global.md` |
 
 ## 常用校验命令
 
