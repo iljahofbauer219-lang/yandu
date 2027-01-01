@@ -68,14 +68,16 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     expect(html).not.toContain('<textarea')
   })
 
-  it('有规则页按 ## 渲染独立规则卡，每卡有输入优化与保存本卡，底部有新增规则框与输入优化', () => {
+  it('有规则页按 ## 渲染独立规则卡默认预览态（每卡有编辑本卡），底部新增规则框保留编辑框与输入优化', () => {
     const html = renderToStaticMarkup(<DevRuleModal {...baseProps} />)
     expect(html).toContain('docs/dev-rules/ebay-title.md')
     expect(html.split('class="dev-rule-card"').length - 1).toBe(2)
     expect(html).toContain('正文一')
     expect(html).toContain('正文二')
-    expect(html.split('>输入优化</button>').length - 1).toBe(3)
-    expect(html).toContain('保存本卡')
+    expect(html.split('class="dev-rule-preview"').length - 1).toBe(2)
+    expect(html.split('>编辑本卡</button>').length - 1).toBe(2)
+    expect(html.split('>输入优化</button>').length - 1).toBe(1)
+    expect(html).not.toContain('>保存本卡</button>')
     expect(html).toContain('新增规则')
     expect(html).toContain('添加规则')
     const closed = renderToStaticMarkup(<DevRuleModal {...baseProps} open={false} />)

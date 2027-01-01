@@ -96,6 +96,9 @@ describe('货盘开发规则弹窗平台下拉切换', () => {
     expect(container.textContent).toContain('docs/dev-rules/collect-platform-saleyee.md')
     expect(container.textContent).toContain('collect-platform-saleyee 正文一')
 
+    const editBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '编辑本卡') as HTMLButtonElement
+    expect(editBtn).toBeDefined()
+    await act(async () => { editBtn.click() })
     const textarea = container.querySelector('textarea[aria-label="规则1内容"]') as HTMLTextAreaElement
     const taSetter = Object.getOwnPropertyDescriptor((domWindow as unknown as { HTMLTextAreaElement: { prototype: object } }).HTMLTextAreaElement.prototype, 'value')!.set!
     await act(async () => {
@@ -110,6 +113,8 @@ describe('货盘开发规则弹窗平台下拉切换', () => {
     expect(container.textContent).not.toContain('未保存的赛盈草稿改动')
     expect((container.querySelector('select[aria-label="规则范围"]') as HTMLSelectElement).value).toBe('collect-platform-gigacloud')
 
+    const editBtnAfterSwitch = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '编辑本卡') as HTMLButtonElement
+    await act(async () => { editBtnAfterSwitch.click() })
     const saveBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '保存本卡') as HTMLButtonElement
     expect(saveBtn.disabled).toBe(true)
 

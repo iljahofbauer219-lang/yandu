@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { DEV_RULE_REGISTRY, devRuleErrorMessage } from '../shared/devRules'
 import { parseDevRuleSections } from '../shared/devRuleSections'
+import DevRulePreview from './DevRulePreview'
 
 export interface DevRuleModalProps {
   open: boolean
@@ -33,9 +34,11 @@ export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loadi
   const [newBody, setNewBody] = useState('')
   const [addingNew, setAddingNew] = useState(false)
   const [localError, setLocalError] = useState('')
+  const [editingIndices, setEditingIndices] = useState<Record<number, boolean>>({})
 
   useEffect(() => {
     setDrafts({})
+    setEditingIndices({})
     setNewTitle('')
     setNewBody('')
     setLocalError('')
@@ -81,6 +84,11 @@ export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loadi
     try {
       await onSaveSection(index, heading.trim(), body.trim())
       setDrafts(prev => {
+        const next = { ...prev }
+        delete next[index]
+        return next
+      })
+      setEditingIndices(prev => {
         const next = { ...prev }
         delete next[index]
         return next
@@ -132,7 +140,7 @@ export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loadi
           </div>
         ) : (
           <>
-            <div className="dev-rule-modal-hint">每个「##」章节是一张独立规则卡；「保存本卡」只更新该章节，「输入优化」只回填编辑框、确认后再保存。</div>
+            <div className="dev-rule-modal-hint">每个「##」章节是一张独立规则卡，默认展示排版预览；点「编辑本卡」修改正文后「保存本卡」只更新该章节。</div>
             {error ? <p className="dev-rule-error" role="alert">{error}</p> : null}
             {localError ? <p className="dev-rule-error" role="alert">{localError}</p> : null}
             <div className="dev-rule-modal-body">
@@ -146,19 +154,30 @@ export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loadi
                     const dirty = curHeading !== sec.heading || curBody !== sec.body
                     const isSaving = savingIndex === sec.index
                     const isOptimizing = optimizingKey === String(sec.index)
+                    const isEditing = Boolean(editingIndices[sec.index])
                     return (
-                      <article key={sec.index} className="dev-rule-card">
+                      <article key={sec.index} className={`dev-rule-card${isEditing ? ' editing' : ''}`}>
                         <header className="dev-rule-card-header">
                           <span className="dev-rule-card-badge">规则 {sec.index + 1}</span>
-                          <input className="dev-rule-card-title" aria-label={`规则${sec.index + 1}标题`} value={curHeading} onChange={event => patchDraft(sec.index, { heading: event.target.value })} />
+                          {isEditing
+                            ? <input className="dev-rule-card-title" aria-label={`规则${sec.index + 1}标题`} value={curHeading} onChange={event => patchDraft(sec.index, { heading: event.target.value })} />
+                            : <h4 className="dev-rule-card-view-title">{curHeading}</h4>}
+                          {isEditing
+                            ? <span className="dev-rule-editing-tag">编辑中</span>
+                            : <button type="button" className="dev-rule-edit-toggle" onClick={() => setEditingIndices(prev => ({ ...prev, [sec.index]: true }))}>编辑本卡</button>}
                         </header>
-                        <textarea className="dev-rule-card-editor" aria-label={`规则${sec.index + 1}内容`} rows={editorRows(curBody)} value={curBody} spellCheck={false} onChange={event => patchDraft(sec.index, { body: event.target.value })} />
+                        {isEditing
+                          ? <textarea className="dev-rule-card-editor" aria-label={`规则${sec.index + 1}内容`} rows={editorRows(curBody)} value={curBody} spellCheck={false} onChange={event => patchDraft(sec.index, { body: event.target.value })} />
+                          : <DevRulePreview body={curBody} />}
                         <footer className="dev-rule-card-footer">
                           <span className="dev-rule-card-status">{isSaving ? '正在保存…' : isOptimizing ? '正在输入优化…' : dirty ? '有未保存修改' : '已保存'}</span>
-                          <div className="dev-rule-card-actions">
-                            <button type="button" onClick={() => void runOptimize(String(sec.index), curBody, text => patchDraft(sec.index, { heading: curHeading, body: text }))} disabled={Boolean(optimizingKey) || isSaving || !curBody.trim()}>输入优化</button>
-                            <button type="button" className="primary" onClick={() => void saveCard(sec.index, curHeading, curBody)} disabled={!dirty || isSaving || savingIndex !== null || Boolean(optimizingKey)}>保存本卡</button>
-                          </div>
+                          {isEditing && (
+                            <div className="dev-rule-card-actions">
+                              <button type="button" onClick={() => setEditingIndices(prev => ({ ...prev, [sec.index]: false }))} disabled={isSaving}>返回预览</button>
+                              <button type="button" onClick={() => void runOptimize(String(sec.index), curBody, text => patchDraft(sec.index, { heading: curHeading, body: text }))} disabled={Boolean(optimizingKey) || isSaving || !curBody.trim()}>输入优化</button>
+                              <button type="button" className="primary" onClick={() => void saveCard(sec.index, curHeading, curBody)} disabled={!dirty || isSaving || savingIndex !== null || Boolean(optimizingKey)}>保存本卡</button>
+                            </div>
+                          )}
                         </footer>
                       </article>
                     )
@@ -183,7 +202,7 @@ export default function DevRuleModal({ open, pageKey, pageLabel, markdown, loadi
             <footer className="dev-rule-modal-footer">
               <span className="dev-rule-dirty-state">共 {sections.length} 条规则卡 · 文件头说明固定保留</span>
               <div className="dev-rule-footer-actions">
-                <button type="button" onClick={() => { setDrafts({}); setLocalError(''); onReload() }} disabled={loading || savingIndex !== null}>重新读取</button>
+                <button type="button" onClick={() => { setDrafts({}); setEditingIndices({}); setLocalError(''); onReload() }} disabled={loading || savingIndex !== null}>重新读取</button>
                 <button type="button" onClick={onClose}>关闭</button>
               </div>
             </footer>
