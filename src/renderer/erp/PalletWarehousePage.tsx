@@ -5,8 +5,9 @@
  * 入库处理 tab = 本地待确认队列（inbound_processing_items）：选品审批与服务器采集池双 intake；
  * 确认入库双写正式入库与货盘存放（spec 2026-09-29-inbound-gate-before-warehouse）。
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from '../panel-collapse'
+import { PageVisibilityContext } from '../PageFrame'
 import type { DelistedPalletItem, InboundProcessingItem, InboundSnapshot, PalletWarehouseItem, SupplyProductDownload } from '../../shared/contracts'
 import { fetchErpCapabilities, type ErpCapabilities } from './erpApi'
 import { describeDesktopError } from '../../shared/desktopErrorText'
@@ -281,6 +282,14 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     if (hubTab !== '入库处理') return
     void reloadInbound()
   }, [hubTab])
+
+  const pageVisible = useContext(PageVisibilityContext)
+  const prevVisibleRef = useRef(pageVisible)
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current
+    prevVisibleRef.current = pageVisible
+    if (!wasVisible && pageVisible && hubTab === '入库处理') void reloadInbound()
+  }, [pageVisible, hubTab])
 
   const removeItems = (ids: string[]) => {
     if (!caps?.canEdit) return

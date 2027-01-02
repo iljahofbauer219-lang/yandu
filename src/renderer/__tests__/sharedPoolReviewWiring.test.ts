@@ -82,6 +82,8 @@ describe('正式入库直入正式仓口径 · 源码接线与规则守卫', () 
     expect(palletPage).not.toContain('确认驳回该产品？驳回后不写入正式入库与货盘仓库。')
     expect(palletPage).toContain('确认驳回该次抄送？商品仍保留在正式入库，可稍后重新抄送。')
     expect(palletPage).toContain('已驳回该次抄送，商品保留在正式入库，可点击重新抄送')
+    expect(palletPage).toContain('const pageVisible = useContext(PageVisibilityContext)')
+    expect(palletPage).toContain("if (!wasVisible && pageVisible && hubTab === '入库处理') void reloadInbound()")
   })
 
   it('PalletWarehousePage 保留默认初始页签、session 记忆与切 tab 重置契约', () => {
