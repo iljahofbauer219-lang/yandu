@@ -51,3 +51,17 @@ export function platformDomainsForCode(code: string): string[] {
 export function hostAllowedForDomains(host: string, domains: string[]): boolean {
   return domains.some(domain => host === domain || host.endsWith(`.${domain}`))
 }
+
+/** 货盘页签链接归属：本货盘登记域（含子域）留本货盘，跨货盘/外部/非法链接转通用浏览器；无 group 或未登记平台返回 null（不启用货盘闸） */
+export function palletNavigationTarget(url: string, group?: string): 'own' | 'general' | null {
+  if (!group) return null
+  const domains = platformDomainsForCode(group)
+  if (!domains.length) return null
+  try {
+    const { protocol, hostname } = new URL(url)
+    if (!['http:', 'https:'].includes(protocol)) return 'general'
+    return hostAllowedForDomains(hostname, domains) ? 'own' : 'general'
+  } catch {
+    return 'general'
+  }
+}

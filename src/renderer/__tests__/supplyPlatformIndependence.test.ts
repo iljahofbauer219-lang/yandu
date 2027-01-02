@@ -47,7 +47,7 @@ describe('货盘采集平台独立：页签组/会话/凭据接线守卫', () =>
     expect(workspaceSource).toContain('group?: string')
     expect(workspaceSource).toContain('supplySessionPartitionForUrl(url)')
     expect(workspaceSource).toContain('group: tab.group')
-    expect(workspaceSource).toContain('async openTab(platform: Platform, url: string, initialTitle?: string, group?: string)')
+    expect(workspaceSource).toContain('async openTab(platform: Platform, url: string, initialTitle?: string, group?: string, activate = true)')
     expect(workspaceSource).toContain("async newTab(platform: 'web' | 'ie' = 'web', group?: string)")
   })
 })

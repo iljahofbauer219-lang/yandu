@@ -43,3 +43,9 @@
 - 全集与切片边界：过滤后的原列表数组保持完整全集供计数与空态判断，仅商品卡片/表格行渲染改用切片数组（不再一次挂载全部商品节点）；切 tab、切目录/地区/筛选、改搜索词或改每页条数均回第 1 页，数据减少致页码越界由切片纯函数自动收敛到有效页；手动翻页/跳页后平滑滚动回列表区块顶部（弹窗内嵌列表滚动对应容器即可）。
 - 勾选与全选（并存更新旧全选口径）：有商品勾选的列表「全选」只勾当前页切片、翻页保留已选、批量条显示已选总数并提供清空，全选按钮文案改为「全选当前页」（或保留原入口文案并配 `aria-label`/提示明确当前页口径）；切 tab、跨筛选、跨类目切换仍按各页既有清理逻辑收敛勾选，不得把其它筛选范围的不可见项误提交批量操作。各列表存储键：`collect-tasks-preview`。
 - 预采集跨页保留的合规收敛（保障第 3 节 L27「不得把已过滤掉的 URL 塞进确认请求」）：同一 `query` 过滤结果内翻页保留 `previewSelectedUrls`；当搜索词 `query` 或任务预览对象变化导致已勾选项不再属于过滤后全集 `visiblePreviewItems` 时，必须从 `previewSelectedUrls` 剔除这些不可见 URL（或整体重置非插件选中集），确认入参 `selectedUrls` 不得混入被筛掉的键；插件项既有恒选/不可取消逻辑保持原状。
+
+## 6. 货盘浏览器按平台隔离与跨域转通用
+
+1. **适用场景**：采集浏览器货盘页签（`platform='web'` 且带 `group`）的开页与页内导航。必须：window-open 新页签继承原 `group` 留在本货盘页签组；链接归属经 `palletNavigationTarget` 按平台登记域（`platformDomainsForCode`，含子域）判定；货盘页签写入 `tab.domains` 锁定地址栏（`navigate` 复用 domains 闸，跨平台域名抛「当前标签只允许访问对应平台域名」）。
+2. **跨域转通用**：其它货盘/外部/非 http(s) 链接一律转 IE浏览 通用页签（`openTab('ie', url, undefined, undefined, false)` 非激活开页），不得占用货盘页签、不得抢占当前货盘视图；禁止回退 `isAllowedUrl('web')` 全放行开无组页签的旧路径（曾致开页进错货盘浏览器）。
+3. **边界**：赛盈 6 地区码各自保留 `group` 页签归属并共享 `saleyee.com` 会话罐（拆罐须用户确认）；GIGACLOUD/1688 的 `'1688'` 平台视图路径不受本闸影响；无 `group` 或未登记平台不启用货盘闸，走原白名单零回归。守卫 `BrowserWorkspace.palletIsolation.test.ts`、`palletNavigationTarget.test.ts` 锁定上述接线与判定。

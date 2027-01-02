@@ -213,7 +213,7 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      const paginationSectionCounts: Record<string, number> = { 'collect-tasks': 5, 'collect-candidates': 6, 'collect-selection': 6, 'collect-comparison': 5, 'collect-review': 6, 'collect-eliminated': 6, 'my-pallet-all': 6, 'my-pallet-region': 6, 'my-pallet-delisted': 5, 'warehouse-inbound': 8, 'warehouse-all': 11, 'warehouse-region': 6, 'warehouse-new': 6, 'warehouse-delisted': 6, 'employee-researcher': 5, 'employee-listing': 5, 'employee-guardian': 5, 'system-admin-members': 10, 'system-admin-crawler': 6 }
+      const paginationSectionCounts: Record<string, number> = { 'collect-tasks': 6, 'collect-candidates': 6, 'collect-selection': 6, 'collect-comparison': 5, 'collect-review': 6, 'collect-eliminated': 6, 'my-pallet-all': 6, 'my-pallet-region': 6, 'my-pallet-delisted': 5, 'warehouse-inbound': 8, 'warehouse-all': 11, 'warehouse-region': 6, 'warehouse-new': 6, 'warehouse-delisted': 6, 'employee-researcher': 5, 'employee-listing': 5, 'employee-guardian': 5, 'system-admin-members': 10, 'system-admin-crawler': 6 }
       expect(doc.match(/^## /gm)).toHaveLength(paginationSectionCounts[key] ?? 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)

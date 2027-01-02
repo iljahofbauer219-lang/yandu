@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 import { app, BaseWindow, BrowserWindow, WebContentsView, clipboard, type Cookie, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
 import { AMAZON_LISTING_EVIDENCE_SCRIPT, AMAZON_REVIEW_EVIDENCE_SCRIPT, AMAZON_SAMPLES_SCRIPT, type AmazonListingEvidence, type AmazonMarketSample, type AmazonReviewEvidence } from '../../shared/amazonScraper'
 import { matchSellableInventoryText } from '../../shared/sellableInventory'
-import { supplySessionPartitionForUrl, supplyPartitionForGroup, platformDomainsForCode, hostAllowedForDomains, PALLET_HOME_URLS } from '../../shared/supplyPlatformSessions'
+import { supplySessionPartitionForUrl, supplyPartitionForGroup, platformDomainsForCode, hostAllowedForDomains, PALLET_HOME_URLS, palletNavigationTarget } from '../../shared/supplyPlatformSessions'
 import { adapterForHost, adapterForCode, buildCollectorScript, buildRegistryExtractScript } from '../../shared/collectorAdapters'
 import { collectorBadgeAnchor, collectorBadgeCss, collectorBadgeState, collectorBadgeView, collectorEffectiveCollected, COLLECTOR_BADGE_CSS } from '../../shared/collectorBadge'
 import { buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../../shared/ebayListingTarget'
@@ -5167,7 +5167,12 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     return `persist:${platform}`
   }
 
-  async openTab(platform: Platform, url: string, initialTitle?: string, group?: string) {
+  // 跨货盘/外部链接转 IE浏览 通用页签：不占货盘页签、不抢占当前货盘视图
+  private openInGeneralBrowser(url: string) {
+    void this.openTab('ie', url, undefined, undefined, false).catch(reason => console.warn('[browser] 跨域链接转通用浏览器失败:', reason))
+  }
+
+  async openTab(platform: Platform, url: string, initialTitle?: string, group?: string, activate = true) {
     this.assertTabCapacity(platform)
     if (!this.isAllowedUrl(platform, url)) throw new Error('链接不属于当前平台，已阻止打开')
     let targetUrl = url
@@ -5205,12 +5210,19 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
 
     const tab: DetailTab = { id, platform, title: initialTitle || (platform === 'ozon' ? 'Ozon 详情' : platform === 'web' || platform === 'ie' ? '新标签页' : '1688 搜款'), view, generic: platform === 'web' || platform === 'ie', group }
     this.detailTabs.set(id, tab)
+    const ownDomains = platform === 'web' && group ? platformDomainsForCode(group) : []
+    if (ownDomains.length) tab.domains = ownDomains
     view.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
-      if (this.isAllowedUrl(platform, nextUrl)) void this.openTab(platform, nextUrl)
+      const disposition = palletNavigationTarget(nextUrl, platform === 'web' ? group : undefined)
+      if (disposition === 'own') void this.openTab(platform, nextUrl, undefined, group)
+      else if (disposition === 'general') this.openInGeneralBrowser(nextUrl)
+      else if (this.isAllowedUrl(platform, nextUrl)) void this.openTab(platform, nextUrl)
       return { action: 'deny' }
     })
     view.webContents.on('will-navigate', (event, nextUrl) => {
-      if (!this.isAllowedUrl(platform, nextUrl)) event.preventDefault()
+      const disposition = palletNavigationTarget(nextUrl, platform === 'web' ? group : undefined)
+      if (disposition === 'general') { event.preventDefault(); this.openInGeneralBrowser(nextUrl); return }
+      if (disposition !== 'own' && !this.isAllowedUrl(platform, nextUrl)) event.preventDefault()
     })
     const emit = () => {
       if (this.activeTabId === id) this.emitState(platform)
@@ -5230,9 +5242,11 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
       emit()
       this.emitTabs()
     })
-    this.active = platform
-    this.activeTabId = id
-    this.attachView(view)
+    if (activate) {
+      this.active = platform
+      this.activeTabId = id
+      this.attachView(view)
+    }
     this.emitTabs()
     await view.webContents.loadURL(targetUrl)
     return id
@@ -5281,11 +5295,20 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     view.webContents.setUserAgent(view.webContents.getUserAgent().replace(/\sElectron\/[^\s]+/g, '').replace(/\scross-border-sourcing-desktop\/[^\s]+/g, ''))
     const tab: DetailTab = { id, platform, title: '新标签页', view, generic: true, group }
     this.detailTabs.set(id, tab)
+    const ownDomains = platform === 'web' && group ? platformDomainsForCode(group) : []
+    if (ownDomains.length) tab.domains = ownDomains
     view.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
-      if (this.isAllowedUrl(platform, nextUrl)) void this.openTab(platform, nextUrl)
+      const disposition = palletNavigationTarget(nextUrl, platform === 'web' ? group : undefined)
+      if (disposition === 'own') void this.openTab(platform, nextUrl, undefined, group)
+      else if (disposition === 'general') this.openInGeneralBrowser(nextUrl)
+      else if (this.isAllowedUrl(platform, nextUrl)) void this.openTab(platform, nextUrl)
       return { action: 'deny' }
     })
-    view.webContents.on('will-navigate', (event, url) => { if (!this.isAllowedUrl(platform, url)) event.preventDefault() })
+    view.webContents.on('will-navigate', (event, nextUrl) => {
+      const disposition = palletNavigationTarget(nextUrl, platform === 'web' ? group : undefined)
+      if (disposition === 'general') { event.preventDefault(); this.openInGeneralBrowser(nextUrl); return }
+      if (disposition !== 'own' && !this.isAllowedUrl(platform, nextUrl)) event.preventDefault()
+    })
     const emit = () => { if (this.activeTabId === id) this.emitState(platform); this.emitTabs() }
     view.webContents.on('did-navigate', (_event, url) => {
       if (url !== 'about:blank' && tab.title === '新标签页') {
