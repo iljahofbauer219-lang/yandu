@@ -76,3 +76,9 @@ flowchart LR
 3. **完整 6 键卡与抄送两仓同存**：本页所有卡片均为正式仓行并统一渲染地区标记、重读数据、抄送货盘、下架产品、打回优选、下载/重下图文、查看页面、原址等正式仓功能。点击「抄送货盘」写入一条 `origin='WAREHOUSE'` 的队列行进「入库处理」；在「入库处理」点击「确认入库」后，商品进入货盘仓库「全部产品」，同时在本页继续存在并显示「已抄送」。本页不渲染跳「入库处理」的队列卡，不设重开按钮。入库处理队列行的驳回操作在「入库处理」页完成，被驳回商品回到「采集候选」页重新待优选，不在本页展示驳回卡。
 4. **采集候选按共享池去重**：大健云仓「采集候选」（`page='ozon'`）除既有已优选/已正式入库排除外，保留 `collectSharedPoolSourceUrls('GIGACLOUD', warehouseProducts, inboundQueueItems)` 按 `sourceUrl`（trim 归一）去重（覆盖正式仓 `ACTIVE` 与仍在队列中的 `PENDING` 项），防止其它成员已入正式仓或队列中仍待确认的商品在本成员候选页重复送优选；被驳回打回的商品不占用排除集（服务端已恢复/重建其共享候选行），须重新出现在候选页、可再次送优选。
 5. **门禁与数量边界**：优选 `APPROVED` 直写正式仓 `ACTIVE` 是服务端 `updateSelectionDecision` 既定行为，无需经 `inbound.confirm`；`inbound.confirm` 人工确认门禁只作用于「入库处理」队列中的 `WAREHOUSE` 抄送行与人工退回行（确认状态机与 `warehouse-inbound.md` 流程不变，不得为凑数批量确认或自动确认存量 `PENDING` 队列）。入库处理驳回打回门禁不变：`inbound.reject` 仅对非 `CONFIRMED` 行开放（`CONFIRMED` 返回 409 `INBOUND_REJECT_GATE`），回联正式仓行仍 `ACTIVE` 返回 409，快照缺 `sourceUrl` 或重建候选无 task 归属返回 400；存量 `REJECTED` 批量打回接口 `POST /api/collection/inbound/rejected/return-to-candidates` 必须带 `erp.warehouse.edit` 权限与 `collection.inbound.returnRejected` 审计，单行失败跳过不阻断。下架产品不得混入正常列表，大健仓也不得混入 `1688` 仓产品。徽标与列表计数必须取当前仓正式仓集合的实时长度，**禁止写死具体商品数量常数**；计数随优选通过、打回优选、下架与重采实时变化。
+
+## 8. 大健会话恢复真实页面闸（防 about:blank 误判在线白屏）
+
+- **适用场景**：大健云仓专属会话恢复与激活（`BrowserWorkspace.runEnsureGigaCloudLogin`，`browser:supply:activate` 与 `browser:supply:ensure-login` 两条入口共用），基于专属会话罐 `persist:supply:GIGACLOUD:default` 的 cookie 复用判定。
+- **必须**：真实大健页面由 `src/shared/supplyPlatformSessions.ts` 的 `isGigaCloudPageUrl` 判定（仅认 `http(s)` 且域名属 `gigab2b.com` 含子域，排除 `about:blank` 与仿冒域）；视图当前不在真实大健页时先 `loadURL('https://www.gigab2b.com/')` 再检登录态，轮询循环内 cookie 恢复短路前必须先过 `isGigaCloudPageUrl(state.url)` 闸；在真实大健页且 cookie 会话有效时沿用「已恢复原有登录会话，未重复登录」，不重复触发自动登录；视图已在真实 `gigab2b.com` 内页时原样保留该 URL 不顶走；保留激活版本取消语义（过期请求返回 `null` 且不执行导航）。
+- **不得与禁止**：禁止仅凭 cookie（`login_flag`/`OCSESSID`）存在就跳过页面 URL 判定，在 `about:blank` 等空白文档上判为在线并返回「已恢复」而不加载页面（曾致框内空白）；禁止把非 `gigab2b.com` 域 URL 视为已落地的大健会话页。

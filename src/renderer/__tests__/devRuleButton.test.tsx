@@ -213,14 +213,14 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
       expect(doc).toContain(`# 开发规则：${entry.label}`)
       expect(doc).toContain(`pageKey：\`${key}\`　对应文件：\`docs/dev-rules/${key}.md\``)
       expect(doc).toContain('本文件由主帐号在顶栏「开发规则」维护')
-      const paginationSectionCounts: Record<string, number> = { 'collect-tasks': 6, 'collect-candidates': 6, 'collect-selection': 6, 'collect-comparison': 5, 'collect-review': 6, 'collect-eliminated': 6, 'my-pallet-all': 6, 'my-pallet-region': 6, 'my-pallet-delisted': 5, 'warehouse-inbound': 8, 'warehouse-all': 11, 'warehouse-region': 6, 'warehouse-new': 6, 'warehouse-delisted': 6, 'employee-researcher': 5, 'employee-listing': 5, 'employee-guardian': 5, 'system-admin-members': 10, 'system-admin-crawler': 6 }
+      const paginationSectionCounts: Record<string, number> = { 'collect-tasks': 7, 'collect-candidates': 6, 'collect-selection': 6, 'collect-comparison': 5, 'collect-review': 6, 'collect-eliminated': 6, 'my-pallet-all': 6, 'my-pallet-region': 6, 'my-pallet-delisted': 5, 'warehouse-inbound': 8, 'warehouse-all': 11, 'warehouse-region': 6, 'warehouse-new': 6, 'warehouse-delisted': 6, 'employee-researcher': 5, 'employee-listing': 5, 'employee-guardian': 5, 'system-admin-members': 10, 'system-admin-crawler': 6 }
       expect(doc.match(/^## /gm)).toHaveLength(paginationSectionCounts[key] ?? 4)
       expect(doc).not.toContain('功能建设中')
       expect(doc.length).toBeGreaterThan(1200)
     }
   })
 
-  it('货盘平台独立规则 collect-platform-gigacloud（已确认追加第 5、6、7 节）/ collect-platform-saleyee（4 个标准 ## 卡）已落盘且 AGENTS.md 写明平台隔离阅读与修改边界', () => {
+  it('货盘平台独立规则 collect-platform-gigacloud（已确认追加第 5、6、7、8 节）/ collect-platform-saleyee（4 个标准 ## 卡）已落盘且 AGENTS.md 写明平台隔离阅读与修改边界', () => {
     const agents = readFileSync(agentsPath, 'utf8')
     const expectedHeadings = [
       '## 1. 页面定位与代码锚点',
@@ -231,7 +231,8 @@ describe('顶栏开发规则按钮（仅主帐号可见）与规则卡片弹窗'
     const gigaExtraHeadings = [
       '## 5. 重读报错、三卡事实合并、历史淘汰补迁与小批风控即停',
       '## 6. 重读匿名登录墙判定与大健云仓专属会话登录引导（修正 §5 中 IE浏览 引导口径）',
-      '## 7. 共建共享商品池与正式入库合并展示（对 collect-review 正式仓单一 ACTIVE 口径的平台细化）'
+      '## 7. 共建共享商品池与正式入库合并展示（对 collect-review 正式仓单一 ACTIVE 口径的平台细化）',
+      '## 8. 大健会话恢复真实页面闸（防 about:blank 误判在线白屏）'
     ]
     const specs = [
       { key: 'collect-platform-gigacloud', label: '货盘采集 → 平台独立规则 → 大健云仓', scope: "supplyGroup='GIGACLOUD'", needles: ['gigab2b.com', 'persist:supply:GIGACLOUD:default', 'startCollector', 'confirmCollector', 'collectGigaList', 'menu.collect.gigacloud', 'GIGA_INDEX'] },

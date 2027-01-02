@@ -49,3 +49,9 @@
 1. **适用场景**：采集浏览器货盘页签（`platform='web'` 且带 `group`）的开页与页内导航。必须：window-open 新页签继承原 `group` 留在本货盘页签组；链接归属经 `palletNavigationTarget` 按平台登记域（`platformDomainsForCode`，含子域）判定；货盘页签写入 `tab.domains` 锁定地址栏（`navigate` 复用 domains 闸，跨平台域名抛「当前标签只允许访问对应平台域名」）。
 2. **跨域转通用**：其它货盘/外部/非 http(s) 链接一律转 IE浏览 通用页签（`openTab('ie', url, undefined, undefined, false)` 非激活开页），不得占用货盘页签、不得抢占当前货盘视图；禁止回退 `isAllowedUrl('web')` 全放行开无组页签的旧路径（曾致开页进错货盘浏览器）。
 3. **边界**：赛盈 6 地区码各自保留 `group` 页签归属并共享 `saleyee.com` 会话罐（拆罐须用户确认）；GIGACLOUD/1688 的 `'1688'` 平台视图路径不受本闸影响；无 `group` 或未登记平台不启用货盘闸，走原白名单零回归。守卫 `BrowserWorkspace.palletIsolation.test.ts`、`palletNavigationTarget.test.ts` 锁定上述接线与判定。
+
+## 7. 采集页签图标 favicon 优先与平台简称字兜底
+
+- **适用场景**：货盘采集 → AI采集 右侧采集浏览器顶部 `.tabs` 页签栏图标渲染（`src/renderer/App.tsx` 的 `CollectTabIcon` 组件与 `src/renderer/siteLogos.ts` 的 `collectTabIconSpec`；主进程 `BrowserWorkspace.bindViewFavicon` 采集站点图标）。
+- **必须**：优先展示页面对应视图的真实 favicon（监听 `page-favicon-updated` 与 `dom-ready` 解析 `link[rel~="icon"]`，经 `emitTabs` 的 `faviconUrl` 下发，仅采纳 `http(s)` 或 `data:image/` 地址）；favicon 缺失或图片加载失败（`onError` 回退）时按统一映射给平台简称字兜底：大健组/标题含大健为「大」、1688 为「淘」、Ozon 为「O」、通用页取标题简称或「◎」。
+- **不得与禁止**：禁止把采集页签图标写死为单一「淘」字；大健云仓页签在 favicon 未返回或加载失败时禁止错显「淘」。favicon 只作为校验后的 `<img src>` 展示，禁止把 `about:blank` 等非图片地址塞进图标位。
