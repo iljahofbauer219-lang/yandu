@@ -917,7 +917,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
                       <div className="product-actions candidate-next-actions"><button className="primary" disabled={!caps?.canEdit} onClick={() => saveInboundEdit(item)}>保存</button><button onClick={closeInboundEdit}>取消</button></div>
                     </div>
                   ) : null}
-                  <div className="product-actions candidate-next-actions">
+                  <div className="product-actions candidate-next-actions inbound-card-actions">
                     {item.status === 'PENDING' && <>
                       <button disabled={!caps?.canEdit} onClick={() => { if (edit) closeInboundEdit(); else openInboundEdit(item) }}>{edit ? '收起编辑' : '重新编辑'}</button>
                       <button className="primary" disabled={!caps?.canEdit} onClick={() => confirmInbound(item.id)}>确认入库</button>

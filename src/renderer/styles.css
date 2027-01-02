@@ -73,6 +73,8 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 
 /* AI selection product catalog */
 .candidate-next-actions { grid-template-columns:1.45fr .8fr .55fr; gap:5px; }.candidate-next-actions button { padding:0 5px; font-size:9px; }
+.product-card .product-actions.inbound-card-actions { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; margin-top:auto; }
+.product-card .inbound-card-actions button { width:100%; min-width:0; padding:0 6px; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 /* Candidate removal and batch management */
 .candidate-page .candidate-filterbar { grid-template-columns:minmax(260px,1fr) 260px 150px 100px; }
