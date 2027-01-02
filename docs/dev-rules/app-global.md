@@ -16,16 +16,16 @@
 ```mermaid
 flowchart LR
   A["AI采集与采集候选"] --> B["优选产品审核"]
-  B -->|"APPROVED 写共享队列"| C["货盘仓库入库处理"]
-  C -->|"人工确认入库"| D["正式仓全部产品"]
-  D --> E["我的货盘个人入选"]
+  B -->|"APPROVED 直写正式仓"| D["正式入库 ACTIVE"]
+  D -->|"抄送货盘 → 入库处理确认"| D2["货盘仓库全部产品（正式入库保留已抄送）"]
+  D2 --> E["我的货盘个人入选"]
   E -->|"送eBay"| F["eBay本地产品"]
   F --> G["AI优化"]
   G --> H["优品仓库"]
   H --> I["线上发布与线上产品"]
 ```
 
-1. **采集到仓库主链路**：栏目首页 → AI采集（`docs/dev-rules/collect-tasks.md`）→ 采集候选 → 优选产品 → （供应链商品经 AI比价）优选审核 `APPROVED` 后写入服务端共享入库队列（`origin='SELECTION'`、`status='PENDING'`）→ 货盘仓库「入库处理」人工确认入库 → 进入唯一正式仓（服务端 `ACTIVE`，货盘仓库「全部产品」与采集「正式入库」同读）。淘汰产品单独分流不混入正式仓；预采集确认后才写服务端共享候选，候选导入必须幂等防重。正式仓商品可经「抄送货盘」进入共享入库队列（`origin='WAREHOUSE'`、`PENDING`），仍须「入库处理」人工确认，抄送不等于直接送入 eBay。
+1. **采集到仓库主链路**：栏目首页 → AI采集（`docs/dev-rules/collect-tasks.md`）→ 采集候选 → 优选产品 → （供应链商品可经 AI比价）优选审核 `APPROVED` 后由服务端直接写入正式仓 `ACTIVE`（`upsertSupplyWarehouseProduct`，不经入库处理队列）→ 立即进入采集「正式入库」页成为完整 6 键正式卡并从优选页消失；优选点「候选」回「采集候选」，点「淘汰」进「淘汰产品」。淘汰产品单独分流不混入正式仓；预采集确认后才写服务端共享候选，候选导入必须幂等防重。正式仓商品经「抄送货盘」复制进共享入库队列（`origin='WAREHOUSE'`、`PENDING`）→ 货盘仓库「入库处理」人工确认入库 → 进入货盘仓库「全部产品」，同时原「正式入库」商品保留并显示「已抄送」；「入库处理」只承接「抄送货盘」与「全部产品」人工「退回入库处理」两类行（不再承接优选自动入队与采集池 `COLLECTED` 自动入队），抄送不等于直接送入 eBay。
 2. **仓库到我的货盘到 eBay 衔接**：正式仓商品经「加入我的货盘」进入成员个人货盘，再由「送eBay」送入当前成员独享的 eBay「本地产品」（`activeTab='local'`），随后依次经 AI优化（标题 `docs/dev-rules/ebay-title.md`、描述、图片、视频、售价）、优品仓库到线上发布（线上产品）。其它 6 个跨境平台仅在规则层预留同一总框架，不硬接工作台。
 3. **货盘来源标识防重**：送 eBay 生成的本地产品 `listingId` 新记录形如 `PALLET-<货盘编号>~<userId>`（无归属用户时兼容 `PALLET-<货盘编号>`），用于同店铺下按成员隔离唯一键；反查货盘编号统一走 `palletWarehouseIdFromListingId`（兼容 `~` 后缀），禁止各处裸 `slice('PALLET-'.length)`。读取「已送」状态失败时保留上次标记，不得当成「未送」重复推送。
 4. **eBay 内部各段只写本段字段**：AI 优化各环节不得覆盖其它环节已确认成果；本地产品保存必须走「旧快照合并基线」而非全量覆盖；线上产品归属以本 APP 上架台账界定。
@@ -34,7 +34,7 @@ flowchart LR
 ## 3. 跨机同步与服务端数据真值源
 
 1. **服务端先写确认**：共享候选、优选决策、入库队列、正式仓状态、组织级 AI 配置、核心词与自动分类一律以服务端为唯一真值源，采用「服务端写成功 → 回写本地缓存」顺序；本机 SQLite/内存只是镜像，服务端失败时不得伪装成全局已生效，入库队列禁止回退本机主写。
-2. **共享范围（人人看得一样）与共建共享原则**：「货盘采集」的共享候选/优选/正式仓记录与「货盘仓库」的入库队列、正式仓 ACTIVE 列表均为组织内共享，不按成员过滤列表；**同一平台下所有账号采集的产品由全员共建共享同一商品池，必须避免重复采集相同产品、重复送优选与重复入库**。主进程 `syncWarehousePalletFromServer` 以服务端 ACTIVE 全集对齐本机 `pallet_warehouse_items`（复位本机软删漂移、隐藏非 ACTIVE 残留），不得因某台电脑本机软删墓碑造成不同成员看到的正式仓不一致。共建共享落地细则按平台独立规则执行（当前大健云仓已落地「正式仓 `ACTIVE` ∪ 共享队列 `PENDING` 按 `sourceUrl` 去重合并展示 + 采集候选按共享池 `sourceUrl` 去重；入库处理驳回＝服务端真打回采集候选（删队列行＋删优选回联＋恢复/重建候选行＋intake 降回 `CANDIDATE`），不再滞留 `REJECTED`，被打回商品重新出现在候选页可再次送优选」，视图合并仍保留「入库处理」人工确认门禁，详见 `docs/dev-rules/collect-platform-gigacloud.md` 第 7 节）。
+2. **共享范围（人人看得一样）与共建共享原则**：「货盘采集」的共享候选/优选/正式仓记录与「货盘仓库」的入库队列、正式仓 ACTIVE 列表均为组织内共享，不按成员过滤列表；**同一平台下所有账号采集的产品由全员共建共享同一商品池，必须避免重复采集相同产品、重复送优选与重复入库**。主进程 `syncWarehousePalletFromServer` 以服务端 ACTIVE 全集对齐本机 `pallet_warehouse_items`（复位本机软删漂移、隐藏非 ACTIVE 残留），不得因某台电脑本机软删墓碑造成不同成员看到的正式仓不一致。共建共享落地细则按平台独立规则执行（当前大健云仓已落地「正式仓 `ACTIVE` 单一真源展示（优选通过直写 `ACTIVE`，不合并队列 `PENDING`）+ 采集候选按共享池 `sourceUrl` 去重（`collectSharedPoolSourceUrls` 覆盖正式仓 `ACTIVE` 与队列 `PENDING`）；「入库处理」只承接抄送与人工退回行，人工确认门禁不变；入库处理驳回＝服务端真打回采集候选（删队列行＋删优选回联＋恢复/重建候选行＋intake 降回 `CANDIDATE`），不再滞留 `REJECTED`，被打回商品重新出现在候选页可再次送优选」，详见 `docs/dev-rules/collect-platform-gigacloud.md` 第 7 节）。
 3. **独享范围（成员互相独立）**：「我的货盘」个人入选按 `orgId + userId` 独享（本机 `my_pallet_items` 关联服务端 `member_pallet_items`，仅同账号跨机同步、异账号严格隔离）；「AI跨境」eBay 本地产品按归属成员 `ownerUserId` 在成员间独享（云端存储仍按 `orgId + storeScope`，本地返回层过滤归属，同账号跨机可见），AI优化与优品仓库围绕各自本地行衔接。
 4. **eBay 云同步四底线**：修改 eBay 9 页同步逻辑必须同读 `docs/dev-rules/ebay-cloud-sync.md`：①店铺跨机身份归并（不裸用本机自增 storeId）；②服务端真源 + 乐观锁版本校验；③媒体同步回填 `localPath`；④定时调度开关只留本机不上云。
 5. **本机存储与热更边界**：`localStorage` 只放本机 UI 偏好与可回灌临时草稿，不作跨机/跨重启门禁真源。跨机拉取代码与热更必须 `git merge --ff-only` 成功后串联 `npm run hot:sync`（失败立即中止、不丢弃他人未提交改动）；热更后先在产物目录 grep 关键代码字面串，重启后核对加载路径与 `builtAt`。
@@ -74,7 +74,7 @@ flowchart TB
 
 ## 7. 顶栏刷新只刷新本页内容
 
-1. **原地重拉，禁止整窗 reload**：任何页面点顶栏右上角「刷新」，先走查新版本流，随后仅派发 `yd:page-refresh` 事件（`src/renderer/pageRefresh.ts` `dispatchPageRefresh`）原地重拉当前页数据；禁止 `window.location.reload()` 等整窗重载或跳页，禁止靠 `yd:last-page` 会话恢复链还原页面。
-2. **页内状态原样保留**：刷新不得重置当前 page、子页签、平台/店铺 scope、筛选、搜索词、分页、滚动位置与详情选中；各页刷新函数只重拉数据（data-only），mount 取数语义与竞态守卫逐字保留。
-3. **订阅门禁与数据归属**：组件经 `usePageRefresh` 订阅，隐藏保活实例（`PageVisibilityContext=false`）不订阅；App 持有 state 的采集族页由中央 `refreshAppOwnedData` 按当前 page 重拉服务端真源，组件自取数页各自订阅；纯静态/纯本地处理/AI 生成成果类页可不接（须有理由，不得消耗配额或覆盖成果）。
-4. **守卫同步**：新增自取数页必须同批接入 `usePageRefresh` 并更新 `pageRefresh.test.ts` 覆盖清单；禁止以整窗 reload 兜底刷新。
+1. **全 APP 统一本页整体重置重载，禁止整窗 reload**：顶栏「刷新」对全 APP 所有页面统一执行「本页整体重置重载」，禁止 `window.location.reload()` 等整窗重载、不跳页，左侧主导航、流程页签导航、顶栏外壳与全局弹窗均不动，只重置当前页视图并重挂载或重读当前页内容以读取最新数据库/服务端真源；只重读数据库，不触发大健爬虫重采、不强刷内嵌原生网页。更新检查后台并行执行且只提示新版本，不得阻塞或跳过本页刷新，也不得因发现新版本而提前 return 不刷数据。
+2. **保留入口上下文与当前子页签**：重置时保留 `page` 当前一级页、`activeWarehouse` 平台/货盘与地区、店铺 scope（如 eBay `storeScope`）与当前子页签（如 `SystemAdmin` 的 `AdminTab`、`PalletWarehousePage` 的 `hubTab`、`PublishingWorkspace` 的 `section`、合规库 `tab`、AI 员工内部 `activeTab`、eBay `activeTab` 与 `optimizeMode`）；内部子页签使用 sessionStorage 持久化或恢复以避免重挂载退回默认页签，且 `PalletWarehousePage` 重挂载不得重放旧 `hubTabRequest` 覆盖已恢复子页签。视图层重置搜索词、筛选回初始、左目录选中回初始、退出批量并清空勾选、分页页码回 1（保留每页 `pageSize` 偏好）与滚动回顶；编辑/优化类页未保存草稿随重置清空（用户已知悉并接受）。
+3. **普通页重挂载与原生宿主数据重读分流**：普通 React 页统一经 `<PageFrame key={pageReloadKeyFor('xxx', pageReloadKeys)} show={page==='xxx'}>` 按页 key 只重挂载当前被刷新页子树（未访问页仍不挂载、隐藏保活页 key 不变不连坐重挂载、子页签栏与 `<PageFrame>` 外弹窗不重挂载）；`<main>` 下全部兄弟 `<PageFrame>`、`<section>` 与内联 `<Fragment>` 的 key 必须经 `pageReloadKeyFor` 或带 `inline:` 前缀的计数生成带前缀、永不为 undefined 的全局唯一字符串，禁止直接使用裸计数数字或 undefined 作兄弟 key（防止多页同时 bump 出重复数字 key 引发 React 保活树错配重挂载风暴）。内联 Fragment 仅用于非 PageFrame 页面，key 形如 `inline:${pageReloadKeys[page] ?? 0}`。普通页重挂载时同时由 `refreshAppOwnedData` 以 `Promise.allSettled` 重拉 App 持有的当前页真源数据。含内嵌原生浏览器且不宜重挂载宿主的页面（`tasks`、`ie-browser`、`article-crawler`、`ebay-search-collect` 及停留在 `browser` 页签的 `ebay` 工作台）不重挂载其 `PageFrame`，改走 `dispatchPageRefresh()`（子组件经 `usePageRefresh` 各自重读）+ App 单次执行 `refreshAppOwnedData` 只重读数据与状态，App 不得再额外监听 window 的 `PAGE_REFRESH_EVENT` 重复触发 `refreshAppOwnedData`；`IEBrowserPanel` 等重读不得 reload 网页或覆盖未提交地址草稿，eBay 浏览会话用模块级 `ebayBrowserLaunchSessionCache` 记忆已启动会话保证重挂载只 reattach 不重走 `openSellerHub`，服务端 `resolveCloudStore` 须先命中按 `orgId` 与店铺标识隔离的 `storeResolveCache` 再请求 `cloud-resolve` 防重挂载集中解析打爆接口。
+4. **加载与结果反馈及守卫同步**：刷新期间顶栏按钮禁用并显示「刷新中…」，在 `<main>` 内渲染全局唯一进度条 `.ozon-refresh-progress`（最短可见时长 `PAGE_REFRESH_MIN_BUSY_MS`，保证快页也能看清加载态）；全部重拉成功提示「已重新读取本页最新数据」并自动消失，任一失败显示完整中文说明（不省略号截断）并带「重试」按钮与关闭按钮，可重入调用 `runTitlebarRefresh`。`usePageRefresh` 保留可见性门禁供数据重读页订阅；改动刷新分流、key 绑定、子页签持久化或本条规则时必须同步更新 `src/renderer/__tests__/pageRefresh.test.ts`、`candidateRefreshReset.test.ts` 并通过双类型检查。

@@ -45,7 +45,7 @@ flowchart LR
 ## 4. 错误文案与持久化边界
 
 1. **错误与重试链路**：加载失败走 `reloadItems().catch(reason => failNotice(reason, '货盘仓库加载', retryLoad))`；下架无关但核心词失败另设 `notice`。`failNotice(reason, context, retry?)` 统一用 `describeDesktopError` 生成中文全文写入 `notice` 并清空 `inboundOk`；带 `retry`（如 `retryLoad`）时横幅右侧渲染「重试」，点击执行 `noticeRetry()`（重拉 `pallet.list` 与 `myPallet.ids()`）。`removeItems`/`addToMyPallet`/`returnPalletItem` 失败分别以 `'删除'`、`'加入我的货盘'`、`'退回入库处理'` 为 context 调 `failNotice`（无重试按钮时 `noticeRetry` 为 null）。
-2. **仓库空态文案**：`visible.length === 0` 显示 `<h2>暂无货盘商品</h2>` 与 `<p>当前栏目或筛选条件下没有商品。产品经“入库处理”审核确认后转入这里。</p>`，**严禁**错用 mine 作用域 `暂无我的货盘产品` / 「到「货盘仓库」在产品卡点击「加入我的货盘」…」说明（本页本身就是货盘仓库）。
+2. **仓库空态文案**：`visible.length === 0` 显示 `<h2>暂无货盘商品</h2>` 与 `<p>当前栏目或筛选条件下没有商品。产品经优选通过或“入库处理”确认后转入这里。</p>`，**严禁**错用 mine 作用域 `暂无我的货盘产品` / 「到「货盘仓库」在产品卡点击「加入我的货盘」…」说明（本页本身就是货盘仓库）。
 3. **成功与徽标文案**：移出个人货盘成功 `okNotice` 为 ``已打回货盘仓库待选：${n} 个产品已移出我的货盘，可在货盘仓库·全部产品重新加入``，并同时 `setNotice(''); setNoticeRetry(null)`；`加入我的货盘` 当前**没有**成功横幅（只更新 `myPalletIds` 使按钮变 `已加入`），不得谎报不存在的 toast。
 4. **评分与缺省展示**：评分徽标按 `gigaIndex ?? score` 四舍五入显示 `${Math.round(scoreValue)}分 · ${grade}级`（≥80 `A`、≥65 `B`、其余 `C`），无分显示 `'待评分'`；价格空显示 `'价格待核验'`，库存/物流/预估总额缺值显示 `'待补采'`，中文/英文产品缺值显示 `'—'`（地区缺省展示受第 6 节补充约束）。
 5. **持久化真值源**：总货盘存放以服务端正式仓 `ACTIVE` 产品为唯一真源（`pallet.list` 回源物化本机缓存、`inbound.return` 服务端退回），本机 `pallet_warehouse_items` 只是缓存镜像；个人入选关系按本机 `myPallet` 与服务端 `member_pallet_items` 同账号同步（异账号隔离），核心商品词经 `pallet.coreTerms` 落库。渲染层 `items`、`myPalletIds`、`membershipFilter`、`query`、`checkedKeys` 均为内存态，刷新/重启以重新拉取为准，禁止用 `localStorage` 伪造已加入或已删除状态（跨机回源对齐见第 5 节）。
@@ -61,7 +61,7 @@ flowchart LR
 
 ## 6. 大健云仓地区货盘自动带出与防覆盖（对第 4 节缺省口径的补充）
 
-1. **适用场景**：大健云仓（`warehouseCode === 'GIGACLOUD'`）商品经货盘仓库「入库处理」确认入库队列（`confirmInboundQueue`）或退回后再次确认进入正式仓（`upsertSupplyWarehouseProduct`），以及总货盘卡片展示 `item.region`。
+1. **适用场景**：大健云仓（`warehouseCode === 'GIGACLOUD'`）商品经优选 `APPROVED` 直写（`upsertSupplyWarehouseProduct`）或货盘仓库「入库处理」确认入库队列（`confirmInboundQueue`）进入正式仓，以及总货盘卡片展示 `item.region`。
 2. **默认地区自动带出**：大健云仓为单一美国仓货源，上述入库/回写链路在商品尚无 `region` 时必须自动写入 `'美国货盘'`（服务端 `defaultWarehouseRegion` / `resolveWarehouseRegion`），不得绕过入库队列与地区解析留下空 `region`；非大健云仓平台（如 1688）仍不默认写 `'美国货盘'`。
 3. **手动标记与防覆盖**：商品已有非空 `region`（含正式入库页 `setRegion` 手动标记写入 `payload.region` 的值）必须优先保留；重审 APPROVED 或确认入库时 `upsertSupplyWarehouseProduct` 须以既有 payload 打底（不得从零构造抹掉 `region`、`coreTermZh`、`coreTermEn` 等共享事实），`confirmInboundQueue` 也不得让空 `snapshot.region` 覆盖已有地区。
 4. **存量补标与展示**：历史存量大健云仓 `ACTIVE` 且 `region` 为空的正式仓行经一次性服务端补标后，本机经 `pallet.list` 回源物化到 `pallet_warehouse_items.region` 即显示「美国货盘」；卡片 `item.region || '—'` 缺省兜底仍保留，仅针对非大健云仓或未补标异常空值，不再把大健云仓空地区视为正常业务状态。

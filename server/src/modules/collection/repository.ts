@@ -1238,27 +1238,14 @@ export class CollectionRepository {
     })
     if (payload.sourceArea === 'SUPPLY' || payload.supplierUrl) {
       if (decision === 'APPROVED') {
-        const { warehouseCode, product } = await this.buildWarehouseFactSnapshot(payload)
-        await this.intakeInboundQueue([{
-          origin: 'SELECTION', sourceId: payload.id, selectionId: payload.id, region: product.region || '',
-          snapshot: {
-            platformCode: warehouseCode, warehouseCode, itemCode: product.productId, productId: product.productId,
-            title: product.title, imageUrl: product.imageUrl, priceText: product.priceText,
-            category: product.category, subcategory: product.subcategory, tertiaryCategory: product.tertiaryCategory,
-            sourceUrl: product.sourceUrl, region: product.region || '', supplierName: product.supplierName,
-            shippingFeeText: product.shippingFeeText, gigaIndex: product.gigaIndex, gigaIndexText: product.gigaIndexText,
-            sellableInventory: product.sellableInventory, salesText: product.salesText, sourceFacts: product.sourceFacts,
-            collectedAt: product.collectedAt, collectedBy: product.collectedBy, tags: []
-          }
-        }])
+        await this.upsertSupplyWarehouseProduct(payload)
       } else {
         await this.db.supplyWarehouseProduct.updateMany({
           where: { orgId: this.orgId, selectionId: payload.id },
           data: { status: 'ARCHIVED', updatedAt: payload.updatedAt }
         })
-        await this.db.inboundQueueItem.updateMany({
-          where: { orgId: this.orgId, origin: 'SELECTION', sourceId: payload.id, status: 'PENDING' },
-          data: { status: 'REJECTED', updatedAt: payload.updatedAt }
+        await this.db.inboundQueueItem.deleteMany({
+          where: { orgId: this.orgId, origin: 'SELECTION', sourceId: payload.id, status: 'PENDING' }
         })
       }
     }
@@ -1283,6 +1270,9 @@ export class CollectionRepository {
   async returnSelectionToCandidates(id: string): Promise<void> {
     const result = await this.db.selectionRecord.deleteMany({ where: { id, orgId: this.orgId } })
     if (!result.count) throw httpError(404, 'SELECTION_NOT_FOUND', '选品记录不存在')
+    await this.db.inboundQueueItem.deleteMany({
+      where: { orgId: this.orgId, origin: 'SELECTION', sourceId: id, status: 'PENDING' }
+    })
   }
 
   private async upsertSupplyWarehouseProduct(item: SelectionCatalogItem) {
@@ -1529,10 +1519,13 @@ export class CollectionRepository {
     else await repo.db.inboundQueueItem.create({ data: { id: input.id || randomUUID(), orgId: repo.orgId, origin: input.origin, sourceId: input.sourceId, createdAt: input.createdAt || now, ...data } })
   }
 
-  /** 队列入库（ERP intake／优选通过／退回共用）：服务端幂等落真值 */
+  /** 队列入库仅放行正式仓「抄送货盘」WAREHOUSE 行；优选通过直入正式仓，ERP 采集池与人工退回不从此入口入队（人工退回走 returnInboundQueue 直写） */
   async intakeInboundQueue(rows: InboundQueueIntakeRow[]): Promise<InboundQueueItemView[]> {
     return this.inTx(async repo => {
-      for (const row of rows) await repo.upsertInboundQueueRow(repo, row)
+      for (const row of rows) {
+        if (row.origin !== 'WAREHOUSE') continue
+        await repo.upsertInboundQueueRow(repo, row)
+      }
       return repo.listInboundQueue()
     })
   }

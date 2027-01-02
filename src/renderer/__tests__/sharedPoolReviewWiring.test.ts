@@ -10,42 +10,49 @@ const app = read('src/renderer/App.tsx')
 const palletPage = read('src/renderer/erp/PalletWarehousePage.tsx')
 const workspace = app.slice(app.indexOf('function SupplyWarehouseWorkspace('), app.indexOf('const imageProductionStorageKey='))
 
-describe('大健云仓共建共享商品池 · 源码接线与规则守卫', () => {
-  it('App 引入共享池合并纯函数与队列类型，并经 runWithSessionRetry 拉取共享入库队列', () => {
+describe('正式入库直入正式仓口径 · 源码接线与规则守卫', () => {
+  it('App 候选排除保留 collectSharedPoolSourceUrls，正式入库不再使用队列合并函数，并仍拉取共享数据', () => {
     expect(app).toContain("from '../shared/sharedPoolMerge'")
-    expect(app).toContain('mergeSharedPoolReviewRows')
     expect(app).toContain('collectSharedPoolSourceUrls')
+    expect(app).not.toContain('mergeSharedPoolReviewRows')
     expect(app).toContain('runWithSessionRetry(token => window.desktop.inbound.list(sharedOrgId, token))')
   })
 
-  it('正式入库进入时同时刷新正式仓与共享队列，避免入库处理后返回列表丢项', () => {
+  it('正式入库进入时仍保留正式仓/共享数据刷新 effect，避免返回列表丢项', () => {
     expect(app).toContain("page==='review'")
     expect(app).toMatch(/\[sharedOrgId,\s*page\]/)
   })
 
-  it('正式入库徽标计数与 review 分支对大健云仓使用合并并集，其它仓保持原 warehouseProducts 口径', () => {
+  it('正式入库徽标计数、paths 与 products 对 1688/GIGACLOUD 统一取当前仓正式仓产品，不合并队列行', () => {
     const countSeg = app.slice(app.indexOf('const warehouseCount='), app.indexOf('const warehouseCandidateCount='))
-    expect(countSeg).toContain('mergeSharedPoolReviewRows(code, warehouseProducts, inboundQueueItems).length')
-    expect(app).toContain("activeWarehouse==='GIGACLOUD'")
-    expect(app).toContain('mergeSharedPoolReviewRows(activeWarehouse, warehouseProducts, inboundQueueItems)')
+    expect(countSeg).toContain('warehouseProducts.filter(item=>item.warehouseCode===code).length')
+    expect(countSeg).not.toContain('inboundQueueItems')
+    expect(app).toContain('warehouseProducts.filter(item=>item.warehouseCode===activeWarehouse)')
+    expect(app).not.toContain('pendingInboundItem')
   })
 
-  it('SupplyWarehouseWorkspace 队列项只渲染待入库确认分层按钮与只读原址入口，不渲染正式仓写操作与已退回重开按钮', () => {
-    expect(workspace).toContain('onOpenInboundPending')
-    expect(workspace).not.toContain('onReopenInboundPending')
-    const start = workspace.indexOf('if(item.pendingInboundItem)')
-    expect(start).toBeGreaterThan(-1)
-    const nextReturn = workspace.indexOf('return <article className="product-card candidate-product-card supply-source-card"', start)
-    expect(nextReturn).toBeGreaterThan(start)
-    const pendingSeg = workspace.slice(start, nextReturn)
-    expect(pendingSeg).toContain('待入库确认')
-    expect(pendingSeg).toContain('去入库处理确认')
-    expect(pendingSeg).toContain('onOpenInboundPending')
-    expect(pendingSeg).toContain('onOpenSource(item)')
-    for (const forbidden of ['已退回', '重新送入确认', 'reopenPending(', 'reopeningIds', 'onSetRegion(', 'onRereadSource(', 'onDelist(', 'onReturnPreferred(', 'onDownload(', 'warehouse-region-select', '查看页面']) {
-      expect(pendingSeg).not.toContain(forbidden)
+  it('SupplyWarehouseWorkspace 所有卡均渲染正式仓 6 键操作，无队列待确认分层卡', () => {
+    expect(workspace).not.toContain('pendingInboundItem')
+    expect(workspace).not.toContain('onOpenInboundPending')
+    expect(workspace).not.toContain('去入库处理确认')
+    for (const label of ['抄送货盘', '下架产品', '打回优选', '查看页面', '原址', 'onSetRegion', 'onDownload(item)']) {
+      expect(workspace).toContain(label)
     }
+    expect(workspace).toContain('优选产品点击「通过」后直接进入本仓正式入库，无需经过「入库处理」确认。')
     expect(workspace.split('{reviewSlice.items.map(item=>').length - 1).toBe(2)
+  })
+
+  it('入库处理只承接抄送与人工退回：取消 ERP COLLECTED 自动入队且服务端 intake 仅放行 WAREHOUSE', () => {
+    expect(palletPage).not.toContain('fetchErpProducts')
+    expect(palletPage).not.toContain('inbound.erpIntake')
+    expect(palletPage).toContain('void reloadInbound()')
+    expect(palletPage).toContain('这里只显示「正式入库」页抄送过来的商品与从「全部产品」退回的商品')
+    const repository = read('server/src/modules/collection/repository.ts')
+    const intakeSeg = repository.slice(repository.indexOf('async intakeInboundQueue('), repository.indexOf('async reeditInboundQueue('))
+    expect(intakeSeg).toContain("row.origin !== 'WAREHOUSE'")
+    const decisionSeg = repository.slice(repository.indexOf('async updateSelectionDecision('), repository.indexOf('async updateSelectionCategory('))
+    expect(decisionSeg).toContain('await this.upsertSupplyWarehouseProduct(payload)')
+    expect(decisionSeg).not.toContain('intakeInboundQueue')
   })
 
   it('驳回＝真打回候选：reopen 全链路已撤除（渲染层/preload/主进程/coordinator/服务端），reject 服务端先写与权限双闸保留', () => {
@@ -73,15 +80,13 @@ describe('大健云仓共建共享商品池 · 源码接线与规则守卫', () 
     expect(palletPage).toContain('已驳回，商品已打回采集候选')
   })
 
-  it('跳转「入库处理」链路接通 App → PalletWarehousePage（保留默认初始页签与切 tab 重置契约）', () => {
-    expect(app).toContain("setPage('ai-hub-warehouse')")
-    expect(app).toContain('hubTabRequest={warehouseHubTabRequest}')
-    expect(app).toContain("tab: '入库处理'")
-    expect(palletPage).toContain('hubTabRequest')
-    expect(palletPage).toContain("useState<HubTab>('全部产品')")
+  it('PalletWarehousePage 保留默认初始页签、session 记忆与切 tab 重置契约', () => {
+    expect(palletPage).toContain('hubTabRequest?: { tab: string; nonce: number } | null')
+    expect(palletPage).toContain("'全部产品')")
     expect(palletPage).toContain('setBatchMode(false)')
     expect(palletPage).toContain('setActiveInboundId(\'\')')
     expect(palletPage).toContain('setManualPick(null)')
+    expect(app).toContain('onDevRuleTabChange={setWarehouseRuleTab}')
   })
 
   it('采集候选对 GIGACLOUD 按共享池 sourceUrl 去重，空态文案与规则固化文案一致', () => {
@@ -95,23 +100,28 @@ describe('大健云仓共建共享商品池 · 源码接线与规则守卫', () 
     expect(candidatesDoc).not.toContain('已退回')
   })
 
-  it('规则落盘：单卡替换冲突旧句后 collect-review 6 节、app-global 7 节、collect-candidates 5 节、warehouse-inbound 8 节且 gigacloud 第 7 节标题逐字不变', () => {
+  it('规则落盘：优选/正式入库/全局/平台规则同步为直写 ACTIVE 口径且章节数与关键标题不变', () => {
+    const selectionDoc = read('docs/dev-rules/collect-selection.md')
+    expect(selectionDoc.match(/^## /gm)).toHaveLength(6)
+    expect(selectionDoc).toContain('upsertSupplyWarehouseProduct')
+    expect(selectionDoc).not.toContain('写入 SELECTION 共享入库队列')
+
     const reviewDoc = read('docs/dev-rules/collect-review.md')
     expect(reviewDoc.match(/^## /gm)).toHaveLength(6)
-    expect(reviewDoc).toContain('pendingInboundItem')
+    expect(reviewDoc).not.toContain('pendingInboundItem')
     expect(reviewDoc).toContain('collect-platform-gigacloud.md')
-    expect(reviewDoc).toContain('去入库处理确认')
     expect(reviewDoc).toContain('真打回采集候选')
     expect(reviewDoc).not.toContain('重新送入确认')
     expect(reviewDoc).not.toContain('已退回')
     expect(reviewDoc).not.toContain('inbound.reopen')
 
     const candDoc = read('docs/dev-rules/collect-candidates.md')
-    expect(candDoc.match(/^## /gm)).toHaveLength(5)
+    expect(candDoc.match(/^## /gm)).toHaveLength(6)
 
     const warehouseInboundDoc = read('docs/dev-rules/warehouse-inbound.md')
     expect(warehouseInboundDoc.match(/^## /gm)).toHaveLength(8)
     expect(warehouseInboundDoc).not.toContain('/reopen')
+    expect(warehouseInboundDoc).toContain("row.origin === 'WAREHOUSE'")
     expect(warehouseInboundDoc).toContain('已驳回，商品已打回采集候选')
     expect(warehouseInboundDoc).toContain('return-to-candidates')
     expect(warehouseInboundDoc).toContain('确认驳回该产品？驳回后不写入正式入库与货盘仓库。')
@@ -120,7 +130,7 @@ describe('大健云仓共建共享商品池 · 源码接线与规则守卫', () 
     const { sections: gigaSections } = parseDevRuleSections(gigaDoc)
     expect(gigaSections.at(-1)?.heading).toBe('7. 共建共享商品池与正式入库合并展示（对 collect-review 正式仓单一 ACTIVE 口径的平台细化）')
     expect(gigaSections.at(-1)?.body).toContain('sourceUrl')
-    expect(gigaSections.at(-1)?.body).toContain('待入库确认')
+    expect(gigaSections.at(-1)?.body).not.toContain('待入库确认')
     expect(gigaSections.at(-1)?.body).not.toContain('已退回')
     expect(gigaSections.at(-1)?.body).not.toContain('重新送入确认')
     expect(gigaSections.at(-1)?.body).toContain('REJECTED')
@@ -132,6 +142,7 @@ describe('大健云仓共建共享商品池 · 源码接线与规则守卫', () 
     expect(globalDoc).toContain('共建共享')
     expect(globalDoc).toContain('同一平台')
     expect(globalDoc).toContain('真打回采集候选')
+    expect(globalDoc).toContain('upsertSupplyWarehouseProduct')
     expect(globalDoc).not.toContain('inbound.reopen')
   })
 })

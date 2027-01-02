@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PanelCollapseButton, PanelExpandRail, usePanelCollapse } from '../panel-collapse'
 import type { DelistedPalletItem, InboundProcessingItem, InboundSnapshot, PalletWarehouseItem, SupplyProductDownload } from '../../shared/contracts'
-import { fetchErpCapabilities, fetchErpProducts, type ErpCapabilities } from './erpApi'
+import { fetchErpCapabilities, type ErpCapabilities } from './erpApi'
 import { describeDesktopError } from '../../shared/desktopErrorText'
 import { runWithSessionRetry } from '../serverApi'
 import { useSession } from '../SessionGate'
@@ -246,7 +246,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
   const reloadInbound = () => runWithSessionRetry(token => window.desktop.inbound.list(orgId, token)).then(setInboundItems).catch(reason => failInbound(reason, '入库队列加载'))
 
   // 顶栏「刷新」：原地重拉总货盘/我的货盘列表、入选关系与当前子页签数据（入库队列/下架列表/图文档案）；
-  // 不动 hubTab/目录筛选/搜索/勾选，也不重跑 erpIntake 同步（只读共享队列）。
+  // 不动 hubTab/目录筛选/搜索/勾选（只读共享队列）。
   const refreshPageData = () => {
     void reloadItems().catch(reason => failNotice(reason, scope === 'mine' ? '我的货盘加载' : '货盘仓库加载', retryLoad))
     void runWithSessionRetry(token => window.desktop.myPallet.ids(token))
@@ -276,33 +276,11 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
     if (target === '入库处理') setInboundFilter('PENDING')
   }, [hubTabRequest, scope])
 
-  // 进入 tab 即加载组织共享队列；具备 canEdit 时先同步服务器采集池（COLLECTED）快照，无权限只读共享队列
+  // 进入 tab 只读加载组织共享队列（抄送货盘与全部产品退回行），不再自动同步 ERP 采集池
   useEffect(() => {
     if (hubTab !== '入库处理') return
-    let alive = true
-    if (!caps?.canEdit) { void reloadInbound(); return () => { alive = false } }
-    fetchErpProducts({ status: 'COLLECTED', pageSize: 100 })
-      .then(result => runWithSessionRetry(token => window.desktop.inbound.erpIntake(orgId, result.items.map(product => ({
-        sourceId: product.id,
-        snapshot: {
-          platformCode: product.supplier?.code ?? '1688',
-          warehouseCode: (product.supplier?.code ?? '1688') === 'GIGACLOUD' ? 'GIGACLOUD' : '1688',
-          itemCode: product.sourceProductId || '',
-          title: product.titleOriginal || '（无标题）',
-          imageUrl: product.images?.[0]?.url || '',
-          priceText: product.costPrice != null ? `${product.currency} ${product.costPrice}` : '',
-          category: product.category || '',
-          subcategory: '',
-          tertiaryCategory: '',
-          sourceUrl: product.sourceUrl || '',
-          tags: [],
-          collectedAt: product.createdAt
-        }
-      })), token)))
-      .then(list => { if (alive) setInboundItems(list) })
-      .catch(reason => { if (alive) { failInbound(reason, '入库处理同步'); void reloadInbound() } })
-    return () => { alive = false }
-  }, [hubTab, caps])
+    void reloadInbound()
+  }, [hubTab])
 
   const removeItems = (ids: string[]) => {
     if (!caps?.canEdit) return
@@ -842,7 +820,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
         {okNotice ? <div className="erp-banner erp-banner-ok"><span>{okNotice}</span></div> : null}
         {notice ? <div className="erp-banner erp-banner-error"><span>{notice}</span>{noticeRetry ? <button type="button" onClick={() => noticeRetry()}>重试</button> : null}</div> : null}
         {hubTab === '入库处理' ? (
-          inboundVisible.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无{INBOUND_FILTERS.find(filter => filter.key === inboundFilter)?.label}产品</h2><p>各货盘（1688、大健云仓等）选品审批通过或服务器采集池 COLLECTED 的原始产品会集中在这里待确认。</p></div> : (
+          inboundVisible.length === 0 ? <div className="empty-state"><span>◎</span><h2>暂无{INBOUND_FILTERS.find(filter => filter.key === inboundFilter)?.label}产品</h2><p>这里只显示「正式入库」页抄送过来的商品与从「全部产品」退回的商品，确认入库后进入货盘仓库「全部产品」。</p></div> : (
           <>
           <div className="product-grid" ref={listGridRef}>
             {inboundSlice.items.map(item => {
@@ -962,7 +940,7 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
           </>
         ) : !DATA_READY_TABS.includes(hubTab) ? (
           <div className="empty-state"><span>◎</span><h2>{hubTab} · 即将上线</h2><p>该栏目暂未接入数据源，敬请期待；当前可使用「入库处理 / 全部产品 / 新品速递 / 下架产品」。</p></div>
-        ) : visible.length === 0 ? <div className="empty-state"><span>◎</span><h2>{scope === 'mine' ? '暂无我的货盘产品' : '暂无货盘商品'}</h2><p>{scope === 'mine' ? '到「货盘仓库」在产品卡点击「加入我的货盘」挑选适合你营运的产品；加入后可在本页送 AI跨境 营运。' : '当前栏目或筛选条件下没有商品。产品经“入库处理”审核确认后转入这里。'}</p></div> : <>
+        ) : visible.length === 0 ? <div className="empty-state"><span>◎</span><h2>{scope === 'mine' ? '暂无我的货盘产品' : '暂无货盘商品'}</h2><p>{scope === 'mine' ? '到「货盘仓库」在产品卡点击「加入我的货盘」挑选适合你营运的产品；加入后可在本页送 AI跨境 营运。' : '当前栏目或筛选条件下没有商品。产品经优选通过或“入库处理”确认后转入这里。'}</p></div> : <>
           <div className="product-grid" ref={listGridRef}>
             {activePageItems.map(item => renderStoredCard(item))}
           </div>

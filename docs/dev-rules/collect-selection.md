@@ -16,18 +16,18 @@
 flowchart LR
   A["候选导入或比价加入优选"] --> B["优选产品审核工作区"]
   B --> C{"提交审核决策"}
-  C -->|通过优选 APPROVED| D["写入 SELECTION 共享入库队列"]
-  C -->|非 APPROVED| E["队列 PENDING 置 REJECTED 并归档关联正式仓行"]
-  D --> F["货盘仓库入库处理人工确认"]
-  F --> G["正式仓 ACTIVE 与全部产品"]
+  C -->|通过优选 APPROVED| D["服务端直写正式仓 ACTIVE"]
+  C -->|候选| E["删除优选记录并返回采集候选"]
+  C -->|淘汰| F["置 REJECTED 并写入淘汰产品"]
+  D --> G["正式入库页完整 6 键卡（不经入库处理）"]
 ```
 
 1. **上游入口**：采集候选（`ozon`）导入优选（`importCandidate` → `selections.import`）、AI比价页（`sourcing`）加入优选或优选晋升（`comparisons.promote`），写入后跳转或汇聚到 `page='comparison'`。优选记录带来源区域（`sourceArea: 'SUPPLY'` 或 `'MARKET'`）与类目信息（`inferCatalog` 推断类目）。
 2. **优选决策链路**：工作区对单条或批量优选记录提交决策（IPC `selection:decide`），主进程经 `SharedWorkflowCoordinator` 服务端先写：请求 `POST /api/collection/selections/:id/decision`（带 `accessToken` 与组织上下文），成功后刷新共享缓存与本地状态，并触发 `onDecision` 回调重拉流程计数（`workflow.counts`）和仓库列表（`warehouses.list`）。
-3. **APPROVED 统一进共享入库队列（不直落正式仓）**：供应链来源（`payload.sourceArea === 'SUPPLY' || payload.supplierUrl`）在服务端 `updateSelectionDecision` 收到 `decision === 'APPROVED'` 时，不再直接写正式仓 `ACTIVE`，而是构造仓库事实快照后调 `intakeInboundQueue` 写入 `origin: 'SELECTION'`、`selectionId/sourceId` 关联、`status: 'PENDING'` 的组织共享入库队列（已 `CONFIRMED` 的同源队列行不被重置重复入库），必须到货盘仓库「入库处理」经人工「确认入库」后才进入正式仓 `ACTIVE`。非供应链市场仓 `MarketOpportunityWarehouse` 仍按 `decision === 'APPROVED'` 过滤 `warehouseSelectionItems` 展示。优选页列表本身按现有口径排除 `APPROVED` 与淘汰项，避免重复审核。
-4. **非 APPROVED 决策的队列与存量收敛**：供应链商品决策改为非 `APPROVED`（如 `PENDING`）时，服务端把该优选关联且仍为 `PENDING` 的 `SELECTION` 队列行批量置为 `REJECTED`，并把对应 `supplyWarehouseProduct`（`selectionId` 匹配）非物理删除地置为 `ARCHIVED`，不硬删历史队列或仓库事实记录。
-5. **返回候选链路**：`returnSelectionToCandidates` 调 `window.desktop.selections.returnToCandidates`（IPC `selection:return-to-candidates`）→ `SharedWorkflowCoordinator.returnSelection` → 服务端 `DELETE /api/collection/selections/:id`；成功后从 `selectionItems` 移除该项并刷新流程计数，失败时提示「返回AI候选失败」（保留具体原因）。
-6. **跨页跳转与引导**：打开原商品 `onOpen` 跳 `page='tasks'` 并用采集浏览器打开 `sourceUrl`（`platformCode === '1688'` 打开 1688 平台上下文，`'OZON'` 打开 `ozon` 平台上下文，其余走 `'web'`；平台会话与入口差异遵循对应 `collect-platform-*` 独立规则）；顶部错误提示 `error` 中包含「货盘仓库」字样时，额外渲染「去正式入库处理 →」按钮，点击 `setError(''); setPage('review')` 跳正式入库视图（人工确认入库请到货盘仓库「入库处理」）。
+3. **APPROVED 直写正式仓 ACTIVE（不经入库处理）**：供应链来源（`payload.sourceArea === 'SUPPLY' || payload.supplierUrl`）在服务端 `updateSelectionDecision` 收到 `decision === 'APPROVED'` 时，直接调 `upsertSupplyWarehouseProduct` 写入/更新正式仓 `ACTIVE`（保留既有 `region`、`coreTermZh`、`coreTermEn` 等 payload，GIGACLOUD 无既有地区默认 '美国货盘'），商品立即从优选页消失并出现在「正式入库」页，以完整 6 个功能键正式卡呈现，**禁止**再写入 `origin='SELECTION'` 的入库队列或要求到「入库处理」人工确认。非供应链市场仓 `MarketOpportunityWarehouse` 仍按 `decision === 'APPROVED'` 过滤 `warehouseSelectionItems` 展示。优选页列表本身按现有口径排除 `APPROVED` 与淘汰项，避免重复审核。
+4. **非 APPROVED 决策与「淘汰」链路**：供应链商品决策改为非 `APPROVED`（如 `PENDING` 或淘汰调 `eliminateProduct` 触发的 `REJECTED`）时，服务端把对应 `supplyWarehouseProduct`（`selectionId` 匹配）置为 `ARCHIVED`（不硬删仓库行），并 `deleteMany` 物理清理该优选关联残留的 `PENDING` `SELECTION` 队列行（不再置 `REJECTED` 滞留队列）。点击「淘汰」走 `eliminations.eliminate` 写入服务端淘汰产品库（`eliminated_products`）并把优选置 `REJECTED`，商品从优选页消失并进入「淘汰产品」页（细则见淘汰链路规则）。
+5. **「候选」返回候选链路**：点击「候选」调 `returnSelectionToCandidates` → `window.desktop.selections.returnToCandidates`（IPC `selection:return-to-candidates`）→ `SharedWorkflowCoordinator.returnSelection` → 服务端 `DELETE /api/collection/selections/:id`，服务端 `returnSelectionToCandidates` 删除优选记录（`selectionRecord.deleteMany`）并顺带 `deleteMany` 清理该 `sourceId` 的 `PENDING` `SELECTION` 残留队列行，商品从优选页消失并回到「采集候选」；成功后前端从 `selectionItems` 移除该项并刷新流程计数，失败时提示「返回AI候选失败」（保留具体原因）。
+6. **跨页跳转与引导**：打开原商品 `onOpen` 跳 `page='tasks'` 并用采集浏览器打开 `sourceUrl`（`platformCode === '1688'` 打开 1688 平台上下文，`'OZON'` 打开 `ozon` 平台上下文，其余走 `'web'`；平台会话与入口差异遵循对应 `collect-platform-*` 独立规则）；顶部错误提示 `error` 中包含「货盘仓库」字样时，额外渲染「去正式入库处理 →」按钮，点击 `setError(''); setPage('review')` 跳正式入库视图（优选通过已直写正式仓 `ACTIVE` 并出现在本视图，无需到货盘仓库「入库处理」确认）。
 
 ## 3. 硬门禁与禁止事项
 

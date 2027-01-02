@@ -25,7 +25,7 @@ flowchart LR
 1. **上游来源**：AI采集页（`tasks`）预采集确认或插件采集确认后写入共享候选池；本页只展示尚未进入优选或正式入库的候选，卡片/列表数据须与 `candidateArea`（`SUPPLY` 对应 `FORWARD_SUPPLY` 来源，`MARKET` 对应 `REVERSE_MARKET` 来源）及当前激活货盘/平台筛选口径一致。
 2. **类目与批次组织**：左侧 `ThreeLevelCatalog` 按候选商品类目路径筛选；批次视图（`candidateView === 'BATCH'`）按采集批次聚合展示，无批次时展示 `EmptyState`「暂无采集批次」，动作按钮「去采集」点击 `setPage('tasks')` 回到 AI采集创建任务。
 3. **供应链共享同步**：`candidateArea === 'SUPPLY'` 时通过 `SharedCandidateSyncBar` 暴露服务端共享候选同步状态与手动同步入口（`syncSharedCandidates` → `candidate:sync`），保证多成员看到的候选列表来自同一组织共享池；同步失败须展示同步组件的错误/重试态，不得静默退回只显示本机数据。
-4. **排除与空态口径**：已优选、已入正式仓的商品由排除键过滤移出候选列表（候选与优选/入库不重复占位）；大健云仓（`platformCode === 'GIGACLOUD'`）还须额外排除已进入该平台共享商品池的商品——即正式仓 `ACTIVE` ∪ 共享入库队列全部 origin 的 `PENDING` 项（经 `collectSharedPoolSourceUrls('GIGACLOUD', warehouseProducts, inboundQueueItems)` 收集并按 `sourceUrl` trim 归一匹配），避免同组织其它成员已送优选待确认的商品在本成员候选页重复出现；`CONFIRMED` 队列项不计入该排除集；`REJECTED` 项不占用排除集——入库处理驳回＝服务端真打回采集候选（删除队列行＋恢复/重建共享候选行），被打回商品须重新出现在候选页、可再次送优选。对应空态文案明确为「已优选、已入正式仓或待入库确认商品已纳入共享商品池，不再重复显示在采集候选。」。来源追踪字段 `candidateProvenance` 用于标识候选来源链路，不得丢弃。
+4. **排除与空态口径**：已优选、已入正式仓的商品由排除键过滤移出候选列表（候选与优选/入库不重复占位）；大健云仓（`platformCode === 'GIGACLOUD'`）还须额外排除已进入该平台共享商品池的商品——即正式仓 `ACTIVE` ∪ 共享入库队列全部 origin 的 `PENDING` 项（经 `collectSharedPoolSourceUrls('GIGACLOUD', warehouseProducts, inboundQueueItems)` 收集并按 `sourceUrl` trim 归一匹配），避免同组织成员已入正式仓或队列中仍待确认的商品在本成员候选页重复出现（优选通过已直写正式仓 `ACTIVE`，自动落入正式仓排除集合）；`CONFIRMED` 队列项不计入该排除集；`REJECTED` 项不占用排除集——入库处理驳回＝服务端真打回采集候选（删除队列行＋恢复/重建共享候选行），被打回商品须重新出现在候选页、可再次送优选。对应空态文案明确为「已优选、已入正式仓或待入库确认商品已纳入共享商品池，不再重复显示在采集候选。」。来源追踪字段 `candidateProvenance` 用于标识候选来源链路，不得丢弃。
 5. **下游衔接**：候选加入优选/导入优选后进入 `comparison`（优选产品，规则 `collect-selection`）；「淘汰产品 →」按钮跳转 `eliminated`（淘汰产品页，当前未单独配置规则文件）；「搜同款」在 1688 等货源侧检索同款（跳采集浏览器链路，平台入口与选择器差异见 `collect-platform-gigacloud.md` / `collect-platform-saleyee.md` 对应平台独立规则）；跨境候选「打开 Ozon 原商品详情」走采集浏览器打开原商品 URL。
 
 ## 3. 硬门禁与禁止事项
@@ -36,7 +36,7 @@ flowchart LR
 4. **软删态操作门禁**：处于已删状态（`candidateDeletedAt` 非空）的候选卡，「搜同款」按钮必须禁用（沿用 `disabled` 绑定 `candidateDeletedAt`），打开原详情与恢复/彻底删除入口保持代码既定可用性；恢复后须刷新列表与计数，不能只改本地数组不重拉服务端真值。
 5. **写操作通道约束**：读取走 `window.desktop.candidates.list(sharedOrgId, token)`（带 `sharedOrgId` 与 `token` 会话参数），删除/恢复/彻底删除分别走 `candidate:delete` / `candidate:restore` / `candidate:purge`；不得绕过 preload 桥直接读写本地 SQLite 或伪造 `sharedOrgId`。
 6. **批量模式门禁**：`candidateBatchMode` 下批量选择只作用于当前可见/筛选后的候选集合，跨类目或跨筛选残留的不可见勾选不得被误提交批量删除；切换 `candidateArea` 或批次视图时按现有逻辑清理失效选择。
-7. **排除逻辑不可删**：禁止把「已优选/已正式入库/待入库确认排除」逻辑删掉而让同一商品在候选与优选/入库队列/正式仓中重复出现并可被重复导入；排除判断须以共享优选、正式仓与共享 `PENDING` 入库队列服务端数据为依据，不能只按当前页内存数组过滤。
+7. **排除逻辑不可删**：禁止把「已优选/已正式入库/队列待确认排除」逻辑删掉而让同一商品在候选与优选/入库队列/正式仓中重复出现并可被重复导入；排除判断须以共享优选、正式仓与共享 `PENDING` 入库队列服务端数据为依据，不能只按当前页内存数组过滤。
 8. **禁止直接正式入库**：不得在本页直接实现正式入库写库：候选→优选/入库必须经优选决策与正式入库链路，保持流程单向可追溯。
 
 ## 4. 错误文案与持久化边界
