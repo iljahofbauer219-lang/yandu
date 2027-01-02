@@ -1597,18 +1597,25 @@ export class CollectionRepository {
     })
   }
 
-  /** 驳回＝真打回采集候选：删除优选回联＋恢复/重建共享候选行＋intake 降回 CANDIDATE＋删除队列行，不再滞留 REJECTED */
+  /** 驳回＝解除本次队列待确认：队列行置 REJECTED 保留（不删行、不打回采集候选、不动优选回联/共享候选/intake）；抄送行保留正式仓 ACTIVE，人工退回行恢复 ARCHIVED 仓品回 ACTIVE */
   async rejectInboundQueue(id: string): Promise<InboundQueueItemView[]> {
     return this.inTx(async repo => {
       const row = await repo.db.inboundQueueItem.findFirst({ where: { id, orgId: repo.orgId } })
       if (!row) throw httpError(404, 'INBOUND_NOT_FOUND', '待确认产品不存在')
       if (row.status === 'CONFIRMED') throw httpError(409, 'INBOUND_REJECT_GATE', '已确认入库的商品请从正式入库退回后再驳回')
-      await repo.returnInboundRowToCandidates(repo, row)
+      const now = new Date().toISOString()
+      if (row.origin !== 'WAREHOUSE' && row.warehouseProductId) {
+        await repo.db.supplyWarehouseProduct.updateMany({
+          where: { id: row.warehouseProductId, orgId: repo.orgId, status: 'ARCHIVED' },
+          data: { status: 'ACTIVE', updatedAt: now }
+        })
+      }
+      await repo.db.inboundQueueItem.update({ where: { id: row.id }, data: { status: 'REJECTED', confirmedAt: null, updatedAt: now } })
       return repo.listInboundQueue()
     })
   }
 
-  /** 存量已驳回队列一次性打回采集候选：逐行复用打回原语，单行失败跳过并返回原因，不阻断其余行 */
+  /** 遗留存量 REJECTED 一次性打回采集候选（仅人工运维端点调用，新驳回链路不调）：逐行复用打回原语，仓品仍 ACTIVE 或缺链接行跳过并返回原因 */
   async returnRejectedInboundToCandidates(): Promise<{ items: InboundQueueItemView[]; returned: string[]; skipped: Array<{ id: string; reason: string }> }> {
     return this.inTx(async repo => {
       const rows = await repo.db.inboundQueueItem.findMany({ where: { orgId: repo.orgId, status: 'REJECTED' } })

@@ -7,3 +7,12 @@ export function copiedWarehouseIds(items: Array<{ origin: string; warehouseProdu
   }
   return [...ids]
 }
+
+// 抄送被驳回状态派生：WAREHOUSE 抄送行置 REJECTED 后队列保留该记录，对应正式仓商品仍 ACTIVE，可据此显示「重新抄送」与卡片外框
+export function rejectedWarehouseIds(items: Array<{ origin: string; warehouseProductId: string | null; status?: string }>): string[] {
+  const ids = new Set<string>()
+  for (const item of items) {
+    if (item.origin === 'WAREHOUSE' && item.warehouseProductId && item.status === 'REJECTED') ids.add(item.warehouseProductId)
+  }
+  return [...ids]
+}

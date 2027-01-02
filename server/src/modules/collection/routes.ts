@@ -649,7 +649,7 @@ app.put('/eliminations/settings', { preHandler: [app.requirePermission('collecti
   app.post('/inbound/:id/reject', { preHandler: [app.requirePermission('erp.warehouse.edit')] }, async request => {
     const { id } = request.params as { id: string }
     const items = await repoOf(request.currentUser.orgId).rejectInboundQueue(id)
-    await audit(request, 'collection.inbound.reject', 'INBOUND', id, { returnedToCandidates: true })
+    await audit(request, 'collection.inbound.reject', 'INBOUND', id, { returnedToCandidates: false })
     return items
   })
 

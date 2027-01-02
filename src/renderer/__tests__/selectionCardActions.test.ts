@@ -17,10 +17,16 @@ describe('正式入库卡片操作', () => {
     for (const handler of handlers) { const index = actions.indexOf(handler); expect(index).toBeGreaterThan(previous); previous = index }
     expect(actions).toContain("disabled={!canEdit||!item.region||downloads[item.id]?.status!=='DOWNLOADED'}")
     expect(actions).toContain('{canEdit&&<button disabled={downloadingIds.has(item.id)} onClick={()=>onDownload(item)}>{downloadLabel(item)}</button>}')
-    expect(actions).toContain("copiedIds.includes(item.id)?'已抄送':'抄送货盘'")
+    expect(actions).toContain("copiedIds.includes(item.id)?'已抄送':copyRejected?'重新抄送':'抄送货盘'")
     expect(actions).toContain('downloadLabel(item)')
     expect(css).toMatch(/\.supply-warehouse-page \.warehouse-card-actions \{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)[^}]*gap:var\(--yd-space-2\)/)
     for (const state of [':focus-visible', ':disabled', ':hover:not(:disabled)', '.copied']) expect(css).toContain(`.warehouse-card-actions button${state}`)
+  })
+  it('被驳回抄送卡带 copy-rejected 修饰类与暖金边框 CSS 变量', () => {
+    expect(supply).toContain("const copyRejected=!copiedIds.includes(item.id)&&rejectedIds.includes(item.id)")
+    expect(supply).toContain("${copyRejected?' copy-rejected':''}")
+    expect(css).toMatch(/\.supply-warehouse-page \.product-card\.copy-rejected \{[^}]*border:1px solid var\(--yd-copy-rejected-border\)/)
+    expect(css).toContain('--yd-copy-rejected-border:#d4a23a')
   })
 })
 

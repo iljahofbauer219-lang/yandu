@@ -451,9 +451,10 @@ export function PalletWarehousePage({ canEdit = false, onReturn, scope = 'wareho
 
   const rejectInbound = (id: string) => {
     if (!caps?.canEdit) return
-    if (!window.confirm('确认驳回该产品？驳回后不写入正式入库与货盘仓库。')) return
+    const isCopy = inboundItems.find(item => item.id === id)?.origin === 'WAREHOUSE'
+    if (!window.confirm(isCopy ? '确认驳回该次抄送？商品仍保留在正式入库，可稍后重新抄送。' : '确认驳回该次退回？商品将恢复原仓保留，不回采集候选。')) return
     void runWithSessionRetry(token => window.desktop.inbound.reject(orgId, id, token))
-      .then(list => { setInboundItems(list); setInboundNotice(''); setInboundOk('已驳回，商品已打回采集候选') })
+      .then(list => { setInboundItems(list); setInboundNotice(''); setInboundOk(isCopy ? '已驳回该次抄送，商品保留在正式入库，可点击重新抄送' : '已驳回该次退回，商品已恢复原仓保留，未打回采集候选') })
       .catch(reason => failInbound(reason, '驳回'))
   }
 

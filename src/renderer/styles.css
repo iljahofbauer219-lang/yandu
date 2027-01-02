@@ -129,6 +129,10 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .operator-chip { align-self:center; margin-right:8px; max-width:160px; padding:4px 10px; color:var(--yd-content-brand-ink); font-size:11px; font-weight:600; border:1px solid #9addd8; border-radius:var(--yd-radius-control); background:#d7f3f1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; -webkit-app-region:no-drag; }
 .workflow-migration-toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); z-index:1200; max-width:520px; padding:11px 18px; color:#1f2329; font-size:13px; font-weight:600; background:#d7f3f1; border:1px solid #9addd8; border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.12); }
 .supply-source-card { height:auto; min-height:590px; }
+.supply-warehouse-page { --yd-copy-rejected-border:#d4a23a; --yd-copy-rejected-soft:#fff8e8; --yd-copy-rejected-ink:#8a5a08; }
+.supply-warehouse-page .product-card.copy-rejected { border:1px solid var(--yd-copy-rejected-border); box-shadow:0 0 0 1px var(--yd-copy-rejected-border),0 3px 14px rgba(212,162,58,.14); }
+.supply-warehouse-page .warehouse-card-actions button.copy-action.copy-rejected { color:var(--yd-copy-rejected-ink); background:var(--yd-copy-rejected-soft); border-color:var(--yd-copy-rejected-border); }
+.supply-warehouse-page .warehouse-card-actions button.copy-action.copy-rejected:hover:not(:disabled) { color:var(--yd-copy-rejected-ink); background:#fbeec8; border-color:var(--yd-copy-rejected-border); }
 .supply-source-card .product-image { flex-basis:auto; }
 .supply-source-card .supply-source-info { height:auto; min-height:310px; flex-basis:auto; padding:12px 13px; }
 .supply-source-card .supply-source-info>b { margin:6px 0 2px; }
