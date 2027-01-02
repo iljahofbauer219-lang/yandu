@@ -1132,3 +1132,7 @@ form label { margin-top:10px; color:#676b70; font-size:10px; } input,.platform-s
 .dev-rule-mermaid-canvas{display:flex;justify-content:center}
 .dev-rule-mermaid-canvas svg{max-width:100%;height:auto}
 .dev-rule-mermaid-fallback{width:100%;box-sizing:border-box;text-align:left;white-space:pre-wrap;word-break:break-word;margin:0;padding:10px 12px;border-radius:8px;background:#fff;border:1px solid #e5e7eb;font-size:12px;color:#334155}
+
+.tabs .collect-tab-icon { width:20px; height:20px; flex:none; display:inline-flex; align-items:center; justify-content:center; border-radius:5px; font-size:12px; font-weight:700; color:#5d6b63; }
+.tabs .collect-tab-icon.has-favicon { background:#fff; border:1px solid #e3e8e4; }
+.tabs .collect-tab-icon img { width:16px; height:16px; display:block; object-fit:contain; }

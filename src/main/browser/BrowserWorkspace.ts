@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 import { app, BaseWindow, BrowserWindow, WebContentsView, clipboard, type Cookie, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
 import { AMAZON_LISTING_EVIDENCE_SCRIPT, AMAZON_REVIEW_EVIDENCE_SCRIPT, AMAZON_SAMPLES_SCRIPT, type AmazonListingEvidence, type AmazonMarketSample, type AmazonReviewEvidence } from '../../shared/amazonScraper'
 import { matchSellableInventoryText } from '../../shared/sellableInventory'
-import { supplySessionPartitionForUrl, supplyPartitionForGroup, platformDomainsForCode, hostAllowedForDomains, PALLET_HOME_URLS, palletNavigationTarget } from '../../shared/supplyPlatformSessions'
+import { supplySessionPartitionForUrl, supplyPartitionForGroup, platformDomainsForCode, hostAllowedForDomains, isGigaCloudPageUrl, PALLET_HOME_URLS, palletNavigationTarget } from '../../shared/supplyPlatformSessions'
 import { adapterForHost, adapterForCode, buildCollectorScript, buildRegistryExtractScript } from '../../shared/collectorAdapters'
 import { collectorBadgeAnchor, collectorBadgeCss, collectorBadgeState, collectorBadgeView, collectorEffectiveCollected, COLLECTOR_BADGE_CSS } from '../../shared/collectorBadge'
 import { buildEbayDraftContinueUrl, readEbayPublishedLanding } from '../../shared/ebayListingTarget'
@@ -216,6 +216,7 @@ export class BrowserWorkspace {
   private marketplacePartition = 'persist:market:OZON:ozon-default'
   private supplyTabVisible = true
   private supplyTitle = '1688 采购'
+  private readonly viewFavicons = new WeakMap<WebContentsView, string>()
   private supplyPlatformCode: '1688'|'GIGACLOUD' = '1688'
   private marketplaceTabVisible = false
   private credentialDomains: string[] = []
@@ -358,6 +359,24 @@ export class BrowserWorkspace {
     }
   }
 
+  private bindViewFavicon(view: WebContentsView) {
+    const update = (faviconUrl?: string) => {
+      if (!faviconUrl || view.webContents.isDestroyed() || this.viewFavicons.get(view) === faviconUrl) return
+      this.viewFavicons.set(view, faviconUrl)
+      this.emitTabs()
+    }
+    view.webContents.on('page-favicon-updated', (_event, favicons) => {
+      update(favicons.find(value => /^https?:\/\//i.test(value) || /^data:image\//i.test(value)))
+    })
+    view.webContents.on('dom-ready', () => {
+      if (view.webContents.isDestroyed()) return
+      void view.webContents.executeJavaScript(`(() => {
+        const icon=[...document.querySelectorAll('link[rel~="icon"],link[rel="shortcut icon"]')].map(node=>node.href).find(Boolean)
+        return icon||''
+      })()`).then(value => update(typeof value === 'string' ? value : undefined)).catch(() => undefined)
+    })
+  }
+
   private createView(platform: Platform, initialLoad = true) {
     if (platform === 'web' || platform === 'ie') throw new Error('通用网页必须通过新标签页创建')
     const view = new WebContentsView({
@@ -404,6 +423,7 @@ export class BrowserWorkspace {
       if (this.builtInCollectorActive) void this.injectBuiltInCollector(view).catch(() => undefined)
     })
     view.webContents.on('page-title-updated', () => this.emitState(platform))
+    this.bindViewFavicon(view)
     this.views.set(platform, view)
     if (platform === '1688') this.supplyViews.set(this.supplyPlatformCode, view)
     if (initialLoad) void this.configureNetworkAndLoad(platform, view)
@@ -4840,11 +4860,22 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
     const view=this.supplyViews.get('GIGACLOUD')
     if(!view||view.webContents.isDestroyed())throw new Error('大健云仓浏览器尚未初始化')
     if(!this.isActivationCurrent(activationVersion,'GIGACLOUD'))return null
+    if(!isGigaCloudPageUrl(view.webContents.getURL())) {
+      await view.webContents.loadURL('https://www.gigab2b.com/')
+      if(!this.isActivationCurrent(activationVersion,'GIGACLOUD'))return null
+    }
     let state=await this.inspectGigaCloudLogin(view)
     for(let attempt=0;attempt<6;attempt+=1) {
       await this.sleep(1000)
       if(!this.isActivationCurrent(activationVersion,'GIGACLOUD'))return null
       state=await this.inspectGigaCloudLogin(view)
+      if(!isGigaCloudPageUrl(state.url)) {
+        if(!isGigaCloudPageUrl(view.webContents.getURL())) {
+          await view.webContents.loadURL('https://www.gigab2b.com/')
+          if(!this.isActivationCurrent(activationVersion,'GIGACLOUD'))return null
+        }
+        continue
+      }
       const cookies=await view.webContents.session.cookies.get({url:'https://www.gigab2b.com/'})
       const hasStoredSession=cookies.some(cookie=>cookie.name==='login_flag'&&Boolean(cookie.value))&&cookies.some(cookie=>cookie.name==='OCSESSID'&&Boolean(cookie.value))
       const lowerUrl=state.url.toLowerCase(),explicitLoginPage=lowerUrl.includes('route=account/login')||lowerUrl.includes('/login')||lowerUrl.includes('/signin')
@@ -5757,9 +5788,11 @@ return {reviseUrl:result.url,routeKind:target.kind,routeNote:target.note,filledF
   }
 
   private emitTabs() {
+    const supplyHomeView = this.supplyViews.get(this.supplyPlatformCode) ?? this.views.get('1688')
+    const ozonHomeView = this.views.get('ozon')
     const tabs: BrowserTab[] = [
-      ...(this.supplyTabVisible ? [{ id: 'home-1688', platform: '1688' as const, title: this.supplyTitle, closable: false, active: this.activeTabId === 'home-1688' }] : []),
-      ...(this.marketplaceTabVisible ? [{ id: 'home-ozon', platform: 'ozon' as const, title: this.marketplaceTitle, closable: false, active: this.activeTabId === 'home-ozon' }] : []),
+      ...(this.supplyTabVisible ? [{ id: 'home-1688', platform: '1688' as const, title: this.supplyTitle, faviconUrl: supplyHomeView ? this.viewFavicons.get(supplyHomeView) : undefined, closable: false, active: this.activeTabId === 'home-1688' }] : []),
+      ...(this.marketplaceTabVisible ? [{ id: 'home-ozon', platform: 'ozon' as const, title: this.marketplaceTitle, faviconUrl: ozonHomeView ? this.viewFavicons.get(ozonHomeView) : undefined, closable: false, active: this.activeTabId === 'home-ozon' }] : []),
       ...[...this.detailTabs.values()].map(tab => ({
         id: tab.id,
         platform: tab.platform,

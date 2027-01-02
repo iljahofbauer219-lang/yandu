@@ -65,3 +65,14 @@ export function palletNavigationTarget(url: string, group?: string): 'own' | 'ge
     return 'general'
   }
 }
+
+/** 大健云仓真实页面 URL（排除 about:blank 等空白文档，防止凭 cookie 误判已恢复会话却不加载页面） */
+export function isGigaCloudPageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    return hostAllowedForDomains(parsed.hostname.toLowerCase(), platformDomainsForCode('GIGACLOUD'))
+  } catch {
+    return false
+  }
+}

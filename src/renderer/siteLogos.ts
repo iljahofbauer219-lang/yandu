@@ -27,3 +27,28 @@ export function siteLogoFallbackText(name: string): string {
   const head = trimmed.slice(0, 2)
   return /[a-z]/i.test(head) ? head.toUpperCase() : head
 }
+
+export interface CollectTabIconInput {
+  id: string
+  platform: string
+  title?: string
+  generic?: boolean
+  group?: string
+  faviconUrl?: string
+}
+
+/** 采集浏览器页签图标：优先网站 faviconUrl，加载失败或无 favicon 时按平台简称字兜底（大健「大」、1688「淘」） */
+export function collectTabIconSpec(tab: CollectTabIconInput, supplyGroup: string): { imageUrl?: string; fallback: string } {
+  const imageUrl = tab.faviconUrl && /^(https?:\/\/|data:image\/)/i.test(tab.faviconUrl) ? tab.faviconUrl : undefined
+  let fallback: string
+  if (tab.id === 'home-1688') {
+    fallback = supplyGroup === 'GIGACLOUD' || (tab.title || '').includes('大健') ? '大' : '淘'
+  } else if (tab.id === 'home-ozon' || tab.platform === 'ozon') {
+    fallback = 'O'
+  } else if (tab.platform === '1688') {
+    fallback = supplyGroup === 'GIGACLOUD' || tab.group === 'GIGACLOUD' || (tab.title || '').includes('大健') ? '大' : '淘'
+  } else {
+    fallback = tab.title?.trim() ? siteLogoFallbackText(tab.title) : '◎'
+  }
+  return { ...(imageUrl ? { imageUrl } : {}), fallback }
+}
